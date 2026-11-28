@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { TripPost } from '../src/types/trip.ts';
+import { hashAdminPassword } from './adminAuth.ts';
 
 export interface UserAccount {
   id: string;
@@ -8,11 +9,16 @@ export interface UserAccount {
   email: string;
   avatarUrl?: string;
   bio?: string;
+  role?: 'user' | 'admin';
+  passwordHash?: string;
   isVerified?: boolean;
+  isGoogleVerified?: boolean;
+  authProvider?: 'google' | 'password' | 'demo' | 'admin_token';
   contacts?: {
     whatsapp?: string;
     viber?: string;
     telegram?: string;
+    facebook?: string;
     preferred?: string;
   };
   rating?: number;
@@ -26,6 +32,7 @@ export interface UserAccount {
 let inMemoryTrips: TripPost[] = [];
 let inMemoryUsers: UserAccount[] = [];
 let isInitialized = false;
+let bootstrapChecked = false;
 
 // KV Configuration (Vercel KV / Upstash Redis native integration)
 function getKvConfig() {
@@ -90,7 +97,6 @@ const LOCAL_TRIPS = path.join(LOCAL_DATA_DIR, 'trips.json');
 const LOCAL_USERS = path.join(LOCAL_DATA_DIR, 'users.json');
 
 function readFileTrips(): TripPost[] {
-  // 1. Try /tmp (serverless latest writes)
   try {
     if (fs.existsSync(TMP_TRIPS)) {
       const content = fs.readFileSync(TMP_TRIPS, 'utf-8');
@@ -99,7 +105,6 @@ function readFileTrips(): TripPost[] {
     }
   } catch {}
 
-  // 2. Fallback to data/trips.json from repository bundle
   try {
     if (fs.existsSync(LOCAL_TRIPS)) {
       const content = fs.readFileSync(LOCAL_TRIPS, 'utf-8');
@@ -119,14 +124,12 @@ function readFileTrips(): TripPost[] {
 function writeFileTrips(trips: TripPost[]) {
   const json = JSON.stringify(trips, null, 2);
 
-  // Always write to /tmp (writable in Vercel serverless)
   try {
     fs.writeFileSync(TMP_TRIPS, json, 'utf-8');
   } catch (e) {
     console.warn('Failed writing /tmp/trips.json:', e);
   }
 
-  // Also write to data/ directory if writable (e.g. Node dev server / Cloud Run)
   try {
     if (!fs.existsSync(LOCAL_DATA_DIR)) {
       fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
@@ -173,7 +176,6 @@ function writeFileUsers(users: UserAccount[]) {
   } catch {}
 }
 
-// Initialize from file storage synchronously on startup
 function initStorageSync() {
   if (isInitialized) return;
   inMemoryTrips = readFileTrips();
@@ -181,11 +183,60 @@ function initStorageSync() {
   isInitialized = true;
 }
 
+/**
+ * Seeds a password-based administrator account ONLY when explicitly configured
+ * via ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD environment variables.
+ */
+export async function ensureBootstrapAdmin(): Promise<void> {
+  if (bootstrapChecked) return;
+  bootstrapChecked = true;
+
+  const bootstrapEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
+  const bootstrapPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD;
+  if (!bootstrapEmail || !bootstrapPassword || bootstrapPassword.length < 8) {
+    return;
+  }
+
+  await getAllUsers();
+  const existingIdx = inMemoryUsers.findIndex((u) => u.email.toLowerCase() === bootstrapEmail);
+  const passwordHash = hashAdminPassword(bootstrapPassword);
+
+  if (existingIdx !== -1) {
+    inMemoryUsers[existingIdx] = {
+      ...inMemoryUsers[existingIdx],
+      role: 'admin',
+      isVerified: true,
+      passwordHash,
+      authProvider: inMemoryUsers[existingIdx].authProvider || 'admin_token',
+    };
+  } else {
+    const nowIso = new Date().toISOString();
+    inMemoryUsers.push({
+      id: `admin-${Date.now()}`,
+      name: process.env.ADMIN_BOOTSTRAP_NAME?.trim() || 'LuuKyone Admin',
+      email: bootstrapEmail,
+      role: 'admin',
+      passwordHash,
+      isVerified: true,
+      authProvider: 'admin_token',
+      bio: 'Platform Administrator',
+      contacts: { whatsapp: '', viber: '', telegram: '', facebook: '', preferred: 'whatsapp' },
+      rating: 5.0,
+      tripsCompleted: 0,
+      memberSince: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+      languages: ['English', 'Myanmar'],
+      createdAt: nowIso,
+    });
+  }
+
+  writeFileUsers(inMemoryUsers);
+  await setKvData('luukyone_users', inMemoryUsers);
+}
+
 // Trips API
 export async function getAllTrips(): Promise<TripPost[]> {
   initStorageSync();
 
-  // Try Vercel KV if available
   const kvTrips = await getKvData<TripPost[]>('luukyone_trips');
   if (kvTrips && Array.isArray(kvTrips)) {
     inMemoryTrips = kvTrips;
@@ -193,7 +244,6 @@ export async function getAllTrips(): Promise<TripPost[]> {
     return inMemoryTrips;
   }
 
-  // Reload from file in case another serverless invocation wrote to /tmp
   const fileTrips = readFileTrips();
   if (fileTrips.length > 0 || inMemoryTrips.length === 0) {
     inMemoryTrips = fileTrips;
@@ -222,6 +272,20 @@ export async function saveTrip(newTrip: TripPost): Promise<TripPost> {
   return newTrip;
 }
 
+export async function updateTripById(id: string, updatedTrip: TripPost): Promise<TripPost | null> {
+  await getAllTrips();
+  const index = inMemoryTrips.findIndex((t) => t.id === id);
+  if (index === -1) {
+    // If trip exists on client/Firestore only and an admin edits it via API, upsert safely
+    inMemoryTrips = [updatedTrip, ...inMemoryTrips];
+  } else {
+    inMemoryTrips[index] = updatedTrip;
+  }
+  writeFileTrips(inMemoryTrips);
+  await setKvData('luukyone_trips', inMemoryTrips);
+  return updatedTrip;
+}
+
 export async function updateTripStatus(
   id: string,
   status: 'active' | 'fully_booked' | 'completed'
@@ -232,6 +296,7 @@ export async function updateTripStatus(
   inMemoryTrips[index] = {
     ...inMemoryTrips[index],
     status,
+    updatedAt: new Date().toISOString(),
   };
   writeFileTrips(inMemoryTrips);
   await setKvData('luukyone_trips', inMemoryTrips);
@@ -282,12 +347,77 @@ export async function saveUser(user: UserAccount): Promise<UserAccount> {
   await getAllUsers();
   const cleanEmail = user.email.trim().toLowerCase();
   const existingIdx = inMemoryUsers.findIndex((u) => u.id === user.id || u.email.toLowerCase() === cleanEmail);
-  if (existingIdx !== -1 && inMemoryUsers[existingIdx].id === user.id) {
-    inMemoryUsers[existingIdx] = { ...inMemoryUsers[existingIdx], ...user, id: inMemoryUsers[existingIdx].id };
-  } else if (existingIdx === -1) {
-    inMemoryUsers.push(user);
+  let savedUser: UserAccount;
+
+  if (existingIdx !== -1) {
+    const existing = inMemoryUsers[existingIdx];
+    savedUser = {
+      ...existing,
+      ...user,
+      id: existing.id,
+      passwordHash: user.passwordHash ?? existing.passwordHash,
+      role: user.role ?? existing.role ?? 'user',
+    };
+    inMemoryUsers[existingIdx] = savedUser;
+  } else {
+    savedUser = {
+      ...user,
+      role: user.role ?? 'user',
+    };
+    inMemoryUsers.push(savedUser);
   }
+
   writeFileUsers(inMemoryUsers);
   await setKvData('luukyone_users', inMemoryUsers);
-  return user;
+  return savedUser;
+}
+
+export async function updateUserById(id: string, updated: UserAccount): Promise<UserAccount | null> {
+  await getAllUsers();
+  const idx = inMemoryUsers.findIndex((u) => u.id === id);
+  if (idx === -1) return null;
+  const existing = inMemoryUsers[idx];
+  const merged: UserAccount = {
+    ...existing,
+    ...updated,
+    id: existing.id,
+    passwordHash: updated.passwordHash ?? existing.passwordHash,
+  };
+  inMemoryUsers[idx] = merged;
+  writeFileUsers(inMemoryUsers);
+  await setKvData('luukyone_users', inMemoryUsers);
+  return merged;
+}
+
+export async function syncUserInfoToTrips(targetUser: UserAccount): Promise<number> {
+  await getAllTrips();
+  let updatedCount = 0;
+  const nowIso = new Date().toISOString();
+  inMemoryTrips = inMemoryTrips.map((trip) => {
+    if (trip.userId !== targetUser.id) return trip;
+    updatedCount += 1;
+    return {
+      ...trip,
+      updatedAt: nowIso,
+      contacts: {
+        ...trip.contacts,
+        ...(targetUser.contacts?.whatsapp !== undefined ? { whatsapp: targetUser.contacts.whatsapp } : {}),
+        ...(targetUser.contacts?.viber !== undefined ? { viber: targetUser.contacts.viber } : {}),
+        ...(targetUser.contacts?.telegram !== undefined ? { telegram: targetUser.contacts.telegram } : {}),
+        ...(targetUser.contacts?.facebook !== undefined ? { facebook: targetUser.contacts.facebook } : {}),
+      },
+      traveler: {
+        ...trip.traveler,
+        name: targetUser.name || trip.traveler.name,
+        ...(targetUser.bio !== undefined ? { bio: targetUser.bio } : {}),
+        ...(Array.isArray(targetUser.languages) ? { languages: targetUser.languages } : {}),
+      },
+    };
+  });
+
+  if (updatedCount > 0) {
+    writeFileTrips(inMemoryTrips);
+    await setKvData('luukyone_trips', inMemoryTrips);
+  }
+  return updatedCount;
 }

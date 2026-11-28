@@ -227,7 +227,11 @@ export const EN_TRANSLATIONS = {
   "pwaGuideGotIt": "Got it",
   "authNoTripsYet": "No trips posted yet",
   "statusCompleted": "Completed",
-  "linkCopied": "Link Copied"
+  "linkCopied": "Link Copied",
+  "navAdmin": "Admin",
+  "editTripBtn": "Edit Trip",
+  "adminConsoleTitle": "Admin Console",
+  "adminConsoleSubtitle": "Manage all trip listings, schedules, contact info, and user profiles on behalf of travelers."
 } as const;
 
 export type TranslationKey = keyof typeof EN_TRANSLATIONS;

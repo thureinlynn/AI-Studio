@@ -61,6 +61,7 @@ export interface TripPost {
   traveler: TravelerProfile;
   
   createdAt: string;
+  updatedAt?: string;
   status: TripStatus;
 }
 

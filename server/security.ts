@@ -1,8 +1,10 @@
 import crypto from 'crypto';
 import type { TripPost, TripStatus } from '../src/types/trip.ts';
 import type { UserAccount } from './storage.ts';
+import { verifyAdminSessionToken } from './adminAuth.ts';
 
 export const DEFAULT_FIREBASE_PROJECT_ID = 'luukyone-b17b7';
+export const DEFAULT_ADMIN_EMAILS = ['luukyone.app@gmail.com'];
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
@@ -13,6 +15,7 @@ export interface VerifiedFirebaseUser {
   name?: string;
   picture?: string;
   signInProvider?: string;
+  isAdminSession?: boolean;
 }
 
 interface CertCacheEntry {
@@ -24,6 +27,38 @@ let certCache: CertCacheEntry | null = null;
 
 export function getFirebaseProjectId(): string {
   return (process.env.FIREBASE_PROJECT_ID || DEFAULT_FIREBASE_PROJECT_ID).trim();
+}
+
+export function getAdminEmails(): string[] {
+  const configured = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return Array.from(new Set([...DEFAULT_ADMIN_EMAILS, ...configured]));
+}
+
+export function isServerAdmin(
+  authUser: VerifiedFirebaseUser | null | undefined,
+  storedUser?: Pick<UserAccount, 'id' | 'role'> | null
+): boolean {
+  if (!authUser) return false;
+  if (authUser.isAdminSession === true) return true;
+  if (
+    authUser.emailVerified === true &&
+    typeof authUser.email === 'string' &&
+    getAdminEmails().includes(authUser.email.trim().toLowerCase())
+  ) {
+    return true;
+  }
+  if (storedUser && storedUser.id === authUser.uid && storedUser.role === 'admin') {
+    return true;
+  }
+  return false;
+}
+
+export function sanitizeUserForClient(user: UserAccount): Omit<UserAccount, 'passwordHash'> {
+  const { passwordHash: _omitted, ...safeUser } = user;
+  return safeUser;
 }
 
 function base64UrlDecodeToBuffer(input: string): Buffer {
@@ -180,6 +215,26 @@ export async function verifyFirebaseIdToken(
 }
 
 /**
+ * Verifies either a signed server Admin session token OR a Firebase Auth ID token.
+ */
+export async function verifyRequestAuth(
+  authHeaderOrToken?: string | null
+): Promise<VerifiedFirebaseUser | null> {
+  const adminPayload = verifyAdminSessionToken(authHeaderOrToken);
+  if (adminPayload) {
+    return {
+      uid: adminPayload.uid,
+      email: adminPayload.email,
+      emailVerified: true,
+      name: adminPayload.name,
+      signInProvider: 'admin_token',
+      isAdminSession: true,
+    };
+  }
+  return verifyFirebaseIdToken(authHeaderOrToken);
+}
+
+/**
  * Strips ASCII control characters and caps string length.
  */
 export function sanitizeText(value: unknown, maxLen: number): string {
@@ -213,7 +268,7 @@ export function isValidTripStatus(status: unknown): status is TripStatus {
 }
 
 export function isValidTripId(id: unknown): id is string {
-  return typeof id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(id);
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]{3,128}$/.test(id);
 }
 
 export function isTripOwner(trip: Pick<TripPost, 'userId'> | null | undefined, uid: string): boolean {
@@ -328,17 +383,201 @@ export function sanitizeTripInput(
   return { trip };
 }
 
+/**
+ * Validates and applies an owner or admin update to an existing trip while preserving
+ * immutable ownership (`userId`), `id`, and original `createdAt`.
+ */
+export function sanitizeTripUpdate(
+  existingTrip: TripPost,
+  rawBody: unknown,
+  authUser: VerifiedFirebaseUser,
+  isAdmin: boolean
+): { trip?: TripPost; error?: string } {
+  if (!isTripOwner(existingTrip, authUser.uid) && !isAdmin) {
+    return { error: 'Forbidden: you do not have permission to edit this trip' };
+  }
+
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return { error: 'Invalid trip update payload' };
+  }
+
+  const body = rawBody as Record<string, any>;
+
+  const departureCity =
+    body.departureCity !== undefined ? sanitizeText(body.departureCity, 100) : existingTrip.departureCity;
+  const arrivalCity =
+    body.arrivalCity !== undefined ? sanitizeText(body.arrivalCity, 100) : existingTrip.arrivalCity;
+  if (!departureCity || !arrivalCity) {
+    return { error: 'Departure and arrival cities are required' };
+  }
+
+  const lastDropOffDate =
+    body.lastDropOffDate !== undefined ? sanitizeText(body.lastDropOffDate, 30) : existingTrip.lastDropOffDate;
+  const checkOutDate =
+    body.checkOutDate !== undefined ? sanitizeText(body.checkOutDate, 30) : existingTrip.checkOutDate;
+  if (!lastDropOffDate || !checkOutDate) {
+    return { error: 'Drop-off and delivery dates are required' };
+  }
+  if (checkOutDate < lastDropOffDate) {
+    return { error: 'Delivery date cannot be earlier than drop-off date' };
+  }
+
+  const weightAvailableKg =
+    body.weightAvailableKg !== undefined ? Number(body.weightAvailableKg) : existingTrip.weightAvailableKg;
+  const weightCapacityKg =
+    body.weightCapacityKg !== undefined
+      ? Number(body.weightCapacityKg)
+      : Math.max(existingTrip.weightCapacityKg, weightAvailableKg);
+  if (
+    !Number.isFinite(weightAvailableKg) ||
+    !Number.isFinite(weightCapacityKg) ||
+    weightAvailableKg < 0.5 ||
+    weightAvailableKg > 200 ||
+    weightCapacityKg < 0.5 ||
+    weightCapacityKg > 200
+  ) {
+    return { error: 'Weight capacity must be between 0.5 kg and 200 kg' };
+  }
+
+  const allowedFees = new Set(['free', 'voluntary_tip', 'shared_cost']);
+  const serviceFeeType =
+    body.serviceFeeType !== undefined && allowedFees.has(body.serviceFeeType)
+      ? (body.serviceFeeType as TripPost['serviceFeeType'])
+      : existingTrip.serviceFeeType;
+
+  let status: TripStatus = existingTrip.status;
+  if (body.status !== undefined) {
+    if (!isValidTripStatus(body.status)) {
+      return { error: 'Invalid trip status' };
+    }
+    status = body.status;
+  }
+
+  const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
+  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
+  const preferred = allowedPreferred.has(rawContacts.preferred)
+    ? rawContacts.preferred
+    : existingTrip.contacts?.preferred || 'whatsapp';
+
+  const rawTraveler = body.traveler && typeof body.traveler === 'object' ? body.traveler : {};
+
+  const updated: TripPost = {
+    ...existingTrip,
+    id: existingTrip.id,
+    userId: existingTrip.userId, // Immutable ownership
+    createdAt: existingTrip.createdAt,
+    updatedAt: new Date().toISOString(),
+    departureCity,
+    departureCountry:
+      body.departureCountry !== undefined
+        ? sanitizeText(body.departureCountry, 100) || 'Global'
+        : existingTrip.departureCountry,
+    ...(body.departureAirportCode !== undefined
+      ? sanitizeText(body.departureAirportCode, 10)
+        ? { departureAirportCode: sanitizeText(body.departureAirportCode, 10) }
+        : {}
+      : existingTrip.departureAirportCode
+      ? { departureAirportCode: existingTrip.departureAirportCode }
+      : {}),
+    arrivalCity,
+    arrivalCountry:
+      body.arrivalCountry !== undefined
+        ? sanitizeText(body.arrivalCountry, 100) || 'Global'
+        : existingTrip.arrivalCountry,
+    ...(body.arrivalAirportCode !== undefined
+      ? sanitizeText(body.arrivalAirportCode, 10)
+        ? { arrivalAirportCode: sanitizeText(body.arrivalAirportCode, 10) }
+        : {}
+      : existingTrip.arrivalAirportCode
+      ? { arrivalAirportCode: existingTrip.arrivalAirportCode }
+      : {}),
+    departureDate:
+      body.departureDate !== undefined ? sanitizeText(body.departureDate, 30) || lastDropOffDate : lastDropOffDate,
+    arrivalDate:
+      body.arrivalDate !== undefined ? sanitizeText(body.arrivalDate, 30) || checkOutDate : checkOutDate,
+    lastDropOffDate,
+    checkOutDate,
+    weightCapacityKg,
+    weightAvailableKg,
+    serviceFeeType,
+    feeDescription:
+      body.feeDescription !== undefined
+        ? sanitizeText(body.feeDescription, 200) || 'Free peer-to-peer baggage carrier'
+        : existingTrip.feeDescription,
+    announcement:
+      body.announcement !== undefined ? sanitizeText(body.announcement, 2000) : existingTrip.announcement,
+    ...(body.flightNumber !== undefined
+      ? sanitizeText(body.flightNumber, 20)
+        ? { flightNumber: sanitizeText(body.flightNumber, 20) }
+        : {}
+      : existingTrip.flightNumber
+      ? { flightNumber: existingTrip.flightNumber }
+      : {}),
+    dropOffLocationNote:
+      body.dropOffLocationNote !== undefined
+        ? sanitizeText(body.dropOffLocationNote, 500)
+        : existingTrip.dropOffLocationNote,
+    pickUpLocationNote:
+      body.pickUpLocationNote !== undefined
+        ? sanitizeText(body.pickUpLocationNote, 500)
+        : existingTrip.pickUpLocationNote,
+    acceptedItems: Array.isArray(body.acceptedItems)
+      ? body.acceptedItems.slice(0, 20).map((item: unknown) => sanitizeText(item, 80)).filter(Boolean)
+      : existingTrip.acceptedItems,
+    prohibitedItems: Array.isArray(body.prohibitedItems)
+      ? body.prohibitedItems.slice(0, 20).map((item: unknown) => sanitizeText(item, 100)).filter(Boolean)
+      : existingTrip.prohibitedItems,
+    contacts: {
+      whatsapp:
+        rawContacts.whatsapp !== undefined
+          ? sanitizeText(rawContacts.whatsapp, 40)
+          : existingTrip.contacts?.whatsapp || '',
+      viber:
+        rawContacts.viber !== undefined ? sanitizeText(rawContacts.viber, 40) : existingTrip.contacts?.viber || '',
+      telegram:
+        rawContacts.telegram !== undefined
+          ? sanitizeText(rawContacts.telegram, 64)
+          : existingTrip.contacts?.telegram || '',
+      facebook:
+        rawContacts.facebook !== undefined
+          ? sanitizeText(rawContacts.facebook, 200)
+          : existingTrip.contacts?.facebook || '',
+      preferred,
+    },
+    traveler: {
+      ...existingTrip.traveler,
+      name:
+        rawTraveler.name !== undefined
+          ? sanitizeText(rawTraveler.name, 80) || existingTrip.traveler.name
+          : existingTrip.traveler.name,
+      bio: rawTraveler.bio !== undefined ? sanitizeText(rawTraveler.bio, 400) : existingTrip.traveler.bio,
+      languages: Array.isArray(rawTraveler.languages)
+        ? rawTraveler.languages.slice(0, 10).map((l: unknown) => sanitizeText(l, 40)).filter(Boolean)
+        : existingTrip.traveler.languages,
+      isVerified:
+        isAdmin && typeof rawTraveler.isVerified === 'boolean'
+          ? rawTraveler.isVerified
+          : Boolean(existingTrip.traveler.isVerified),
+    },
+    status,
+  };
+
+  return { trip: updated };
+}
+
 export function sanitizeUserInput(
   rawBody: unknown,
-  authUser: VerifiedFirebaseUser
+  authUser: VerifiedFirebaseUser,
+  options?: { existingUser?: UserAccount | null; isAdmin?: boolean }
 ): { user?: UserAccount; error?: string } {
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
     return { error: 'Invalid user payload' };
   }
 
   const body = rawBody as Record<string, any>;
+  const existing = options?.existingUser;
   const email = authUser.email || sanitizeText(body.email, 160).toLowerCase();
-  const name = sanitizeText(body.name, 80) || authUser.name || (email ? email.split('@')[0] : 'Traveler');
+  const name = sanitizeText(body.name, 80) || authUser.name || existing?.name || (email ? email.split('@')[0] : 'Traveler');
 
   if (!email) {
     return { error: 'Verified email is required' };
@@ -346,30 +585,95 @@ export function sanitizeUserInput(
 
   const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
   const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
+  const callerIsAdmin = Boolean(options?.isAdmin || isServerAdmin(authUser, existing));
+  const resolvedRole: 'user' | 'admin' =
+    callerIsAdmin ? 'admin' : existing?.role === 'admin' ? 'admin' : 'user';
 
   const user: UserAccount = {
     id: authUser.uid, // Enforced strictly from verified token
     email,
     name,
-    avatarUrl: sanitizeHttpUrl(body.avatarUrl, 512) || sanitizeHttpUrl(authUser.picture, 512),
-    bio: sanitizeText(body.bio, 400) || 'Community luggage traveler',
-    isVerified: Boolean(authUser.emailVerified),
+    role: resolvedRole,
+    avatarUrl: sanitizeHttpUrl(body.avatarUrl, 512) || sanitizeHttpUrl(authUser.picture, 512) || existing?.avatarUrl || '',
+    bio: sanitizeText(body.bio, 400) || existing?.bio || 'Community luggage traveler',
+    isVerified: Boolean(authUser.emailVerified || existing?.isVerified),
     contacts: {
       whatsapp: sanitizeText(rawContacts.whatsapp, 40),
       viber: sanitizeText(rawContacts.viber, 40),
       telegram: sanitizeText(rawContacts.telegram, 64),
+      facebook: sanitizeText(rawContacts.facebook, 200),
       preferred: allowedPreferred.has(rawContacts.preferred) ? rawContacts.preferred : 'whatsapp',
     },
     rating: 5.0,
-    tripsCompleted: 0,
-    memberSince: sanitizeText(body.memberSince, 40) || new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+    tripsCompleted: existing?.tripsCompleted ?? 0,
+    memberSince:
+      sanitizeText(body.memberSince, 40) ||
+      existing?.memberSince ||
+      new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
     languages: Array.isArray(body.languages)
       ? body.languages.slice(0, 10).map((l: unknown) => sanitizeText(l, 40)).filter(Boolean)
-      : ['English', 'Myanmar'],
-    createdAt: sanitizeText(body.createdAt, 40) || new Date().toISOString(),
+      : existing?.languages || ['English', 'Myanmar'],
+    createdAt: existing?.createdAt || sanitizeText(body.createdAt, 40) || new Date().toISOString(),
   };
 
   return { user };
+}
+
+/**
+ * Sanitizes administrator updates on behalf of a target user account.
+ */
+export function sanitizeAdminUserUpdate(
+  existingUser: UserAccount,
+  rawBody: unknown
+): { user?: UserAccount; error?: string } {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return { error: 'Invalid user update payload' };
+  }
+
+  const body = rawBody as Record<string, any>;
+  const name = body.name !== undefined ? sanitizeText(body.name, 80) : existingUser.name;
+  if (!name) {
+    return { error: 'User name cannot be empty' };
+  }
+
+  const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
+  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
+  const role: 'user' | 'admin' =
+    body.role === 'admin' || body.role === 'user' ? body.role : existingUser.role || 'user';
+
+  const updated: UserAccount = {
+    ...existingUser,
+    id: existingUser.id,
+    email: existingUser.email,
+    name,
+    bio: body.bio !== undefined ? sanitizeText(body.bio, 400) : existingUser.bio,
+    role,
+    isVerified: typeof body.isVerified === 'boolean' ? body.isVerified : existingUser.isVerified,
+    contacts: {
+      whatsapp:
+        rawContacts.whatsapp !== undefined
+          ? sanitizeText(rawContacts.whatsapp, 40)
+          : existingUser.contacts?.whatsapp || '',
+      viber:
+        rawContacts.viber !== undefined ? sanitizeText(rawContacts.viber, 40) : existingUser.contacts?.viber || '',
+      telegram:
+        rawContacts.telegram !== undefined
+          ? sanitizeText(rawContacts.telegram, 64)
+          : existingUser.contacts?.telegram || '',
+      facebook:
+        rawContacts.facebook !== undefined
+          ? sanitizeText(rawContacts.facebook, 200)
+          : existingUser.contacts?.facebook || '',
+      preferred: allowedPreferred.has(rawContacts.preferred)
+        ? rawContacts.preferred
+        : existingUser.contacts?.preferred || 'whatsapp',
+    },
+    languages: Array.isArray(body.languages)
+      ? body.languages.slice(0, 10).map((l: unknown) => sanitizeText(l, 40)).filter(Boolean)
+      : existingUser.languages || ['English', 'Myanmar'],
+  };
+
+  return { user: updated };
 }
 
 /**
@@ -405,7 +709,7 @@ export function resolveAllowedCorsOrigin(req: any): string | null {
   return allowed.has(origin) ? origin : null;
 }
 
-export function applyCorsHeaders(req: any, res: any, methods: string = 'GET, POST, PATCH, DELETE, OPTIONS'): void {
+export function applyCorsHeaders(req: any, res: any, methods: string = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'): void {
   const allowedOrigin = resolveAllowedCorsOrigin(req);
   res.setHeader('Vary', 'Origin');
   if (allowedOrigin) {

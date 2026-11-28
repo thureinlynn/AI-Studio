@@ -515,8 +515,14 @@ export function areTripListsEquivalent(a: TripPost[], b: TripPost[]): boolean {
       x.id !== y.id ||
       x.status !== y.status ||
       x.createdAt !== y.createdAt ||
+      x.updatedAt !== y.updatedAt ||
       x.weightAvailableKg !== y.weightAvailableKg ||
-      x.lastDropOffDate !== y.lastDropOffDate
+      x.lastDropOffDate !== y.lastDropOffDate ||
+      x.checkOutDate !== y.checkOutDate ||
+      x.departureCity !== y.departureCity ||
+      x.arrivalCity !== y.arrivalCity ||
+      x.traveler?.name !== y.traveler?.name ||
+      x.announcement !== y.announcement
     ) {
       return false;
     }

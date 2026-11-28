@@ -1,4 +1,7 @@
 import { User } from '../types/user';
+import { TripPost } from '../types/trip';
+
+export const PRIMARY_ADMIN_EMAILS = ['luukyone.app@gmail.com'];
 
 export interface FirebaseAuthErrorLike {
   code?: string;
@@ -7,6 +10,57 @@ export interface FirebaseAuthErrorLike {
 
 export interface ProviderProfileLike {
   photoURL?: string | null;
+}
+
+export interface AuthVerificationSubject {
+  uid?: string | null;
+  email?: string | null;
+  emailVerified?: boolean;
+}
+
+/**
+ * Strictly determines whether the current user has verified administrator authorization.
+ * Never trusts display names, unverified demo sessions, or unverified emails.
+ */
+export function isVerifiedAdminUser(
+  user: User | null | undefined,
+  firebaseUser?: AuthVerificationSubject | null,
+  serverAdminToken?: string | null
+): boolean {
+  if (!user) return false;
+  if (user.authProvider === 'demo') return false;
+
+  if (user.authProvider === 'admin_token' && user.role === 'admin' && Boolean(serverAdminToken && serverAdminToken.trim())) {
+    return true;
+  }
+
+  if (firebaseUser && firebaseUser.uid) {
+    const fbEmail = (firebaseUser.email || '').trim().toLowerCase();
+    if (firebaseUser.emailVerified === true && PRIMARY_ADMIN_EMAILS.includes(fbEmail)) {
+      return true;
+    }
+    if (firebaseUser.uid === user.id && user.role === 'admin') {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Returns true if the active user is the trip owner OR a verified administrator.
+ */
+export function canManageTrip(
+  user: User | null | undefined,
+  trip: Pick<TripPost, 'userId'> | null | undefined,
+  options?: {
+    firebaseUser?: AuthVerificationSubject | null;
+    serverAdminToken?: string | null;
+  }
+): boolean {
+  if (!user || !trip) return false;
+  if (Boolean(trip.userId && user.id === trip.userId)) return true;
+  return isVerifiedAdminUser(user, options?.firebaseUser, options?.serverAdminToken);
 }
 
 /**
@@ -73,13 +127,14 @@ export interface ResolveProfileParams {
   createdAt: string;
   memberSince: string;
   existingData?: Record<string, any> | null;
-  authProvider?: 'google' | 'password' | 'demo';
+  authProvider?: 'google' | 'password' | 'demo' | 'admin_token';
   isGoogleVerified?: boolean;
+  isAdminVerified?: boolean;
 }
 
 /**
  * Deterministically merges Firebase Auth identity with existing Firestore user data
- * without overwriting saved contacts, bio, or trip history.
+ * without overwriting saved contacts, bio, role, or trip history.
  */
 export function buildResolvedUserProfile({
   uid,
@@ -91,17 +146,20 @@ export function buildResolvedUserProfile({
   existingData,
   authProvider,
   isGoogleVerified,
+  isAdminVerified,
 }: ResolveProfileParams): User {
   const cleanEmail = (email || existingData?.email || '').trim();
   const fallbackName = cleanEmail ? cleanEmail.split('@')[0] : 'Traveler';
   const data = existingData || {};
-  const resolvedProvider: 'google' | 'password' | 'demo' | undefined =
+  const resolvedProvider: 'google' | 'password' | 'demo' | 'admin_token' | undefined =
     authProvider ||
     data.authProvider ||
     (isGoogleVerified || data.isGoogleVerified ? 'google' : undefined);
   const resolvedGoogleVerified = Boolean(
     isGoogleVerified || data.isGoogleVerified || resolvedProvider === 'google'
   );
+  const resolvedRole: 'user' | 'admin' =
+    isAdminVerified || data.role === 'admin' ? 'admin' : 'user';
 
   return {
     id: uid,
@@ -113,8 +171,9 @@ export function buildResolvedUserProfile({
       (existingData
         ? 'Community traveler on LuuKyone.'
         : 'Community traveler sharing extra baggage allowance.'),
-    isVerified: false,
+    isVerified: Boolean(data.isVerified),
     isGoogleVerified: resolvedGoogleVerified,
+    role: resolvedRole,
     ...(resolvedProvider ? { authProvider: resolvedProvider } : {}),
     createdAt,
     memberSince,

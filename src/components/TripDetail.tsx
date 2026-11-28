@@ -40,6 +40,7 @@ import {
   User,
   Luggage,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 import { trackConversion } from '../firebase';
 
@@ -48,8 +49,8 @@ interface TripDetailProps {
 }
 
 export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
-  const { closeTripDetail, openSafetyModal, openPublicProfile, deleteTrip, toggleTripStatus, trips } = useTrips();
-  const { user } = useAuth();
+  const { closeTripDetail, openSafetyModal, openPublicProfile, deleteTrip, toggleTripStatus, openEditTripModal, trips } = useTrips();
+  const { user, isAdmin } = useAuth();
   const { t, translateItem } = useLanguage();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -65,6 +66,7 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
   const dropOffStatus = getDropOffStatus(trip.lastDropOffDate);
 
   const isOwner = Boolean(user && trip.userId && user.id === trip.userId);
+  const canManage = isOwner || isAdmin;
 
   const isOwnTrip = Boolean(user && user.id === trip.userId);
   const isGoogleVerified = isGoogleVerifiedUser(
@@ -330,20 +332,37 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
         {/* Right Column: Traveler Profile & Direct Contact Buttons (4 cols) */}
         <div className="lg:col-span-4 space-y-6">
 
-          {/* Owner Trip Controls (Visible only to the authenticated traveler who posted this trip) */}
-          {isOwner && (
-            <section className="bg-gradient-to-br from-blue-50/90 to-indigo-50/70 dark:from-slate-800 dark:to-slate-800/90 rounded-3xl p-5 border border-blue-200/80 dark:border-slate-700 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
+          {/* Owner / Admin Trip Controls */}
+          {canManage && (
+            <section className={`rounded-3xl p-5 border shadow-xs space-y-3 ${
+              isAdmin && !isOwner
+                ? 'bg-gradient-to-br from-indigo-50/90 to-purple-50/70 dark:from-slate-800 dark:to-indigo-950/30 border-indigo-200/80 dark:border-indigo-900/60'
+                : 'bg-gradient-to-br from-blue-50/90 to-indigo-50/70 dark:from-slate-800 dark:to-slate-800/90 border-blue-200/80 dark:border-slate-700'
+            }`}>
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-blue-900 dark:text-blue-300 uppercase tracking-wider flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  Your Listing Management
+                  {isAdmin && !isOwner
+                    ? `Admin Management (${travelerName})`
+                    : 'Your Listing Management'}
                 </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-600 text-white">
-                  Owner
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full text-white shrink-0 ${
+                  isAdmin && !isOwner ? 'bg-indigo-600' : 'bg-blue-600'
+                }`}>
+                  {isAdmin && !isOwner ? 'Admin' : 'Owner'}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => openEditTripModal(trip)}
+                  className="py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>{t('editTripBtn')}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => toggleTripStatus(trip.id)}

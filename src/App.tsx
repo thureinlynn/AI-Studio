@@ -59,6 +59,16 @@ const VolumetricCalculatorModal = lazy(() =>
     default: m.VolumetricCalculatorModal,
   }))
 );
+const AdminDashboardView = lazy(() =>
+  import('./components/AdminDashboardView').then((m) => ({
+    default: m.AdminDashboardView,
+  }))
+);
+const EditTripModal = lazy(() =>
+  import('./components/EditTripModal').then((m) => ({
+    default: m.EditTripModal,
+  }))
+);
 
 const ViewLoader: React.FC = () => (
   <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center">
@@ -72,6 +82,7 @@ const AppContent: React.FC = () => {
     selectedTripId,
     selectedPartner,
     selectedPartnerId,
+    editingTrip,
     isLoadingTrips,
     isPostModalOpen,
     isAuthModalOpen,
@@ -81,6 +92,7 @@ const AppContent: React.FC = () => {
     confirmDialog,
     closeTripDetail,
     closePartnerDetail,
+    closeEditTripModal,
     closeCalculatorModal,
     activeTab,
   } = useTrips();
@@ -131,6 +143,14 @@ const AppContent: React.FC = () => {
       return {
         title: 'Settings & Preferences | LuuKyone',
         canonicalUrl: formatCanonicalUrl(null, 'settings'),
+        noIndex: true,
+      };
+    }
+
+    if (activeTab === 'admin') {
+      return {
+        title: 'Admin Console | LuuKyone',
+        canonicalUrl: formatCanonicalUrl(null, 'admin'),
         noIndex: true,
       };
     }
@@ -203,6 +223,10 @@ const AppContent: React.FC = () => {
           <Suspense fallback={<ViewLoader />}>
             <HowItWorksView />
           </Suspense>
+        ) : activeTab === 'admin' ? (
+          <Suspense fallback={<ViewLoader />}>
+            <AdminDashboardView />
+          </Suspense>
         ) : activeTab === 'my_trips' ? (
           <Suspense fallback={<ViewLoader />}>
             <MyTripsView />
@@ -221,6 +245,7 @@ const AppContent: React.FC = () => {
       {/* Modals & Dialogs (lazy-loaded & mounted only when open) */}
       <Suspense fallback={null}>
         {isPostModalOpen && <PostTripModal />}
+        {Boolean(editingTrip) && <EditTripModal trip={editingTrip!} onClose={closeEditTripModal} />}
         {isAuthModalOpen && <AuthModal />}
         {isSafetyModalOpen && <SafetyModal />}
         {Boolean(publicProfileTraveler) && <PublicProfileModal />}

@@ -8,8 +8,26 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isPrimaryAdminEmail() {
+      return isAuthenticated()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'luukyone.app@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdminEmail()
+        || (isAuthenticated() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        || (isAuthenticated()
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin');
     }
 
     function isNonEmptyString(val, maxLen) {
@@ -28,6 +46,21 @@ service cloud.firestore {
       return feeType in ['free', 'voluntary_tip', 'shared_cost'];
     }
 
+    function isValidRole(role) {
+      return role in ['user', 'admin'];
+    }
+
+    function isValidUserFields(data) {
+      return (!('id' in data) || isNonEmptyString(data.id, 128))
+        && (!('name' in data) || isOptionalString(data.name, 80))
+        && (!('bio' in data) || isOptionalString(data.bio, 400))
+        && (!('email' in data) || isOptionalString(data.email, 160))
+        && (!('avatarUrl' in data) || isOptionalString(data.avatarUrl, 512))
+        && (!('role' in data) || isValidRole(data.role))
+        && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('languages' in data) || (data.languages is list && data.languages.size() <= 12));
+    }
+
     function isValidTripDoc(data) {
       return data.keys().hasAll([
           'id',
@@ -44,8 +77,8 @@ service cloud.firestore {
           'status',
           'traveler'
         ])
-        && isNonEmptyString(data.id, 100)
-        && data.userId == request.auth.uid
+        && isNonEmptyString(data.id, 128)
+        && isNonEmptyString(data.userId, 128)
         && isNonEmptyString(data.departureCity, 100)
         && isNonEmptyString(data.departureCountry, 100)
         && isNonEmptyString(data.arrivalCity, 100)
@@ -61,46 +94,74 @@ service cloud.firestore {
         && isValidFeeType(data.serviceFeeType)
         && isValidTripStatus(data.status)
         && (!('announcement' in data) || isOptionalString(data.announcement, 2000))
+        && (!('flightNumber' in data) || isOptionalString(data.flightNumber, 32))
         && (!('dropOffLocationNote' in data) || isOptionalString(data.dropOffLocationNote, 500))
         && (!('pickUpLocationNote' in data) || isOptionalString(data.pickUpLocationNote, 500))
         && (!('feeDescription' in data) || isOptionalString(data.feeDescription, 200))
+        && (!('acceptedItems' in data) || (data.acceptedItems is list && data.acceptedItems.size() <= 25))
+        && (!('prohibitedItems' in data) || (data.prohibitedItems is list && data.prohibitedItems.size() <= 25))
         && data.traveler is map
-        && isNonEmptyString(data.traveler.name, 80)
-        && (!('isVerified' in data.traveler) || data.traveler.isVerified == false);
+        && isNonEmptyString(data.traveler.name, 80);
     }
 
-    // Private User Profiles: strictly owner-only read/write to protect email and contact PII
+    // Explicit Admin UID Grants: readable by self or admin, writable only by existing admin
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isPrimaryAdminEmail();
+      allow create, update, delete: if isValidId(adminId) && isAdmin();
+    }
+
+    // Private User Profiles: owner-scoped or admin-managed, with strict anti-role-escalation
     match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create: if isOwner(userId)
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isPrimaryAdminEmail() || (isAuthenticated() && resource.data.id == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserFields(request.resource.data)
         && (!('id' in request.resource.data) || request.resource.data.id == userId)
-        && (!('isVerified' in request.resource.data) || request.resource.data.isVerified == false)
-        && (!('name' in request.resource.data) || isOptionalString(request.resource.data.name, 80))
-        && (!('bio' in request.resource.data) || isOptionalString(request.resource.data.bio, 400))
-        && (!('email' in request.resource.data) || isOptionalString(request.resource.data.email, 160));
-      allow update: if isOwner(userId)
+        && (!('isVerified' in request.resource.data) || request.resource.data.isVerified == false || isAdmin())
+        && (!('role' in request.resource.data) || request.resource.data.role == 'user' || isAdmin());
+      allow update: if isValidId(userId)
+        && isValidUserFields(request.resource.data)
         && (!('id' in request.resource.data) || request.resource.data.id == userId)
-        && (!('isVerified' in request.resource.data) || request.resource.data.isVerified == resource.data.isVerified)
-        && (!('name' in request.resource.data) || isOptionalString(request.resource.data.name, 80))
-        && (!('bio' in request.resource.data) || isOptionalString(request.resource.data.bio, 400))
-        && (!('email' in request.resource.data) || request.resource.data.email == resource.data.email);
-      allow delete: if isOwner(userId);
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && (!('isVerified' in request.resource.data) || !('isVerified' in resource.data) || request.resource.data.isVerified == resource.data.isVerified)
+            && (!('role' in request.resource.data)
+                || (('role' in resource.data) && request.resource.data.role == resource.data.role)
+                || (!('role' in resource.data) && request.resource.data.role == 'user'))
+            && (!('email' in request.resource.data) || !('email' in resource.data) || request.resource.data.email == resource.data.email)
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // Public Trip Listings: publicly readable, strictly authenticated & owner-scoped mutations
+    // Public Trip Listings: publicly readable, editable & deletable by owner or admin
     match /trips/{tripId} {
       allow read: if true;
       allow create: if isAuthenticated()
+        && isValidId(tripId)
         && isValidTripDoc(request.resource.data)
-        && request.resource.data.id == tripId;
+        && request.resource.data.id == tripId
+        && (request.resource.data.userId == request.auth.uid || isAdmin())
+        && (!('isVerified' in request.resource.data.traveler) || request.resource.data.traveler.isVerified == false || isAdmin());
       allow update: if isAuthenticated()
-        && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == resource.data.userId
+        && isValidId(tripId)
+        && isValidTripDoc(request.resource.data)
         && request.resource.data.id == resource.data.id
-        && isValidTripStatus(request.resource.data.status)
-        && (!('traveler' in request.resource.data) || request.resource.data.traveler.isVerified == resource.data.traveler.isVerified);
+        && request.resource.data.userId == resource.data.userId
+        && (
+          isAdmin()
+          || (
+            resource.data.userId == request.auth.uid
+            && (!('isVerified' in request.resource.data.traveler) || !('isVerified' in resource.data.traveler) || request.resource.data.traveler.isVerified == resource.data.traveler.isVerified)
+          )
+        );
       allow delete: if isAuthenticated()
-        && resource.data.userId == request.auth.uid;
+        && isValidId(tripId)
+        && (resource.data.userId == request.auth.uid || isAdmin());
     }
 
     // Default deny everything else

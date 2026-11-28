@@ -3,11 +3,11 @@ import { useTrips } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { TripCard } from './TripCard';
-import { Luggage, Plus, LogIn, CheckCircle2, AlertCircle, Trash2, ToggleLeft, ToggleRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Luggage, Plus, LogIn, CheckCircle2, AlertCircle, Trash2, ToggleLeft, ToggleRight, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
 import { isDropOffDatePassed } from '../utils/tripUtils';
 
 export const MyTripsView: React.FC = () => {
-  const { trips, openPostModal, openAuthModal, deleteTrip, toggleTripStatus } = useTrips();
+  const { trips, openPostModal, openAuthModal, deleteTrip, toggleTripStatus, openEditTripModal } = useTrips();
   const { user, isAuthenticated } = useAuth();
   const { t } = useLanguage();
 
@@ -128,14 +128,26 @@ export const MyTripsView: React.FC = () => {
                     )}
                   </button>
 
-                  <button
-                    onClick={() => deleteTrip(trip.id)}
-                    className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
-                    title="Delete post"
-                    aria-label="Delete trip"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditTripModal(trip)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg font-semibold transition-colors cursor-pointer"
+                      title="Edit trip"
+                      aria-label="Edit trip"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      onClick={() => deleteTrip(trip.id)}
+                      className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                      title="Delete post"
+                      aria-label="Delete trip"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

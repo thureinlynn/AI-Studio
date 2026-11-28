@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered traveler or administrator profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "isVerified": { "type": "boolean" },
+        "isGoogleVerified": { "type": "boolean" },
+        "authProvider": { "type": "string", "enum": ["google", "password", "demo", "admin_token"] },
+        "contacts": { "type": "object" },
+        "tripsCount": { "type": "number" },
+        "languages": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "memberSince": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "email"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Explicit administrator privilege grant keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "grantedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid"]
+    },
+    "Trip": {
+      "title": "Trip",
+      "description": "Public traveler luggage space classified listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "departureCity": { "type": "string", "maxLength": 100 },
+        "departureCountry": { "type": "string", "maxLength": 100 },
+        "departureAirportCode": { "type": "string", "maxLength": 16 },
+        "arrivalCity": { "type": "string", "maxLength": 100 },
+        "arrivalCountry": { "type": "string", "maxLength": 100 },
+        "arrivalAirportCode": { "type": "string", "maxLength": 16 },
+        "departureDate": { "type": "string", "maxLength": 40 },
+        "arrivalDate": { "type": "string", "maxLength": 40 },
+        "lastDropOffDate": { "type": "string", "maxLength": 40 },
+        "checkOutDate": { "type": "string", "maxLength": 40 },
+        "weightCapacityKg": { "type": "number" },
+        "weightAvailableKg": { "type": "number" },
+        "serviceFeeType": { "type": "string", "enum": ["free", "voluntary_tip", "shared_cost"] },
+        "feeDescription": { "type": "string", "maxLength": 200 },
+        "announcement": { "type": "string", "maxLength": 2000 },
+        "flightNumber": { "type": "string", "maxLength": 32 },
+        "dropOffLocationNote": { "type": "string", "maxLength": 500 },
+        "pickUpLocationNote": { "type": "string", "maxLength": 500 },
+        "acceptedItems": { "type": "array" },
+        "prohibitedItems": { "type": "array" },
+        "contacts": { "type": "object" },
+        "traveler": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "fully_booked", "completed"] }
+      },
+      "required": [
+        "id",
+        "userId",
+        "departureCity",
+        "departureCountry",
+        "arrivalCity",
+        "arrivalCountry",
+        "lastDropOffDate",
+        "checkOutDate",
+        "weightCapacityKg",
+        "weightAvailableKg",
+        "serviceFeeType",
+        "status",
+        "traveler"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles containing contact PII and RBAC role; readable/writable only by owner or admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Admin UID grants managed exclusively by existing admins."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Public trip listings; editable and deletable by listing owner or admin."
+    }
+  }
+}

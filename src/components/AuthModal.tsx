@@ -29,12 +29,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ShieldCheck,
 } from 'lucide-react';
 
 export const AuthModal: React.FC = () => {
   const {
     user,
     isAuthenticated,
+    isAdmin,
     loginWithGoogle,
     loginWithFirebase,
     signUpWithFirebase,
@@ -42,7 +44,7 @@ export const AuthModal: React.FC = () => {
     logout,
     instantSignIn,
   } = useAuth();
-  const { isAuthModalOpen, closeAuthModal, trips, openTripDetail, openPostModal, deleteTrip } = useTrips();
+  const { isAuthModalOpen, closeAuthModal, trips, openTripDetail, openPostModal, deleteTrip, setActiveTab } = useTrips();
   const { t } = useLanguage();
 
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
@@ -232,6 +234,12 @@ export const AuthModal: React.FC = () => {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <h4 className="font-bold text-slate-900 dark:text-white truncate text-base">{user.name}</h4>
                     {isGoogleVerifiedUser(user) && <GoogleVerifiedBadge />}
+                    {isAdmin && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>Admin</span>
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">{user.email}</div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -242,6 +250,20 @@ export const AuthModal: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAuthModal();
+                    setActiveTab('admin');
+                  }}
+                  className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Open Admin Console</span>
+                </button>
+              )}
 
               {/* Saved Contact Channels */}
               <div className="space-y-2 text-xs">

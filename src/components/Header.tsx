@@ -3,17 +3,17 @@ import { useTrips } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { normalizeAvatarUrl, handleAvatarImageError } from '../utils/userUtils';
-import { Plus, ShieldAlert, User, Calculator } from 'lucide-react';
+import { Plus, ShieldAlert, ShieldCheck, User, Calculator } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export const Header: React.FC = () => {
   const { openPostModal, openAuthModal, openSafetyModal, openCalculatorModal, activeTab, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isAdmin } = useAuth();
   const { t } = useLanguage();
 
   const headerAvatar = user ? normalizeAvatarUrl(user.avatarUrl, user.id, user) : '';
 
-  const handleNavClick = (tab: 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings') => {
+  const handleNavClick = (tab: 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings' | 'admin') => {
     closeTripDetail();
     closePartnerDetail();
     setActiveTab(tab);
@@ -92,6 +92,19 @@ export const Header: React.FC = () => {
           >
             {t('navSettings')}
           </button>
+          {isAdmin && (
+            <button
+              onClick={() => handleNavClick('admin')}
+              className={`flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer hover:text-indigo-700 dark:hover:text-indigo-300 py-1 ${
+                activeTab === 'admin'
+                  ? 'text-indigo-700 dark:text-indigo-300 font-bold border-b-2 border-indigo-600'
+                  : 'text-indigo-600 dark:text-indigo-400 font-semibold'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{t('navAdmin')}</span>
+            </button>
+          )}
           <button
             onClick={openAuthModal}
             className="flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer hover:text-slate-900 dark:hover:text-white py-1"
@@ -111,8 +124,13 @@ export const Header: React.FC = () => {
             ) : (
               <User className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             )}
-            <span className="flex items-center gap-1">
+            <span className="flex items-center gap-1.5">
               <span>{isAuthenticated && user ? user.name.split(' ')[0] : t('navLogin')}</span>
+              {isAdmin && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300">
+                  Admin
+                </span>
+              )}
             </span>
           </button>
         </nav>

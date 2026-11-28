@@ -23,22 +23,18 @@ export function isAdminAccount(identifier?: any): boolean {
     const role = String(identifier.role || '').toLowerCase().trim();
     return (
       email.includes('admin') ||
-      email.includes('thurein') ||
-      email === 'thureinlynn.mm@gmail.com' ||
+      email === 'luukyone.app@gmail.com' ||
       name.includes('admin') ||
-      name.includes('thurein') ||
       name.includes('uncle') ||
       id.includes('admin') ||
-      id.includes('thurein') ||
       role === 'admin'
     );
   }
   const clean = String(identifier).toLowerCase().trim();
   return (
     clean.includes('admin') ||
-    clean.includes('thurein') ||
     clean.includes('uncle') ||
-    clean === 'thureinlynn.mm@gmail.com' ||
+    clean === 'luukyone.app@gmail.com' ||
     clean === 'admin@luukyone.com'
   );
 }

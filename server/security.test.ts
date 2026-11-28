@@ -4,7 +4,11 @@ import crypto from 'crypto';
 import {
   verifyFirebaseIdToken,
   sanitizeTripInput,
+  sanitizeTripUpdate,
   sanitizeUserInput,
+  sanitizeAdminUserUpdate,
+  sanitizeUserForClient,
+  isServerAdmin,
   isTripOwner,
   isValidTripStatus,
   isValidTripId,
@@ -13,6 +17,12 @@ import {
   checkRateLimit,
   DEFAULT_FIREBASE_PROJECT_ID,
 } from './security.ts';
+import {
+  hashAdminPassword,
+  verifyAdminPassword,
+  issueAdminSessionToken,
+  verifyAdminSessionToken,
+} from './adminAuth.ts';
 
 function base64UrlEncode(input: Buffer | string): string {
   return Buffer.from(input)
@@ -225,3 +235,166 @@ test('ownership, status, ID, URL, CORS, and rate limit guards behave safely', ()
   assert.equal(checkRateLimit(req, 'test-bucket', 2, 60_000), true);
   assert.equal(checkRateLimit(req, 'test-bucket', 2, 60_000), false);
 });
+
+test('adminAuth hashes passwords with salt+scrypt and signs/verifies HMAC session tokens safely', () => {
+  const hash1 = hashAdminPassword('Str0ngAdminPass!');
+  const hash2 = hashAdminPassword('Str0ngAdminPass!');
+  assert.notEqual(hash1, hash2);
+  assert.equal(verifyAdminPassword('Str0ngAdminPass!', hash1), true);
+  assert.equal(verifyAdminPassword('WrongPassword', hash1), false);
+  assert.equal(verifyAdminPassword('Str0ngAdminPass!', 'invalid-hash-format'), false);
+
+  const token = issueAdminSessionToken(
+    {
+      uid: 'admin-1',
+      email: 'luukyone.app@gmail.com',
+      name: 'Primary Admin',
+    },
+    { ttlSeconds: 60 }
+  );
+  const verified = verifyAdminSessionToken(`Bearer ${token}`);
+  assert.ok(verified);
+  assert.equal(verified.uid, 'admin-1');
+  assert.equal(verified.role, 'admin');
+
+  const [headerB64, _payloadB64, sigB64] = token.split('.');
+  const forgedPayload = base64UrlEncode(
+    JSON.stringify({ uid: 'hacker', email: 'h@x.com', name: 'Hacker', role: 'admin', exp: Date.now() + 60_000 })
+  );
+  assert.equal(verifyAdminSessionToken(`${headerB64}.${forgedPayload}.${sigB64}`), null);
+
+  const expiredToken = issueAdminSessionToken(
+    {
+      uid: 'admin-1',
+      email: 'luukyone.app@gmail.com',
+      name: 'Primary Admin',
+    },
+    { ttlSeconds: -10 }
+  );
+  assert.equal(verifyAdminSessionToken(expiredToken), null);
+});
+
+test('RBAC prevents role escalation, protects passwordHash, and enables admin trip & user edits preserving ownership', () => {
+  const regularAuth = {
+    uid: 'user-101',
+    email: 'luukyone.app@gmail.com',
+    emailVerified: false,
+    name: 'Unverified Spoofer',
+  };
+  assert.equal(isServerAdmin(regularAuth), false);
+  assert.equal(
+    isServerAdmin({
+      uid: 'old-owner',
+      email: 'thureinlynn.mm@gmail.com',
+      emailVerified: true,
+      name: 'Former Admin',
+    }),
+    false
+  );
+
+  const sanitizedSelfSignup = sanitizeUserInput(
+    { name: 'Regular', role: 'admin', isVerified: true },
+    regularAuth
+  );
+  assert.ok(sanitizedSelfSignup.user);
+  assert.equal(sanitizedSelfSignup.user.role, 'user');
+  assert.equal(sanitizedSelfSignup.user.isVerified, false);
+
+  const verifiedPrimaryAdmin = {
+    uid: 'admin-real',
+    email: 'LUUKYONE.APP@gmail.com',
+    emailVerified: true,
+    name: 'LuuKyone Admin',
+  };
+  assert.equal(isServerAdmin(verifiedPrimaryAdmin), true);
+  assert.equal(
+    isServerAdmin({ uid: 'user-2', email: 'op@luukyone.com', isAdminSession: true }),
+    true
+  );
+
+  const existingTrip = sanitizeTripInput(
+    {
+      id: 'trip-abc',
+      departureCity: 'Bangkok',
+      departureCountry: 'Thailand',
+      arrivalCity: 'Yangon',
+      arrivalCountry: 'Myanmar',
+      lastDropOffDate: '2026-12-05',
+      checkOutDate: '2026-12-06',
+      weightCapacityKg: 20,
+      weightAvailableKg: 10,
+      serviceFeeType: 'free',
+      announcement: 'Original post',
+      traveler: { name: 'Traveler One' },
+    },
+    { uid: 'owner-uid', email: 'owner@example.com', name: 'Traveler One' }
+  ).trip!;
+
+  // Non-owner blocked from editing
+  const intruderUpdate = sanitizeTripUpdate(
+    existingTrip,
+    { departureCity: 'Tokyo' },
+    { uid: 'other-user', email: 'other@example.com' },
+    false
+  );
+  assert.ok(intruderUpdate.error);
+
+  // Invalid date ordering rejected
+  const badDateUpdate = sanitizeTripUpdate(
+    existingTrip,
+    { lastDropOffDate: '2026-12-10', checkOutDate: '2026-12-06' },
+    verifiedPrimaryAdmin,
+    true
+  );
+  assert.ok(badDateUpdate.error);
+
+  // Admin can edit another user's trip and preserve original userId & createdAt
+  const adminUpdate = sanitizeTripUpdate(
+    existingTrip,
+    {
+      userId: 'attempt-overwrite-uid',
+      departureCity: 'Seoul',
+      departureCountry: 'South Korea',
+      weightAvailableKg: 15,
+      status: 'fully_booked',
+      traveler: { name: 'Corrected Name', bio: 'Updated bio' },
+    },
+    verifiedPrimaryAdmin,
+    true
+  );
+  assert.equal(adminUpdate.error, undefined);
+  assert.ok(adminUpdate.trip);
+  assert.equal(adminUpdate.trip.userId, 'owner-uid');
+  assert.equal(adminUpdate.trip.createdAt, existingTrip.createdAt);
+  assert.equal(adminUpdate.trip.departureCity, 'Seoul');
+  assert.equal(adminUpdate.trip.weightAvailableKg, 15);
+  assert.equal(adminUpdate.trip.status, 'fully_booked');
+  assert.equal(adminUpdate.trip.traveler.name, 'Corrected Name');
+
+  // Admin user update sanitizes role & strips passwordHash for client responses
+  const userUpdate = sanitizeAdminUserUpdate(
+    {
+      id: 'owner-uid',
+      name: 'Traveler One',
+      email: 'owner@example.com',
+      avatarUrl: '',
+      bio: 'Old',
+      isVerified: false,
+      role: 'user',
+      passwordHash: 'secret-scrypt-hash',
+      memberSince: '2026',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      contacts: { whatsapp: '+66111', viber: '', telegram: '', preferred: 'whatsapp' },
+      languages: ['English'],
+    },
+    { name: 'Updated Traveler', role: 'admin', isVerified: true, contacts: { telegram: '@new_tg' } }
+  );
+  assert.ok(userUpdate.user);
+  assert.equal(userUpdate.user.role, 'admin');
+  assert.equal(userUpdate.user.isVerified, true);
+  assert.equal(userUpdate.user.contacts?.telegram, '@new_tg');
+
+  const stripped = sanitizeUserForClient(userUpdate.user) as Record<string, any>;
+  assert.equal('passwordHash' in stripped, false);
+});
+

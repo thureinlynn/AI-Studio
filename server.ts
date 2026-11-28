@@ -8,16 +8,27 @@ import {
   getAllTrips,
   getTripById,
   saveTrip,
+  updateTripById,
   updateTripStatus,
   deleteTripById,
+  getAllUsers,
   findUserById,
   findUserByEmail,
   saveUser,
+  updateUserById,
+  syncUserInfoToTrips,
+  ensureBootstrapAdmin,
 } from './server/storage.ts';
 import {
-  verifyFirebaseIdToken,
+  verifyRequestAuth,
+  isServerAdmin,
   sanitizeTripInput,
+  sanitizeTripUpdate,
   sanitizeUserInput,
+  sanitizeAdminUserUpdate,
+  sanitizeUserForClient,
+  sanitizeText,
+  sanitizeHttpUrl,
   isValidTripStatus,
   isValidTripId,
   isTripOwner,
@@ -25,12 +36,15 @@ import {
   applySecurityHeaders,
   checkRateLimit,
 } from './server/security.ts';
+import { hashAdminPassword, verifyAdminPassword, issueAdminSessionToken } from './server/adminAuth.ts';
 import { generateSitemapXml, SITE_URL } from './src/utils/seoUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
+  await ensureBootstrapAdmin();
+
   const app = express();
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
@@ -109,7 +123,7 @@ async function startServer() {
 
   // Allowlisted CORS for /api/*
   app.use('/api', (req, res, next) => {
-    applyCorsHeaders(req, res, 'GET, POST, PATCH, DELETE, OPTIONS');
+    applyCorsHeaders(req, res, 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
     }
@@ -142,6 +156,16 @@ async function startServer() {
     }
   });
 
+  async function resolveCallerAdmin(authUser: NonNullable<Awaited<ReturnType<typeof verifyRequestAuth>>>) {
+    const storedCaller =
+      (await findUserById(authUser.uid)) ||
+      (authUser.email ? await findUserByEmail(authUser.email) : null);
+    return {
+      storedCaller,
+      isAdmin: isServerAdmin(authUser, storedCaller),
+    };
+  }
+
   // API Routes: Trips
   app.get('/api/trips', async (req, res) => {
     if (!checkRateLimit(req, 'trips-read', 120)) {
@@ -161,20 +185,25 @@ async function startServer() {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
-      const authUser = await verifyFirebaseIdToken(req.headers.authorization);
+      const authUser = await verifyRequestAuth(req.headers.authorization);
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
+      const { isAdmin } = await resolveCallerAdmin(authUser);
       const { trip, error } = sanitizeTripInput(req.body, authUser);
       if (error || !trip) {
         return res.status(400).json({ error: error || 'Invalid trip payload' });
       }
 
-      // If replacing an existing trip ID, verify ownership first
       const existing = await getTripById(trip.id);
-      if (existing && !isTripOwner(existing, authUser.uid)) {
+      if (existing && !isTripOwner(existing, authUser.uid) && !isAdmin) {
         return res.status(403).json({ error: 'Forbidden: you do not own this trip' });
+      }
+
+      if (existing && isAdmin) {
+        trip.userId = existing.userId;
+        trip.createdAt = existing.createdAt;
       }
 
       const saved = await saveTrip(trip);
@@ -190,28 +219,65 @@ async function startServer() {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
-      const authUser = await verifyFirebaseIdToken(req.headers.authorization);
+      const authUser = await verifyRequestAuth(req.headers.authorization);
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
+      const { isAdmin } = await resolveCallerAdmin(authUser);
       const id = req.params.id || req.query.id || req.body?.id;
-      const { status } = req.body || {};
-      if (!isValidTripId(id) || !isValidTripStatus(status)) {
-        return res.status(400).json({ error: 'Valid trip ID and status are required' });
+      if (!isValidTripId(id)) {
+        return res.status(400).json({ error: 'Valid trip ID is required' });
       }
 
+      const body = req.body || {};
       const existing = await getTripById(id);
+
+      // Determine whether this is a status-only toggle or a full trip edit
+      const bodyKeys = Object.keys(body).filter((k) => k !== 'id');
+      const isStatusOnly = bodyKeys.length === 1 && bodyKeys[0] === 'status';
+
+      if (isStatusOnly) {
+        if (!isValidTripStatus(body.status)) {
+          return res.status(400).json({ error: 'Valid trip status is required' });
+        }
+        if (!existing) {
+          return res.status(404).json({ error: 'Trip not found' });
+        }
+        if (!isTripOwner(existing, authUser.uid) && !isAdmin) {
+          return res.status(403).json({ error: 'Forbidden: you can only modify your own trip listings' });
+        }
+        const updated = await updateTripStatus(id, body.status);
+        return res.json(updated);
+      }
+
       if (!existing) {
+        // If an admin edits a Firestore-originated trip not yet cached in server storage, allow verified upsert
+        if (isAdmin && typeof body.userId === 'string' && body.userId.trim()) {
+          const baseTripRes = sanitizeTripInput(body, {
+            ...authUser,
+            uid: sanitizeText(body.userId, 128),
+          });
+          if (baseTripRes.error || !baseTripRes.trip) {
+            return res.status(400).json({ error: baseTripRes.error || 'Trip not found' });
+          }
+          const created = await saveTrip({ ...baseTripRes.trip, id, updatedAt: new Date().toISOString() });
+          return res.json(created);
+        }
         return res.status(404).json({ error: 'Trip not found' });
       }
 
-      if (!isTripOwner(existing, authUser.uid)) {
+      if (!isTripOwner(existing, authUser.uid) && !isAdmin) {
         return res.status(403).json({ error: 'Forbidden: you can only modify your own trip listings' });
       }
 
-      const updated = await updateTripStatus(id, status);
-      res.json(updated);
+      const { trip: updatedTrip, error } = sanitizeTripUpdate(existing, body, authUser, isAdmin);
+      if (error || !updatedTrip) {
+        return res.status(400).json({ error: error || 'Invalid trip update payload' });
+      }
+
+      const saved = await updateTripById(id, updatedTrip);
+      return res.json(saved);
     } catch (err) {
       console.error('Error updating trip:', err);
       res.status(500).json({ error: 'Failed to update trip' });
@@ -220,17 +286,20 @@ async function startServer() {
 
   app.patch('/api/trips/:id', handlePatchTrip);
   app.patch('/api/trips', handlePatchTrip);
+  app.put('/api/trips/:id', handlePatchTrip);
+  app.put('/api/trips', handlePatchTrip);
 
   const handleDeleteTrip = async (req: any, res: any) => {
     if (!checkRateLimit(req, 'trips-write', 30)) {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
-      const authUser = await verifyFirebaseIdToken(req.headers.authorization);
+      const authUser = await verifyRequestAuth(req.headers.authorization);
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
+      const { isAdmin } = await resolveCallerAdmin(authUser);
       const id = req.params.id || req.query.id || req.body?.id;
       if (!isValidTripId(id)) {
         return res.status(400).json({ error: 'Valid trip id is required' });
@@ -241,7 +310,7 @@ async function startServer() {
         return res.status(404).json({ error: 'Trip not found' });
       }
 
-      if (!isTripOwner(existing, authUser.uid)) {
+      if (!isTripOwner(existing, authUser.uid) && !isAdmin) {
         return res.status(403).json({ error: 'Forbidden: you can only delete your own trip listings' });
       }
 
@@ -256,25 +325,35 @@ async function startServer() {
   app.delete('/api/trips/:id', handleDeleteTrip);
   app.delete('/api/trips', handleDeleteTrip);
 
-  // API Routes: Users (Strictly authenticated, self-only access)
+  // API Routes: Users (Self-only for regular users; full list for verified Admins)
   app.get('/api/users', async (req, res) => {
     if (!checkRateLimit(req, 'users-read', 60)) {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
-      const authUser = await verifyFirebaseIdToken(req.headers.authorization);
+      const authUser = await verifyRequestAuth(req.headers.authorization);
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
+      const { storedCaller, isAdmin } = await resolveCallerAdmin(authUser);
+      if (req.query.all === 'true') {
+        if (!isAdmin) {
+          return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+        }
+        const all = await getAllUsers();
+        return res.json(all.map(sanitizeUserForClient));
+      }
+
       const profile =
+        storedCaller ||
         (await findUserById(authUser.uid)) ||
         (authUser.email ? await findUserByEmail(authUser.email) : null);
 
       if (!profile || profile.id !== authUser.uid) {
         return res.status(404).json({ error: 'User profile not found' });
       }
-      return res.json(profile);
+      return res.json(sanitizeUserForClient(profile));
     } catch (err) {
       console.error('Error fetching user profile:', err);
       res.status(500).json({ error: 'Failed to fetch user profile' });
@@ -286,18 +365,19 @@ async function startServer() {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
-      const authUser = await verifyFirebaseIdToken(req.headers.authorization);
+      const authUser = await verifyRequestAuth(req.headers.authorization);
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
-      const { user, error } = sanitizeUserInput(req.body, authUser);
+      const existing = await findUserById(authUser.uid);
+      const { user, error } = sanitizeUserInput(req.body, authUser, { existingUser: existing });
       if (error || !user) {
         return res.status(400).json({ error: error || 'Invalid user data' });
       }
 
       const saved = await saveUser(user);
-      res.status(201).json(saved);
+      res.status(201).json(sanitizeUserForClient(saved));
     } catch (err) {
       console.error('Error saving user:', err);
       res.status(500).json({ error: 'Failed to save user' });
@@ -309,26 +389,230 @@ async function startServer() {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
-      const authUser = await verifyFirebaseIdToken(req.headers.authorization);
+      const authUser = await verifyRequestAuth(req.headers.authorization);
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
       let user = await findUserById(authUser.uid);
+      const { isAdmin } = await resolveCallerAdmin(authUser);
       if (!user) {
-        const sanitized = sanitizeUserInput(req.body || {}, authUser);
+        const sanitized = sanitizeUserInput(req.body || {}, authUser, { isAdmin });
         if (sanitized.error || !sanitized.user) {
           return res.status(400).json({ error: sanitized.error || 'Invalid user profile' });
         }
         user = await saveUser(sanitized.user);
+      } else if (isAdmin && user.role !== 'admin') {
+        user = (await updateUserById(user.id, { ...user, role: 'admin' })) || user;
       }
 
-      res.json(user);
+      res.json(sanitizeUserForClient(user));
     } catch (err) {
       console.error('Error logging in user:', err);
       res.status(500).json({ error: 'Failed to login' });
     }
   });
+
+  // API Routes: Admin Authentication & User Management
+  app.post('/api/admin/login', async (req, res) => {
+    if (!checkRateLimit(req, 'admin-login', 10)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    }
+    try {
+      const email = sanitizeText(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email and password are required' });
+      }
+
+      const account = await findUserByEmail(email);
+      if (
+        !account ||
+        account.role !== 'admin' ||
+        !account.passwordHash ||
+        !verifyAdminPassword(password, account.passwordHash)
+      ) {
+        return res.status(401).json({ error: 'Invalid admin credentials' });
+      }
+
+      const token = issueAdminSessionToken({
+        uid: account.id,
+        email: account.email,
+        name: account.name,
+      });
+
+      return res.json({
+        token,
+        user: sanitizeUserForClient(account),
+      });
+    } catch (err) {
+      console.error('Error in admin login:', err);
+      return res.status(500).json({ error: 'Failed to sign in' });
+    }
+  });
+
+  app.get('/api/admin/users', async (req, res) => {
+    if (!checkRateLimit(req, 'admin-read', 60)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const users = await getAllUsers();
+      return res.json(users.map(sanitizeUserForClient));
+    } catch (err) {
+      console.error('Error listing users for admin:', err);
+      return res.status(500).json({ error: 'Failed to list users' });
+    }
+  });
+
+  app.post('/api/admin/users', async (req, res) => {
+    if (!checkRateLimit(req, 'admin-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const email = sanitizeText(req.body?.email, 160).toLowerCase();
+      const name = sanitizeText(req.body?.name, 80);
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const role = req.body?.role === 'user' ? 'user' : 'admin';
+
+      if (!email || !email.includes('@')) {
+        return res.status(400).json({ error: 'Valid email address is required' });
+      }
+      if (!name) {
+        return res.status(400).json({ error: 'Account name is required' });
+      }
+      if (password && password.length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters' });
+      }
+
+      const existing = await findUserByEmail(email);
+      if (!existing && !password && !req.body?.id) {
+        return res.status(400).json({ error: 'Password (min 8 characters) is required for a new credentialed account' });
+      }
+
+      const rawContacts = req.body?.contacts && typeof req.body.contacts === 'object' ? req.body.contacts : {};
+      const nowIso = new Date().toISOString();
+      const newOrUpdated = await saveUser({
+        id: existing?.id || sanitizeText(req.body?.id, 128) || `${role}-${Date.now()}`,
+        email,
+        name,
+        role,
+        bio: sanitizeText(req.body?.bio, 400) || existing?.bio || (role === 'admin' ? 'Platform Administrator' : 'Community traveler'),
+        isVerified: true,
+        avatarUrl: sanitizeHttpUrl(req.body?.avatarUrl, 512) || existing?.avatarUrl || '',
+        authProvider: password ? 'admin_token' : existing?.authProvider || 'password',
+        ...(password ? { passwordHash: hashAdminPassword(password) } : {}),
+        contacts: {
+          whatsapp: sanitizeText(rawContacts.whatsapp, 40) || existing?.contacts?.whatsapp || '',
+          viber: sanitizeText(rawContacts.viber, 40) || existing?.contacts?.viber || '',
+          telegram: sanitizeText(rawContacts.telegram, 64) || existing?.contacts?.telegram || '',
+          facebook: sanitizeText(rawContacts.facebook, 200) || existing?.contacts?.facebook || '',
+          preferred: existing?.contacts?.preferred || 'whatsapp',
+        },
+        languages: Array.isArray(req.body?.languages)
+          ? req.body.languages.slice(0, 10).map((l: unknown) => sanitizeText(l, 40)).filter(Boolean)
+          : existing?.languages || ['English', 'Myanmar'],
+        createdAt: existing?.createdAt || nowIso,
+        memberSince: existing?.memberSince || new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+      });
+
+      return res.status(existing ? 200 : 201).json(sanitizeUserForClient(newOrUpdated));
+    } catch (err) {
+      console.error('Error creating/updating admin account:', err);
+      return res.status(500).json({ error: 'Failed to save account' });
+    }
+  });
+
+  const handleAdminPatchUser = async (req: any, res: any) => {
+    if (!checkRateLimit(req, 'admin-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const targetId = sanitizeText(req.params.id || req.query.id || req.body?.id, 128);
+      if (!targetId) {
+        return res.status(400).json({ error: 'Target user ID is required' });
+      }
+
+      let existing = await findUserById(targetId);
+      if (!existing && typeof req.body?.email === 'string' && req.body.email.trim()) {
+        // Seed user record in server storage if user originated in Firestore
+        const seeded = await saveUser({
+          id: targetId,
+          email: sanitizeText(req.body.email, 160).toLowerCase(),
+          name: sanitizeText(req.body.name, 80) || 'Traveler',
+          role: 'user',
+          bio: sanitizeText(req.body.bio, 400),
+          contacts: {},
+          languages: ['English', 'Myanmar'],
+          createdAt: new Date().toISOString(),
+        });
+        existing = seeded;
+      }
+
+      if (!existing) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      const { user: sanitized, error } = sanitizeAdminUserUpdate(existing, req.body);
+      if (error || !sanitized) {
+        return res.status(400).json({ error: error || 'Invalid user update' });
+      }
+
+      if (typeof req.body?.password === 'string' && req.body.password.length > 0) {
+        if (req.body.password.length < 8) {
+          return res.status(400).json({ error: 'Password must be at least 8 characters' });
+        }
+        sanitized.passwordHash = hashAdminPassword(req.body.password);
+      }
+
+      const saved = await updateUserById(targetId, sanitized);
+      if (!saved) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      let syncedTrips = 0;
+      if (req.body?.syncTrips === true) {
+        syncedTrips = await syncUserInfoToTrips(saved);
+      }
+
+      return res.json({
+        user: sanitizeUserForClient(saved),
+        syncedTrips,
+      });
+    } catch (err) {
+      console.error('Error updating user as admin:', err);
+      return res.status(500).json({ error: 'Failed to update user' });
+    }
+  };
+
+  app.patch('/api/admin/users/:id', handleAdminPatchUser);
+  app.patch('/api/admin/users', handleAdminPatchUser);
 
   // Mount Vite or static files
   if (!isProduction) {

@@ -29,14 +29,14 @@ test('isGoogleVerifiedUser detects Google login accounts and excludes plain emai
 
 test('normalizeAvatarUrl preserves authentic Google photo even for admin users', () => {
   const googlePhoto = 'https://lh3.googleusercontent.com/a/ACg8ocK123=s96-c';
-  const adminUser = { id: 'uid-1', email: 'thureinlynn.mm@gmail.com', name: 'Thurein', avatarUrl: googlePhoto };
+  const adminUser = { id: 'uid-1', email: 'luukyone.app@gmail.com', name: 'LuuKyone Admin', avatarUrl: googlePhoto };
 
   assert.equal(normalizeAvatarUrl(googlePhoto, 'uid-1', adminUser), googlePhoto);
   assert.equal(normalizeAvatarUrl(googlePhoto, 'uid-1'), googlePhoto);
 });
 
 test('normalizeAvatarUrl resolves consistent uncle avatar for admin without Google photo', () => {
-  const adminUser = { id: 'uid-1', email: 'thureinlynn.mm@gmail.com', name: 'Admin' };
+  const adminUser = { id: 'uid-1', email: 'luukyone.app@gmail.com', name: 'Admin' };
   const dicebear = getDicebearAvatar('uid-1');
 
   assert.equal(normalizeAvatarUrl(dicebear, 'uid-1', adminUser), UNCLE_AVATAR_URL);

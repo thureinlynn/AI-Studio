@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { TripPost, TripFilters } from '../types/trip';
+import { User } from '../types/user';
 import { CargoPartner } from '../types/partner';
 import { getCargoPartnerById } from '../data/cargoPartners';
 import { INITIAL_TRIPS } from '../data/mockTrips';
@@ -13,6 +14,7 @@ import {
 } from '../utils/tripUtils';
 import { getCachedAccountDate, normalizeAvatarUrl } from '../utils/userUtils';
 import { isTransientFirestoreError } from '../utils/firebaseUtils';
+import { useAuth } from './AuthContext';
 
 export interface PublicTravelerInfo {
   name: string;
@@ -27,6 +29,8 @@ export interface PublicTravelerInfo {
   languages?: string[];
 }
 
+export type AppTab = 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings' | 'admin';
+
 interface TripContextType {
   trips: TripPost[];
   isLoadingTrips: boolean;
@@ -34,13 +38,14 @@ interface TripContextType {
   selectedTrip: TripPost | null;
   selectedPartnerId: string | null;
   selectedPartner: CargoPartner | null;
+  editingTrip: TripPost | null;
   filters: TripFilters;
   isPostModalOpen: boolean;
   isAuthModalOpen: boolean;
   isSafetyModalOpen: boolean;
   isMyTripsModalOpen: boolean;
   isCalculatorModalOpen: boolean;
-  activeTab: 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings';
+  activeTab: AppTab;
   publicProfileTraveler: PublicTravelerInfo | null;
   weightUnit: 'kg' | 'lb';
   currency: 'USD' | 'MMK' | 'THB';
@@ -53,6 +58,8 @@ interface TripContextType {
   closePartnerDetail: () => void;
   openPostModal: () => void;
   closePostModal: () => void;
+  openEditTripModal: (trip: TripPost) => void;
+  closeEditTripModal: () => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
   openSafetyModal: () => void;
@@ -63,10 +70,12 @@ interface TripContextType {
   closeCalculatorModal: () => void;
   openPublicProfile: (traveler: any, userId?: string, contacts?: any, createdAt?: string) => void;
   closePublicProfile: () => void;
-  setActiveTab: (tab: 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings') => void;
+  setActiveTab: (tab: AppTab) => void;
   setWeightUnit: (unit: 'kg' | 'lb') => void;
   setCurrency: (currency: 'USD' | 'MMK' | 'THB') => void;
   addNewTrip: (tripData: Omit<TripPost, 'id' | 'createdAt' | 'status'>) => TripPost;
+  updateTrip: (id: string, updates: Partial<TripPost>) => Promise<TripPost | null>;
+  syncUserFieldsToTrips: (targetUser: User) => Promise<void>;
   deleteTrip: (id: string) => void;
   toggleTripStatus: (id: string) => void;
   getTravelerCompletedCount: (traveler: { name?: string; userId?: string }) => number;
@@ -88,12 +97,12 @@ const defaultFilters: TripFilters = {
 const TripContext = createContext<TripContextType | undefined>(undefined);
 
 export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isAdmin, getAuthHeaders } = useAuth();
   const initialHydrationRef = useRef(true);
   const lastPersistedRef = useRef<TripPost[] | null>(null);
 
   const [trips, setTrips] = useState<TripPost[]>(() => {
     try {
-      // Purge all legacy test data keys on launch
       localStorage.removeItem('luukyone_trips_v1');
       localStorage.removeItem('luggage_share_trips_v1');
       localStorage.removeItem('luggage_share_trips');
@@ -128,6 +137,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(true);
+  const [editingTrip, setEditingTrip] = useState<TripPost | null>(null);
 
   const [filters, setFilters] = useState<TripFilters>(defaultFilters);
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
@@ -143,9 +153,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const closeConfirmDialog = useCallback(() => setConfirmDialog(null), []);
 
-  const [activeTab, setActiveTabState] = useState<'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings'>('browse');
+  const [activeTab, setActiveTabState] = useState<AppTab>('browse');
 
-  const setActiveTab = useCallback((tab: 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings') => {
+  const setActiveTab = useCallback((tab: AppTab) => {
     setActiveTabState(tab);
     trackPageView(`LuuKyone - ${tab.replace(/_/g, ' ')}`, `/${tab}`);
   }, []);
@@ -176,18 +186,14 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setWeightUnitState(unit);
     try {
       localStorage.setItem('luukyone_weight_unit', unit);
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, []);
 
   const setCurrency = useCallback((curr: 'USD' | 'MMK' | 'THB') => {
     setCurrencyState(curr);
     try {
       localStorage.setItem('luukyone_currency', curr);
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, []);
 
   const openPublicProfile = useCallback((traveler: any, userId?: string, contacts?: any, createdAt?: string) => {
@@ -199,7 +205,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       userId: targetUserId,
       avatarUrl: normalizeAvatarUrl(traveler?.avatarUrl, targetUserId || traveler?.name, traveler),
       bio: traveler?.bio || 'Community traveler on LuuKyone',
-      isVerified: false,
+      isVerified: Boolean(traveler?.isVerified),
       contacts: contacts || traveler?.contacts || {},
       memberSince: formatMemberSince(resolvedAccountDate || traveler?.memberSince),
       createdAt: resolvedAccountDate,
@@ -212,7 +218,6 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPublicProfileTraveler(null);
   }, []);
 
-  // Persist trips to localStorage only when list actually changes (skip redundant initial hydration write)
   useEffect(() => {
     if (initialHydrationRef.current) {
       initialHydrationRef.current = false;
@@ -231,7 +236,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [trips]);
 
-  // Single-source real-time Firestore listener with smart fallback to /api/trips only when Firestore isn't active
+  // Real-time Firestore listener with server API sync/fallback
   useEffect(() => {
     let isMounted = true;
     let hasFirestoreSnapshot = false;
@@ -239,7 +244,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const abortController = new AbortController();
 
     const fetchServerTrips = async () => {
-      if (!isMounted || hasFirestoreSnapshot) return;
+      if (!isMounted) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
@@ -247,16 +252,31 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const res = await fetch('/api/trips', { signal: abortController.signal });
         if (!res.ok) return;
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0 && isMounted && !hasFirestoreSnapshot) {
+        if (Array.isArray(data) && data.length > 0 && isMounted) {
           setTrips((prev) => {
-            const existingIds = new Set(data.map((d: TripPost) => d.id));
-            const localUnsynced = prev.filter((p) => !existingIds.has(p.id));
-            const merged = [...localUnsynced, ...data];
-            return areTripListsEquivalent(prev, merged) ? prev : merged;
+            if (!hasFirestoreSnapshot) {
+              const existingIds = new Set(data.map((d: TripPost) => d.id));
+              const localUnsynced = prev.filter((p) => !existingIds.has(p.id));
+              const merged = [...localUnsynced, ...data];
+              return areTripListsEquivalent(prev, merged) ? prev : merged;
+            }
+            // If Firestore is active, overlay only matching IDs whose server updatedAt is strictly newer
+            const serverById = new Map<string, TripPost>();
+            for (const item of data as TripPost[]) {
+              serverById.set(item.id, item);
+            }
+            const overlaid = prev.map((localItem) => {
+              const srv = serverById.get(localItem.id);
+              if (!srv?.updatedAt) return localItem;
+              const localTime = localItem.updatedAt ? new Date(localItem.updatedAt).getTime() : 0;
+              const srvTime = new Date(srv.updatedAt).getTime();
+              return srvTime > localTime ? srv : localItem;
+            });
+            return areTripListsEquivalent(prev, overlaid) ? prev : overlaid;
           });
         }
       } catch {
-        // Ignore abort / transient offline errors; local cache stays intact
+        // Ignore abort / offline
       } finally {
         if (isMounted) setIsLoadingTrips(false);
       }
@@ -301,11 +321,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoadingTrips(false);
     }
 
-    // Fetch /api/trips once after a brief delay only if Firestore snapshot hasn't delivered yet,
-    // and only keep a slow 60s visibility-aware fallback if Firestore stays unconnected.
     const initialFallbackTimer = setTimeout(() => {
+      fetchServerTrips();
       if (!hasFirestoreSnapshot) {
-        fetchServerTrips();
         fallbackInterval = setInterval(fetchServerTrips, FALLBACK_POLL_INTERVAL_MS);
       }
     }, 1500);
@@ -319,7 +337,6 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Ensure deep-linked ?trip=<id> is fetched directly from Firestore if not yet in state
   useEffect(() => {
     if (!selectedTripId) return;
     if (trips.some((t) => t.id === selectedTripId)) return;
@@ -338,7 +355,6 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [selectedTripId, trips]);
 
-  // Keep selectedTripId & selectedPartnerId in sync with browser Back/Forward navigation
   useEffect(() => {
     const handlePopState = () => {
       try {
@@ -363,9 +379,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       url.searchParams.delete('partner');
       url.searchParams.set('trip', id);
       window.history.pushState({}, '', url.toString());
-    } catch {
-      // ignore
-    }
+    } catch {}
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -375,9 +389,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const url = new URL(window.location.href);
       url.searchParams.delete('trip');
       window.history.pushState({}, '', url.toString());
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, []);
 
   const openPartnerDetail = useCallback((id: string) => {
@@ -389,9 +401,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       url.searchParams.delete('trip');
       url.searchParams.set('partner', id);
       window.history.pushState({}, '', url.toString());
-    } catch {
-      // ignore
-    }
+    } catch {}
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -401,9 +411,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const url = new URL(window.location.href);
       url.searchParams.delete('partner');
       window.history.pushState({}, '', url.toString());
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, []);
 
   const updateFilterField = useCallback(<K extends keyof TripFilters>(field: K, value: TripFilters[K]) => {
@@ -417,6 +425,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const openPostModal = useCallback(() => setIsPostModalOpen(true), []);
   const closePostModal = useCallback(() => setIsPostModalOpen(false), []);
 
+  const openEditTripModal = useCallback((trip: TripPost) => setEditingTrip(trip), []);
+  const closeEditTripModal = useCallback(() => setEditingTrip(null), []);
+
   const openAuthModal = useCallback(() => setIsAuthModalOpen(true), []);
   const closeAuthModal = useCallback(() => setIsAuthModalOpen(false), []);
 
@@ -428,19 +439,6 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const openCalculatorModal = useCallback(() => setIsCalculatorModalOpen(true), []);
   const closeCalculatorModal = useCallback(() => setIsCalculatorModalOpen(false), []);
-
-  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    try {
-      const token = await auth.currentUser?.getIdToken();
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-    } catch {
-      // Proceed without token when signed out or offline
-    }
-    return headers;
-  }, []);
 
   const addNewTrip = useCallback((tripData: Omit<TripPost, 'id' | 'createdAt' | 'status'>): TripPost => {
     const newTrip: TripPost = {
@@ -459,12 +457,14 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       serviceFeeType: newTrip.serviceFeeType,
     });
 
-    try {
-      setDoc(doc(db, 'trips', newTrip.id), newTrip).catch((err) => {
-        console.warn('[Firestore] Failed to store trip in db:', err);
-      });
-    } catch (err) {
-      console.warn('[Firestore] setDoc error:', err);
+    if (auth.currentUser) {
+      try {
+        setDoc(doc(db, 'trips', newTrip.id), newTrip).catch((err) => {
+          console.warn('[Firestore] Failed to store trip in db:', err);
+        });
+      } catch (err) {
+        console.warn('[Firestore] setDoc error:', err);
+      }
     }
 
     getAuthHeaders()
@@ -481,6 +481,93 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return newTrip;
   }, [getAuthHeaders]);
 
+  const updateTrip = useCallback(async (id: string, updates: Partial<TripPost>): Promise<TripPost | null> => {
+    const existing = trips.find((t) => t.id === id);
+    if (!existing) return null;
+
+    if (!user || (existing.userId !== user.id && !isAdmin)) {
+      return null;
+    }
+
+    const updatedTrip: TripPost = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      userId: existing.userId, // Always preserve original listing owner
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+      contacts: {
+        ...existing.contacts,
+        ...(updates.contacts || {}),
+      },
+      traveler: {
+        ...existing.traveler,
+        ...(updates.traveler || {}),
+      },
+    };
+
+    setTrips((prev) => prev.map((t) => (t.id === id ? updatedTrip : t)));
+
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'trips', id), updatedTrip, { merge: true });
+      } catch (err) {
+        console.warn('[Firestore] Failed to update trip in db:', err);
+      }
+    }
+
+    try {
+      const headers = await getAuthHeaders();
+      if (headers.Authorization) {
+        await fetch(`/api/trips/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify(updatedTrip),
+        });
+      }
+    } catch (err) {
+      console.error('Failed to persist trip update to server:', err);
+    }
+
+    return updatedTrip;
+  }, [trips, user, isAdmin, getAuthHeaders]);
+
+  const syncUserFieldsToTrips = useCallback(async (targetUser: User) => {
+    if (!isAdmin) return;
+    const matching = trips.filter((t) => t.userId === targetUser.id);
+    if (matching.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const updatedById = new Map<string, TripPost>();
+    for (const t of matching) {
+      updatedById.set(t.id, {
+        ...t,
+        updatedAt: nowIso,
+        contacts: {
+          ...t.contacts,
+          whatsapp: targetUser.contacts?.whatsapp ?? t.contacts.whatsapp,
+          viber: targetUser.contacts?.viber ?? t.contacts.viber,
+          telegram: targetUser.contacts?.telegram ?? t.contacts.telegram,
+          facebook: targetUser.contacts?.facebook ?? t.contacts.facebook,
+        },
+        traveler: {
+          ...t.traveler,
+          name: targetUser.name || t.traveler.name,
+          bio: targetUser.bio ?? t.traveler.bio,
+          languages: Array.isArray(targetUser.languages) ? targetUser.languages : t.traveler.languages,
+        },
+      });
+    }
+
+    setTrips((prev) => prev.map((t) => updatedById.get(t.id) || t));
+
+    if (auth.currentUser) {
+      for (const updated of updatedById.values()) {
+        setDoc(doc(db, 'trips', updated.id), updated, { merge: true }).catch(() => {});
+      }
+    }
+  }, [isAdmin, trips]);
+
   const deleteTrip = useCallback((id: string) => {
     const tripToDelete = trips.find((t) => t.id === id);
     const label = tripToDelete ? `${tripToDelete.departureCity} to ${tripToDelete.arrivalCity}` : 'this trip';
@@ -493,12 +580,14 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           closeTripDetail();
         }
 
-        try {
-          deleteDoc(doc(db, 'trips', id)).catch((err) => {
-            console.warn('[Firestore] Failed to delete trip from db:', err);
-          });
-        } catch (err) {
-          console.warn('[Firestore] deleteDoc error:', err);
+        if (auth.currentUser) {
+          try {
+            deleteDoc(doc(db, 'trips', id)).catch((err) => {
+              console.warn('[Firestore] Failed to delete trip from db:', err);
+            });
+          } catch (err) {
+            console.warn('[Firestore] deleteDoc error:', err);
+          }
         }
 
         getAuthHeaders()
@@ -528,18 +617,20 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           prev.map((t) => {
             if (t.id === id) {
               nextStatus = t.status === 'active' ? 'fully_booked' : 'active';
-              return { ...t, status: nextStatus };
+              return { ...t, status: nextStatus, updatedAt: new Date().toISOString() };
             }
             return t;
           })
         );
 
-        try {
-          updateDoc(doc(db, 'trips', id), { status: nextStatus }).catch((err) => {
-            console.warn('[Firestore] Failed to update trip status in db:', err);
-          });
-        } catch (err) {
-          console.warn('[Firestore] updateDoc error:', err);
+        if (auth.currentUser) {
+          try {
+            updateDoc(doc(db, 'trips', id), { status: nextStatus }).catch((err) => {
+              console.warn('[Firestore] Failed to update trip status in db:', err);
+            });
+          } catch (err) {
+            console.warn('[Firestore] updateDoc error:', err);
+          }
         }
 
         getAuthHeaders()
@@ -571,6 +662,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setTrips(INITIAL_TRIPS);
     setSelectedTripId(null);
     setSelectedPartnerId(null);
+    setEditingTrip(null);
     setFilters(defaultFilters);
     setActiveTabState('browse');
     setIsPostModalOpen(false);
@@ -598,6 +690,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       selectedTrip,
       selectedPartnerId,
       selectedPartner,
+      editingTrip,
       filters,
       isPostModalOpen,
       isAuthModalOpen,
@@ -617,6 +710,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       closePartnerDetail,
       openPostModal,
       closePostModal,
+      openEditTripModal,
+      closeEditTripModal,
       openAuthModal,
       closeAuthModal,
       openSafetyModal,
@@ -631,6 +726,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setWeightUnit,
       setCurrency,
       addNewTrip,
+      updateTrip,
+      syncUserFieldsToTrips,
       deleteTrip,
       toggleTripStatus,
       getTravelerCompletedCount,
@@ -645,6 +742,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       selectedTrip,
       selectedPartnerId,
       selectedPartner,
+      editingTrip,
       filters,
       isPostModalOpen,
       isAuthModalOpen,
@@ -663,6 +761,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       closePartnerDetail,
       openPostModal,
       closePostModal,
+      openEditTripModal,
+      closeEditTripModal,
       openAuthModal,
       closeAuthModal,
       openSafetyModal,
@@ -677,6 +777,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setWeightUnit,
       setCurrency,
       addNewTrip,
+      updateTrip,
+      syncUserFieldsToTrips,
       deleteTrip,
       toggleTripStatus,
       getTravelerCompletedCount,

@@ -13,5 +13,6 @@ export interface User {
   createdAt?: string;
   memberSince?: string;
   isGoogleVerified?: boolean;
-  authProvider?: 'google' | 'password' | 'demo';
+  authProvider?: 'google' | 'password' | 'demo' | 'admin_token';
+  role?: 'user' | 'admin';
 }
