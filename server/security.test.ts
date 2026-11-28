@@ -12,7 +12,11 @@ import {
   isTripOwner,
   isValidTripStatus,
   isValidTripId,
+  isValidPartnerId,
+  slugifyPartnerId,
   sanitizeHttpUrl,
+  sanitizeAssetOrHttpUrl,
+  sanitizeCargoPartnerInput,
   resolveAllowedCorsOrigin,
   checkRateLimit,
   DEFAULT_FIREBASE_PROJECT_ID,
@@ -409,4 +413,83 @@ test('RBAC prevents role escalation, protects passwordHash, and enables admin tr
   const stripped = sanitizeUserForClient(userUpdate.user) as Record<string, any>;
   assert.equal('passwordHash' in stripped, false);
 });
+
+test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, and preserves immutable partner ID on updates', () => {
+  assert.equal(isValidPartnerId('khint-power'), true);
+  assert.equal(isValidPartnerId('../evil'), false);
+  assert.equal(slugifyPartnerId('Yangon Express Cargo & Trading!'), 'yangon-express-cargo-trading');
+
+  assert.equal(sanitizeAssetOrHttpUrl('/ads/khint-power-logo.jpg'), '/ads/khint-power-logo.jpg');
+  assert.equal(sanitizeAssetOrHttpUrl('//evil.example.com/x.png'), '');
+  assert.equal(sanitizeAssetOrHttpUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeAssetOrHttpUrl('https://cdn.example.com/logo.png'), 'https://cdn.example.com/logo.png');
+
+  assert.ok(sanitizeCargoPartnerInput(null).error);
+  assert.ok(sanitizeCargoPartnerInput({ description: 'Missing name' }).error);
+  assert.ok(sanitizeCargoPartnerInput({ name: 'No Desc' }).error);
+
+  const created = sanitizeCargoPartnerInput({
+    name: 'Mandalay Rapid Cargo\x00',
+    description: 'Fast Thailand-Myanmar air & land cargo forwarding.',
+    feedText: 'Air & Land Cargo',
+    logoUrl: 'javascript:alert(1)',
+    websiteUrl: 'https://mandalaycargo.example.com',
+    serviceRegions: [
+      { country: 'Myanmar', transitEstimate: '2-3 days' },
+      { country: 'Thailand', transitEstimate: 'Daily' },
+    ],
+    freightModes: [
+      {
+        mode: 'air',
+        title: 'Air Cargo',
+        transitTime: '2-3 days',
+        cutOffSchedule: 'Daily 4 PM',
+        rateNote: 'Contact for rate',
+        highlights: ['Express customs'],
+      },
+    ],
+    addresses: [
+      {
+        country: 'Thailand',
+        city: 'Bangkok',
+        branchName: 'Pratunam Hub',
+        addressLine: '123 Phetchaburi Rd',
+      },
+    ],
+    contacts: {
+      phones: [{ label: 'TH Desk', country: 'Thailand', number: '+66 81 234 5678' }],
+      whatsapp: [{ label: 'WhatsApp', value: '+66812345678' }],
+      facebook: [{ label: 'FB Page', url: 'https://facebook.com/mandalaycargo' }],
+      email: 'OPS@MandalayCargo.com ',
+    },
+  });
+
+  assert.equal(created.error, undefined);
+  assert.ok(created.partner);
+  assert.equal(created.partner.id, 'mandalay-rapid-cargo');
+  assert.equal(created.partner.name, 'Mandalay Rapid Cargo');
+  assert.equal(created.partner.logoUrl, '/ads/khint-power-logo.jpg');
+  assert.equal(created.partner.isActive, true);
+  assert.equal(created.partner.contacts.email, 'ops@mandalaycargo.com');
+  assert.equal(created.partner.serviceRegions.length, 2);
+
+  // Updating preserves existing ID and createdAt even if body tries to rename ID
+  const updated = sanitizeCargoPartnerInput(
+    {
+      id: 'hijacked-id',
+      name: 'Mandalay Rapid Cargo Updated',
+      description: 'Updated network coverage.',
+      isActive: false,
+      logoUrl: '/ads/custom-logo.png',
+    },
+    created.partner
+  );
+  assert.equal(updated.error, undefined);
+  assert.ok(updated.partner);
+  assert.equal(updated.partner.id, 'mandalay-rapid-cargo');
+  assert.equal(updated.partner.createdAt, created.partner.createdAt);
+  assert.equal(updated.partner.isActive, false);
+  assert.equal(updated.partner.logoUrl, '/ads/custom-logo.png');
+});
+
 

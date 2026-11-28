@@ -59,11 +59,15 @@ export interface CargoPartner {
   shortName?: string;
   categoryLabel: string;
   tagline: string;
+  feedText?: string;
   description: string;
   logoUrl: string;
   fallbackLogoUrl?: string;
   websiteUrl?: string;
   establishedYear?: string;
+  isActive?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
   servicesOffered: string[];
   serviceRegions: PartnerServiceRegion[];
   freightModes: PartnerFreightMode[];

@@ -1,5 +1,12 @@
 import crypto from 'crypto';
 import type { TripPost, TripStatus } from '../src/types/trip.ts';
+import type {
+  CargoPartner,
+  PartnerAnnouncement,
+  PartnerBranchAddress,
+  PartnerFreightMode,
+  PartnerServiceRegion,
+} from '../src/types/partner.ts';
 import type { UserAccount } from './storage.ts';
 import { verifyAdminSessionToken } from './adminAuth.ts';
 
@@ -664,6 +671,280 @@ export function sanitizeAdminUserUpdate(
   };
 
   return { user: updated };
+}
+
+export function isValidPartnerId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{1,78}[a-z0-9]$/.test(id.trim().toLowerCase());
+}
+
+export function slugifyPartnerId(name: string): string {
+  const base = sanitizeText(name, 80)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  if (base.length >= 3) return base;
+  return `partner-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+export function sanitizeAssetOrHttpUrl(value: unknown, maxLen: number = 512): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().slice(0, maxLen);
+  if (!trimmed) return '';
+  // Allow safe local relative asset paths (e.g. /ads/khint-power-logo.jpg) without protocol injection
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/[<>"'\s]/.test(trimmed)) {
+    return trimmed;
+  }
+  return sanitizeHttpUrl(trimmed, maxLen);
+}
+
+export function sanitizeCargoPartnerInput(
+  rawBody: unknown,
+  existingPartner?: CargoPartner | null
+): { partner?: CargoPartner; error?: string } {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return { error: 'Invalid cargo partner payload' };
+  }
+
+  const body = rawBody as Record<string, any>;
+  const name = sanitizeText(body.name, 120);
+  if (!name) {
+    return { error: 'Partner business name is required' };
+  }
+
+  const requestedId = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
+  const id = existingPartner
+    ? existingPartner.id
+    : requestedId && isValidPartnerId(requestedId)
+    ? requestedId
+    : slugifyPartnerId(name);
+
+  if (!isValidPartnerId(id)) {
+    return { error: 'Partner ID must use 3-80 lowercase letters, numbers, or hyphens' };
+  }
+
+  const description = sanitizeText(body.description, 2000);
+  if (!description) {
+    return { error: 'Partner description is required' };
+  }
+
+  const allowedFreightModes = new Set<PartnerFreightMode['mode']>(['air', 'sea', 'land', 'express', 'ecommerce']);
+  const freightModes: PartnerFreightMode[] = Array.isArray(body.freightModes)
+    ? body.freightModes
+        .slice(0, 10)
+        .map((m: any) => {
+          if (!m || typeof m !== 'object') return null;
+          const title = sanitizeText(m.title, 80);
+          if (!title) return null;
+          const mode: PartnerFreightMode['mode'] = allowedFreightModes.has(m.mode) ? m.mode : 'air';
+          return {
+            mode,
+            title,
+            transitTime: sanitizeText(m.transitTime, 120) || 'Contact for schedule',
+            cutOffSchedule: sanitizeText(m.cutOffSchedule, 120) || 'Contact desk for cut-off',
+            ...(sanitizeText(m.minWeight, 60) ? { minWeight: sanitizeText(m.minWeight, 60) } : {}),
+            rateNote: sanitizeText(m.rateNote, 240) || 'Contact partner for kilo rates',
+            highlights: Array.isArray(m.highlights)
+              ? m.highlights.slice(0, 10).map((h: unknown) => sanitizeText(h, 160)).filter(Boolean)
+              : [],
+          };
+        })
+        .filter(Boolean) as PartnerFreightMode[]
+    : existingPartner?.freightModes || [];
+
+  const serviceRegions: PartnerServiceRegion[] = Array.isArray(body.serviceRegions)
+    ? (body.serviceRegions
+        .slice(0, 50)
+        .map((r: any) => {
+          if (typeof r === 'string') {
+            const country = sanitizeText(r, 80);
+            return country ? { country } : null;
+          }
+          if (!r || typeof r !== 'object') return null;
+          const country = sanitizeText(r.country, 80);
+          if (!country) return null;
+          return {
+            country,
+            ...(sanitizeText(r.corridorLabel, 80) ? { corridorLabel: sanitizeText(r.corridorLabel, 80) } : {}),
+            ...(sanitizeText(r.transitEstimate, 80) ? { transitEstimate: sanitizeText(r.transitEstimate, 80) } : {}),
+          };
+        })
+        .filter((r): r is PartnerServiceRegion => r !== null))
+    : existingPartner?.serviceRegions || [];
+
+  const addresses: PartnerBranchAddress[] = Array.isArray(body.addresses)
+    ? body.addresses
+        .slice(0, 20)
+        .map((a: any, idx: number) => {
+          if (!a || typeof a !== 'object') return null;
+          const country = sanitizeText(a.country, 80);
+          const city = sanitizeText(a.city, 80);
+          const branchName = sanitizeText(a.branchName, 120);
+          const addressLine = sanitizeText(a.addressLine, 300);
+          if (!branchName && !addressLine) return null;
+          return {
+            id: sanitizeText(a.id, 64) || `branch-${idx + 1}-${Date.now()}`,
+            country: country || 'Myanmar',
+            city: city || 'Yangon',
+            branchName: branchName || `${city || 'Main'} Branch`,
+            addressLine: addressLine || city || country,
+            ...(sanitizeText(a.postalCode, 30) ? { postalCode: sanitizeText(a.postalCode, 30) } : {}),
+            ...(sanitizeText(a.receivingCodeHint, 200) ? { receivingCodeHint: sanitizeText(a.receivingCodeHint, 200) } : {}),
+            ...(sanitizeText(a.hoursNote, 160) ? { hoursNote: sanitizeText(a.hoursNote, 160) } : {}),
+          };
+        })
+        .filter(Boolean) as PartnerBranchAddress[]
+    : existingPartner?.addresses || [];
+
+  const allowedAnnCategories = new Set<PartnerAnnouncement['category']>(['rate_update', 'schedule', 'notice', 'promotion']);
+  const announcements: PartnerAnnouncement[] = Array.isArray(body.announcements)
+    ? body.announcements
+        .slice(0, 20)
+        .map((ann: any, idx: number) => {
+          if (!ann || typeof ann !== 'object') return null;
+          const title = sanitizeText(ann.title, 160);
+          const content = sanitizeText(ann.content, 2000);
+          if (!title && !content) return null;
+          return {
+            id: sanitizeText(ann.id, 64) || `ann-${idx + 1}-${Date.now()}`,
+            title: title || 'Partner Announcement',
+            date: sanitizeText(ann.date, 30) || new Date().toISOString().slice(0, 10),
+            pinned: Boolean(ann.pinned),
+            category: allowedAnnCategories.has(ann.category) ? ann.category : 'notice',
+            content: content || title,
+          };
+        })
+        .filter(Boolean) as PartnerAnnouncement[]
+    : existingPartner?.announcements || [];
+
+  const rawHours = body.businessHours && typeof body.businessHours === 'object' ? body.businessHours : {};
+  const businessHours = {
+    timezone: sanitizeText(rawHours.timezone, 80) || existingPartner?.businessHours?.timezone || 'MMT (UTC+6:30)',
+    summary: sanitizeText(rawHours.summary, 120) || existingPartner?.businessHours?.summary || 'Mon – Sat: 09:00 AM – 06:00 PM',
+    schedule: Array.isArray(rawHours.schedule)
+      ? rawHours.schedule
+          .slice(0, 10)
+          .map((row: any) => {
+            if (!row || typeof row !== 'object') return null;
+            const days = sanitizeText(row.days, 80);
+            const hours = sanitizeText(row.hours, 80);
+            if (!days || !hours) return null;
+            const note = sanitizeText(row.note, 160);
+            return { days, hours, ...(note ? { note } : {}) };
+          })
+          .filter(Boolean)
+      : existingPartner?.businessHours?.schedule || [],
+  };
+
+  const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
+  const phones = Array.isArray(rawContacts.phones)
+    ? rawContacts.phones
+        .slice(0, 15)
+        .map((p: any, idx: number) => {
+          if (!p || typeof p !== 'object') return null;
+          const number = sanitizeText(p.number, 40);
+          if (!number) return null;
+          const country = sanitizeText(p.country, 60);
+          return {
+            id: sanitizeText(p.id, 64) || `phone-${idx + 1}`,
+            label: sanitizeText(p.label, 80) || 'Support Desk',
+            ...(country ? { country } : {}),
+            number,
+          };
+        })
+        .filter(Boolean)
+    : existingPartner?.contacts?.phones || [];
+
+  const sanitizeMessagingList = (list: unknown, prefix: string, fallback: any[]) =>
+    Array.isArray(list)
+      ? list
+          .slice(0, 15)
+          .map((item: any, idx: number) => {
+            if (!item || typeof item !== 'object') return null;
+            const value = sanitizeText(item.value, 60);
+            if (!value) return null;
+            return {
+              id: sanitizeText(item.id, 64) || `${prefix}-${idx + 1}`,
+              label: sanitizeText(item.label, 80) || 'Support',
+              value,
+            };
+          })
+          .filter(Boolean)
+      : fallback;
+
+  const facebook = Array.isArray(rawContacts.facebook)
+    ? rawContacts.facebook
+        .slice(0, 10)
+        .map((fb: any) => {
+          if (!fb || typeof fb !== 'object') return null;
+          const url = sanitizeHttpUrl(fb.url, 300);
+          if (!url) return null;
+          return {
+            label: sanitizeText(fb.label, 100) || 'Facebook Page',
+            url,
+          };
+        })
+        .filter(Boolean)
+    : existingPartner?.contacts?.facebook || [];
+
+  const logoUrl =
+    sanitizeAssetOrHttpUrl(body.logoUrl, 512) ||
+    existingPartner?.logoUrl ||
+    '/ads/khint-power-logo.jpg';
+  const fallbackLogoUrl =
+    sanitizeAssetOrHttpUrl(body.fallbackLogoUrl, 512) ||
+    existingPartner?.fallbackLogoUrl ||
+    logoUrl;
+  const websiteUrl = sanitizeHttpUrl(body.websiteUrl, 300);
+  const email = sanitizeText(rawContacts.email, 160).toLowerCase();
+  const nowIso = new Date().toISOString();
+
+  const partner: CargoPartner = {
+    id,
+    name,
+    shortName: sanitizeText(body.shortName, 80) || name,
+    categoryLabel: sanitizeText(body.categoryLabel, 60) || 'Cargo Partner',
+    tagline: sanitizeText(body.tagline, 160) || 'International Cargo & Forwarding Partner',
+    feedText: sanitizeText(body.feedText, 120) || sanitizeText(body.tagline, 120) || 'Cargo & Logistics',
+    description,
+    logoUrl,
+    fallbackLogoUrl,
+    ...(websiteUrl ? { websiteUrl } : {}),
+    ...(sanitizeText(body.establishedYear, 16) ? { establishedYear: sanitizeText(body.establishedYear, 16) } : {}),
+    isActive: body.isActive !== false,
+    createdAt: existingPartner?.createdAt || nowIso,
+    updatedAt: nowIso,
+    servicesOffered: Array.isArray(body.servicesOffered)
+      ? body.servicesOffered.slice(0, 20).map((s: unknown) => sanitizeText(s, 120)).filter(Boolean)
+      : existingPartner?.servicesOffered || [],
+    serviceRegions,
+    freightModes,
+    addresses,
+    businessHours,
+    announcements,
+    contacts: {
+      phones,
+      whatsapp: sanitizeMessagingList(rawContacts.whatsapp, 'wa', existingPartner?.contacts?.whatsapp || []),
+      viber: sanitizeMessagingList(rawContacts.viber, 'viber', existingPartner?.contacts?.viber || []),
+      facebook,
+      ...(email ? { email } : {}),
+    },
+    volumetricRule:
+      sanitizeText(body.volumetricRule, 500) ||
+      existingPartner?.volumetricRule ||
+      'Length (cm) × Width (cm) × Height (cm) ÷ 6,000 = Volumetric Weight (kg).',
+    warehouseLabelingSteps: Array.isArray(body.warehouseLabelingSteps)
+      ? body.warehouseLabelingSteps.slice(0, 15).map((s: unknown) => sanitizeText(s, 240)).filter(Boolean)
+      : existingPartner?.warehouseLabelingSteps || [],
+    acceptedCargo: Array.isArray(body.acceptedCargo)
+      ? body.acceptedCargo.slice(0, 25).map((s: unknown) => sanitizeText(s, 140)).filter(Boolean)
+      : existingPartner?.acceptedCargo || [],
+    restrictedCargo: Array.isArray(body.restrictedCargo)
+      ? body.restrictedCargo.slice(0, 25).map((s: unknown) => sanitizeText(s, 140)).filter(Boolean)
+      : existingPartner?.restrictedCargo || [],
+  };
+
+  return { partner };
 }
 
 /**

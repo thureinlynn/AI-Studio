@@ -4,16 +4,21 @@ import { useLanguage } from '../context/LanguageContext';
 import { TripCard } from './TripCard';
 import { AdsterraAdCard } from './AdsterraAdCard';
 import { filterAndSortTrips } from '../utils/tripUtils';
-import { buildFeedWithAds, consumeNextAdRotationOffset } from '../utils/adUtils';
+import { buildCustomFeedAdsWithPartners, buildFeedWithAds, consumeNextAdRotationOffset } from '../utils/adUtils';
 import { SearchX, Luggage, ArrowUpDown, Plus, Loader2, ChevronDown } from 'lucide-react';
 
 export const TripList: React.FC = () => {
-  const { trips: allTrips, isLoadingTrips, filters, updateFilterField, resetFilters, openPostModal } = useTrips();
+  const { trips: allTrips, cargoPartners, isLoadingTrips, filters, updateFilterField, resetFilters, openPostModal } = useTrips();
   const { t } = useLanguage();
+
+  const feedPartnerAds = useMemo(
+    () => buildCustomFeedAdsWithPartners(cargoPartners),
+    [cargoPartners]
+  );
 
   // Client-Side Pagination & Infinite Scroll state
   const [displayedCount, setDisplayedCount] = useState<number>(10);
-  const [adRotationOffset] = useState<number>(() => consumeNextAdRotationOffset());
+  const [adRotationOffset] = useState<number>(() => consumeNextAdRotationOffset(feedPartnerAds.length));
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -47,8 +52,8 @@ export const TripList: React.FC = () => {
 
   // Interleave partner/ad cards after every 5 regular trip cards
   const feedItems = useMemo(() => {
-    return buildFeedWithAds(visibleTrips, 5, adRotationOffset);
-  }, [visibleTrips, adRotationOffset]);
+    return buildFeedWithAds(visibleTrips, 5, adRotationOffset, feedPartnerAds);
+  }, [visibleTrips, adRotationOffset, feedPartnerAds]);
 
   // Load the next 10 items immediately without artificial timers
   const loadMoreItems = useCallback(() => {

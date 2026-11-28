@@ -67,8 +67,9 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
   const [logoStage, setLogoStage] = useState<'primary' | 'fallback' | 'initials'>('primary');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-
-
+  React.useEffect(() => {
+    setLogoStage('primary');
+  }, [partner.id, partner.logoUrl]);
   // Group multiple branch addresses by country
   const addressesByCountry = useMemo(() => {
     const groups = new Map<string, PartnerBranchAddress[]>();
@@ -202,8 +203,8 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
               {partner.name}
             </h1>
 
-            <p className="text-sm sm:text-base text-slate-700 dark:text-slate-200 leading-relaxed font-medium">
-              နိုင်ငံတကာကို ကုန်ပစ္စည်းပို့ချင်တဲ့ Customer တွေရှိရင် Khint Power Logistics နဲ့ ပို့ဆောင်လိုက်ပါ 🥳အိမ်အရောက်ပို့ဆောင်တဲ့အပြင်kilo စျေးလဲသက်သာပါတယ် 🤩service💝 အပိုင်းဆိုရင်လဲ Customer စိတ်တိုင်းကြ ပို့ဆောင်ပေးတာဖြစ်လို့ ကုန်ပစ္စည်းပို့ဖို့စိတ်ကူးရှိရင် Khint Power မှာ အသေးစိတ် စုံစမ်းမေးမြန်းလိုက်ပါ
+            <p className="text-sm sm:text-base text-slate-700 dark:text-slate-200 leading-relaxed font-medium whitespace-pre-line">
+              {partner.description}
             </p>
 
             {/* Core Services List (Clean Unboxed Typography) */}
@@ -293,6 +294,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
           )}
 
           {/* 3. Freight Forwarding Services, Transit & Rate Structure */}
+          {partner.freightModes.length > 0 && (
           <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs space-y-6">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -305,11 +307,11 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {partner.freightModes.map((mode) => {
+              {partner.freightModes.map((mode, modeIdx) => {
                 const ModeIcon = MODE_ICON_MAP[mode.mode] || Package;
                 return (
                   <div
-                    key={mode.mode}
+                    key={`${mode.mode}-${mode.title}-${modeIdx}`}
                     className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex flex-col justify-between gap-3"
                   >
                     <div>
@@ -355,8 +357,10 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
               })}
             </div>
           </section>
+          )}
 
           {/* 4. Branch & Warehouse Addresses Grouped by Country */}
+          {addressesByCountry.length > 0 && (
           <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs space-y-6">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -459,8 +463,12 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
               ))}
             </div>
           </section>
+          )}
 
           {/* 5. Warehouse Drop-Off Guide + Accepted & Restricted Cargo */}
+          {(partner.warehouseLabelingSteps.length > 0 ||
+            partner.acceptedCargo.length > 0 ||
+            partner.restrictedCargo.length > 0) && (
           <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs space-y-6">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
@@ -527,6 +535,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
               </div>
             </div>
           </section>
+          )}
         </div>
 
         {/* Right Sidebar: Business Hours & Direct Contact Buttons (4 cols) */}

@@ -7,6 +7,7 @@ import { auth, db } from '../firebase';
 import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 import { formatDateDisplay, isDropOffDatePassed } from '../utils/tripUtils';
 import { EXCLUSIVE_ADMIN_EMAIL } from '../utils/authUtils';
+import { AdminCargoPartnersSection } from './AdminCargoPartnersSection';
 import {
   ShieldCheck,
   Search,
@@ -25,6 +26,7 @@ import {
   ChevronLeft,
   ChevronRight,
   RefreshCw,
+  Truck,
 } from 'lucide-react';
 
 interface ManagedUserRecord extends User {
@@ -34,6 +36,7 @@ interface ManagedUserRecord extends User {
 export const AdminDashboardView: React.FC = () => {
   const {
     trips,
+    cargoPartners,
     openEditTripModal,
     openTripDetail,
     deleteTrip,
@@ -43,7 +46,7 @@ export const AdminDashboardView: React.FC = () => {
   } = useTrips();
   const { user, isAdmin, getAuthHeaders, updateLocalUserIfMatching } = useAuth();
 
-  const [section, setSection] = useState<'trips' | 'users'>('trips');
+  const [section, setSection] = useState<'trips' | 'users' | 'partners'>('trips');
   const [tripQuery, setTripQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'fully_booked' | 'completed' | 'expired'>('all');
   const [tripPage, setTripPage] = useState(1);
@@ -393,16 +396,16 @@ export const AdminDashboardView: React.FC = () => {
               Admin Console
             </span>
             <h2 className="text-2xl font-extrabold text-slate-950 dark:text-white">
-              Manage All Trips &amp; Users
+              Manage All Trips, Users &amp; Partners
             </h2>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Edit any trip listing, schedule, contact details, or user profile on behalf of travelers.
+            Edit any trip listing, traveler profile, or cargo partner business page on LuuKyone.
           </p>
         </div>
 
         {/* Sub-tab Switcher */}
-        <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-semibold self-start">
+        <div className="inline-flex flex-wrap rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-semibold self-start">
           <button
             type="button"
             onClick={() => setSection('trips')}
@@ -426,6 +429,18 @@ export const AdminDashboardView: React.FC = () => {
           >
             <Users className="w-3.5 h-3.5" />
             <span>Users &amp; Admins</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('partners')}
+            className={`px-3.5 py-2 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+              section === 'partners'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Truck className="w-3.5 h-3.5" />
+            <span>Cargo Partners ({cargoPartners.length})</span>
           </button>
         </div>
       </div>
@@ -609,7 +624,7 @@ export const AdminDashboardView: React.FC = () => {
             </div>
           )}
         </div>
-      ) : (
+      ) : section === 'users' ? (
         <div className="space-y-4">
           {/* Users Toolbar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -734,6 +749,8 @@ export const AdminDashboardView: React.FC = () => {
             </>
           )}
         </div>
+      ) : (
+        <AdminCargoPartnersSection onFeedback={setFeedbackBanner} />
       )}
 
       {/* Edit User Info Modal */}

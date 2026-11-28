@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import type { TripPost } from '../src/types/trip.ts';
+import type { CargoPartner } from '../src/types/partner.ts';
+import { CARGO_PARTNERS } from '../src/data/cargoPartners.ts';
 import { hashAdminPassword } from './adminAuth.ts';
 
 export interface UserAccount {
@@ -31,6 +33,7 @@ export interface UserAccount {
 // In-memory cache
 let inMemoryTrips: TripPost[] = [];
 let inMemoryUsers: UserAccount[] = [];
+let inMemoryPartners: CargoPartner[] = [];
 let isInitialized = false;
 let bootstrapChecked = false;
 
@@ -92,9 +95,11 @@ async function setKvData<T>(key: string, value: T): Promise<boolean> {
 // Local File Paths
 const TMP_TRIPS = path.join('/tmp', 'trips.json');
 const TMP_USERS = path.join('/tmp', 'users.json');
+const TMP_PARTNERS = path.join('/tmp', 'partners.json');
 const LOCAL_DATA_DIR = path.resolve(process.cwd(), 'data');
 const LOCAL_TRIPS = path.join(LOCAL_DATA_DIR, 'trips.json');
 const LOCAL_USERS = path.join(LOCAL_DATA_DIR, 'users.json');
+const LOCAL_PARTNERS = path.join(LOCAL_DATA_DIR, 'partners.json');
 
 function readFileTrips(): TripPost[] {
   try {
@@ -176,10 +181,49 @@ function writeFileUsers(users: UserAccount[]) {
   } catch {}
 }
 
+function readFilePartners(): CargoPartner[] {
+  try {
+    if (fs.existsSync(TMP_PARTNERS)) {
+      const content = fs.readFileSync(TMP_PARTNERS, 'utf-8');
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+
+  try {
+    if (fs.existsSync(LOCAL_PARTNERS)) {
+      const content = fs.readFileSync(LOCAL_PARTNERS, 'utf-8');
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) {
+        try {
+          fs.writeFileSync(TMP_PARTNERS, content, 'utf-8');
+        } catch {}
+        return parsed;
+      }
+    }
+  } catch {}
+
+  return CARGO_PARTNERS.map((p) => ({ ...p, isActive: p.isActive !== false }));
+}
+
+function writeFilePartners(partners: CargoPartner[]) {
+  const json = JSON.stringify(partners, null, 2);
+  try {
+    fs.writeFileSync(TMP_PARTNERS, json, 'utf-8');
+  } catch {}
+  try {
+    if (!fs.existsSync(LOCAL_DATA_DIR)) {
+      fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(LOCAL_PARTNERS, json, 'utf-8');
+  } catch {}
+}
+
 function initStorageSync() {
   if (isInitialized) return;
   inMemoryTrips = readFileTrips();
   inMemoryUsers = readFileUsers();
+  inMemoryPartners = readFilePartners();
   isInitialized = true;
 }
 
@@ -429,4 +473,67 @@ export async function syncUserInfoToTrips(targetUser: UserAccount): Promise<numb
     await setKvData('luukyone_trips', inMemoryTrips);
   }
   return updatedCount;
+}
+
+// Cargo Partners API
+export async function getAllPartners(): Promise<CargoPartner[]> {
+  initStorageSync();
+  const kvPartners = await getKvData<CargoPartner[]>('luukyone_partners');
+  if (kvPartners && Array.isArray(kvPartners) && kvPartners.length > 0) {
+    inMemoryPartners = kvPartners;
+    writeFilePartners(kvPartners);
+    return inMemoryPartners;
+  }
+  const filePartners = readFilePartners();
+  if (filePartners.length > 0 || inMemoryPartners.length === 0) {
+    inMemoryPartners = filePartners;
+  }
+  return inMemoryPartners;
+}
+
+export async function getPartnerById(id: string): Promise<CargoPartner | null> {
+  const partners = await getAllPartners();
+  const cleanId = id.trim().toLowerCase();
+  return partners.find((p) => p.id.toLowerCase() === cleanId) || null;
+}
+
+export async function savePartner(partner: CargoPartner): Promise<CargoPartner> {
+  await getAllPartners();
+  const cleanId = partner.id.toLowerCase();
+  const idx = inMemoryPartners.findIndex((p) => p.id.toLowerCase() === cleanId);
+  if (idx !== -1) {
+    inMemoryPartners[idx] = partner;
+  } else {
+    inMemoryPartners = [...inMemoryPartners, partner];
+  }
+  writeFilePartners(inMemoryPartners);
+  await setKvData('luukyone_partners', inMemoryPartners);
+  return partner;
+}
+
+export async function updatePartnerById(id: string, updated: CargoPartner): Promise<CargoPartner | null> {
+  await getAllPartners();
+  const cleanId = id.trim().toLowerCase();
+  const idx = inMemoryPartners.findIndex((p) => p.id.toLowerCase() === cleanId);
+  if (idx === -1) {
+    inMemoryPartners = [...inMemoryPartners, updated];
+  } else {
+    inMemoryPartners[idx] = updated;
+  }
+  writeFilePartners(inMemoryPartners);
+  await setKvData('luukyone_partners', inMemoryPartners);
+  return updated;
+}
+
+export async function deletePartnerById(id: string): Promise<boolean> {
+  await getAllPartners();
+  const cleanId = id.trim().toLowerCase();
+  const initialLength = inMemoryPartners.length;
+  inMemoryPartners = inMemoryPartners.filter((p) => p.id.toLowerCase() !== cleanId);
+  if (inMemoryPartners.length !== initialLength) {
+    writeFilePartners(inMemoryPartners);
+    await setKvData('luukyone_partners', inMemoryPartners);
+    return true;
+  }
+  return false;
 }

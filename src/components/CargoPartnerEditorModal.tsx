@@ -1,0 +1,1168 @@
+import React, { useState } from 'react';
+import {
+  CargoPartner,
+  PartnerAnnouncement,
+  PartnerBranchAddress,
+  PartnerFreightMode,
+  PartnerMessagingContact,
+  PartnerPhoneContact,
+} from '../types/partner';
+import { X, Plus, Trash2, Check, Loader2, Truck } from 'lucide-react';
+
+interface CargoPartnerEditorModalProps {
+  partner: CargoPartner | null; // null = Create New Cargo Partner
+  onClose: () => void;
+  onSave: (data: Partial<CargoPartner>, isNew: boolean) => Promise<void>;
+}
+
+type EditorTab = 'general' | 'regions' | 'branches' | 'contacts';
+
+const createEmptyPartnerDraft = (): CargoPartner => ({
+  id: '',
+  name: '',
+  shortName: '',
+  categoryLabel: 'Cargo Partner',
+  tagline: 'International Air Cargo & Logistics',
+  feedText: 'Cargo & Logistics',
+  description: '',
+  logoUrl: '/ads/khint-power-logo.jpg',
+  fallbackLogoUrl: '/ads/khint-power-logo.jpg',
+  websiteUrl: '',
+  establishedYear: String(new Date().getFullYear()),
+  isActive: true,
+  servicesOffered: ['Air Cargo Express', 'Door-to-Door Delivery Service'],
+  serviceRegions: [{ country: 'Myanmar' }, { country: 'Thailand' }, { country: 'Singapore' }],
+  freightModes: [
+    {
+      mode: 'air',
+      title: 'Air Cargo Express',
+      transitTime: '3 – 5 Business Days',
+      cutOffSchedule: 'Daily intake and dispatch',
+      minWeight: '1 kg minimum',
+      rateNote: 'Billed by actual or volumetric weight (whichever is higher)',
+      highlights: ['Fast door-to-door delivery', 'Affordable kilo rates'],
+    },
+  ],
+  addresses: [
+    {
+      id: `branch-${Date.now()}`,
+      country: 'Myanmar',
+      city: 'Yangon',
+      branchName: 'Main Warehouse & Office',
+      addressLine: '',
+      postalCode: '',
+      receivingCodeHint: '',
+      hoursNote: 'Mon – Sat: 09:00 AM – 06:00 PM',
+    },
+  ],
+  businessHours: {
+    timezone: 'MMT (UTC+6:30)',
+    summary: 'Mon – Sat: 09:00 AM – 06:00 PM',
+    schedule: [{ days: 'Monday – Saturday', hours: '09:00 AM – 06:00 PM', note: 'Parcel drop-off & inquiries' }],
+  },
+  announcements: [],
+  contacts: {
+    phones: [{ id: `phone-${Date.now()}`, label: 'Main Dispatch Desk', country: 'Myanmar', number: '' }],
+    whatsapp: [{ id: `wa-${Date.now()}`, label: 'WhatsApp Support', value: '' }],
+    viber: [{ id: `vb-${Date.now()}`, label: 'Viber Hotline', value: '' }],
+    facebook: [{ label: 'Official Facebook Page', url: '' }],
+    email: '',
+  },
+  volumetricRule:
+    'Length (cm) × Width (cm) × Height (cm) ÷ 6,000 = Volumetric Weight (kg). Chargeable weight is the greater of Actual Weight or Volumetric Weight.',
+  warehouseLabelingSteps: [
+    'Contact our support desk via WhatsApp or Viber before dropping off cargo.',
+    'Label your parcel clearly with recipient name and active phone number.',
+  ],
+  acceptedCargo: ['Apparel & Clothing', 'Cosmetics & Personal Care', 'Documents & Dry Goods'],
+  restrictedCargo: ['Flammable Liquids & Aerosols', 'Weapons & Explosives', 'Illegal Substances'],
+});
+
+export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = ({
+  partner,
+  onClose,
+  onSave,
+}) => {
+  const isNew = partner === null;
+  const initial = partner ? structuredClone(partner) : createEmptyPartnerDraft();
+
+  const [tab, setTab] = useState<EditorTab>('general');
+  const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // General
+  const [id, setId] = useState(initial.id);
+  const [name, setName] = useState(initial.name);
+  const [shortName, setShortName] = useState(initial.shortName || '');
+  const [categoryLabel, setCategoryLabel] = useState(initial.categoryLabel || 'Cargo Partner');
+  const [tagline, setTagline] = useState(initial.tagline || '');
+  const [feedText, setFeedText] = useState(initial.feedText || initial.tagline || '');
+  const [description, setDescription] = useState(initial.description || '');
+  const [logoUrl, setLogoUrl] = useState(initial.logoUrl || '');
+  const [websiteUrl, setWebsiteUrl] = useState(initial.websiteUrl || '');
+  const [establishedYear, setEstablishedYear] = useState(initial.establishedYear || '');
+  const [isActive, setIsActive] = useState(initial.isActive !== false);
+
+  // Regions & Freight Modes
+  const [regionsText, setRegionsText] = useState(
+    (initial.serviceRegions || []).map((r) => r.country).join(', ')
+  );
+  const [servicesText, setServicesText] = useState((initial.servicesOffered || []).join('\n'));
+  const [freightModes, setFreightModes] = useState<PartnerFreightMode[]>(initial.freightModes || []);
+  const [volumetricRule, setVolumetricRule] = useState(initial.volumetricRule || '');
+
+  // Branches & Hours
+  const [addresses, setAddresses] = useState<PartnerBranchAddress[]>(initial.addresses || []);
+  const [timezone, setTimezone] = useState(initial.businessHours?.timezone || 'MMT (UTC+6:30)');
+  const [hoursSummary, setHoursSummary] = useState(initial.businessHours?.summary || '');
+  const [scheduleRows, setScheduleRows] = useState(initial.businessHours?.schedule || []);
+
+  // Contacts, Announcements & Cargo Guidelines
+  const [phones, setPhones] = useState<PartnerPhoneContact[]>(initial.contacts?.phones || []);
+  const [whatsappList, setWhatsappList] = useState<PartnerMessagingContact[]>(initial.contacts?.whatsapp || []);
+  const [viberList, setViberList] = useState<PartnerMessagingContact[]>(initial.contacts?.viber || []);
+  const [facebookList, setFacebookList] = useState<{ label: string; url: string }[]>(
+    initial.contacts?.facebook || []
+  );
+  const [contactEmail, setContactEmail] = useState(initial.contacts?.email || '');
+  const [announcements, setAnnouncements] = useState<PartnerAnnouncement[]>(initial.announcements || []);
+  const [acceptedCargoText, setAcceptedCargoText] = useState((initial.acceptedCargo || []).join('\n'));
+  const [restrictedCargoText, setRestrictedCargoText] = useState((initial.restrictedCargo || []).join('\n'));
+  const [labelingStepsText, setLabelingStepsText] = useState((initial.warehouseLabelingSteps || []).join('\n'));
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!name.trim() || !description.trim()) {
+      setErrorMsg('Business Name and Description are required.');
+      setTab('general');
+      return;
+    }
+
+    const parsedRegions = regionsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((country) => ({ country }));
+
+    const parseLines = (raw: string) =>
+      raw
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    const payload: Partial<CargoPartner> = {
+      ...(id.trim() ? { id: id.trim().toLowerCase() } : {}),
+      name: name.trim(),
+      shortName: shortName.trim() || name.trim(),
+      categoryLabel: categoryLabel.trim() || 'Cargo Partner',
+      tagline: tagline.trim() || 'International Air Cargo & Logistics',
+      feedText: feedText.trim() || tagline.trim() || 'Cargo & Logistics',
+      description: description.trim(),
+      logoUrl: logoUrl.trim() || '/ads/khint-power-logo.jpg',
+      fallbackLogoUrl: logoUrl.trim() || initial.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
+      websiteUrl: websiteUrl.trim(),
+      establishedYear: establishedYear.trim(),
+      isActive,
+      serviceRegions: parsedRegions,
+      servicesOffered: parseLines(servicesText),
+      freightModes: freightModes.filter((m) => m.title.trim()),
+      addresses: addresses.filter((a) => a.branchName.trim() || a.addressLine.trim()),
+      businessHours: {
+        timezone: timezone.trim() || 'MMT (UTC+6:30)',
+        summary: hoursSummary.trim() || 'Mon – Sat: 09:00 AM – 06:00 PM',
+        schedule: scheduleRows.filter((row) => row.days.trim() && row.hours.trim()),
+      },
+      announcements: announcements.filter((a) => a.title.trim() || a.content.trim()),
+      contacts: {
+        phones: phones.filter((p) => p.number.trim()),
+        whatsapp: whatsappList.filter((w) => w.value.trim()),
+        viber: viberList.filter((v) => v.value.trim()),
+        facebook: facebookList.filter((f) => f.url.trim()),
+        ...(contactEmail.trim() ? { email: contactEmail.trim() } : {}),
+      },
+      volumetricRule: volumetricRule.trim(),
+      acceptedCargo: parseLines(acceptedCargoText),
+      restrictedCargo: parseLines(restrictedCargoText),
+      warehouseLabelingSteps: parseLines(labelingStepsText),
+    };
+
+    setIsSaving(true);
+    try {
+      await onSave(payload, isNew);
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to save cargo partner.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 flex items-center justify-center">
+              <Truck className="w-4.5 h-4.5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {isNew ? 'Create New Cargo Partner' : `Edit Cargo Partner: ${partner?.shortName || partner?.name}`}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Changes update the home feed card and partner business page immediately.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close cargo partner editor"
+            className="w-8 h-8 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-400 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Section Tabs */}
+        <div className="px-6 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800 flex flex-wrap gap-1.5 shrink-0">
+          {(
+            [
+              { id: 'general', label: '1. Identity & Feed Card' },
+              { id: 'regions', label: '2. Regions & Freight Modes' },
+              { id: 'branches', label: '3. Branches & Hours' },
+              { id: 'contacts', label: '4. Contacts & Updates' },
+            ] as { id: EditorTab; label: string }[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                tab === t.id
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Form Content */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-xs">
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 font-medium">
+              {errorMsg}
+            </div>
+          )}
+
+          {tab === 'general' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Business Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Khint Power International Trading Co.,Ltd."
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Short Display Name
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={shortName}
+                    onChange={(e) => setShortName(e.target.value)}
+                    placeholder="e.g. Khint Power Cargo"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    URL Slug ID {isNew ? '(optional)' : '(locked)'}
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!isNew}
+                    value={id}
+                    onChange={(e) => setId(e.target.value.toLowerCase().replace(/[^a-z0-9-_]/g, ''))}
+                    placeholder="auto-generated-from-name"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Category Badge
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={categoryLabel}
+                    onChange={(e) => setCategoryLabel(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Established Year
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={16}
+                    value={establishedYear}
+                    onChange={(e) => setEstablishedYear(e.target.value)}
+                    placeholder="2019"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Feed Card Subtitle
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={feedText}
+                    onChange={(e) => setFeedText(e.target.value)}
+                    placeholder="e.g. Cargo & E-commerce"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Detail Page Tagline
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={tagline}
+                    onChange={(e) => setTagline(e.target.value)}
+                    placeholder="e.g. International Air Cargo & E-Commerce Forwarding"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  About / Description *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={2000}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Describe the cargo partner's core shipping services and routes..."
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Logo URL or Path
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={512}
+                    value={logoUrl}
+                    onChange={(e) => setLogoUrl(e.target.value)}
+                    placeholder="/ads/khint-power-logo.jpg or https://..."
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Website URL (optional)
+                  </label>
+                  <input
+                    type="url"
+                    maxLength={300}
+                    value={websiteUrl}
+                    onChange={(e) => setWebsiteUrl(e.target.value)}
+                    placeholder="https://example.com"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 pt-1 cursor-pointer text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={isActive}
+                  onChange={(e) => setIsActive(e.target.checked)}
+                />
+                <span className="font-semibold">Show this Cargo Partner card in the public feed</span>
+              </label>
+            </div>
+          )}
+
+          {tab === 'regions' && (
+            <div className="space-y-4">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Served Countries / Regions (comma-separated)
+                </label>
+                <textarea
+                  rows={2}
+                  value={regionsText}
+                  onChange={(e) => setRegionsText(e.target.value)}
+                  placeholder="Myanmar, Thailand, Singapore, Malaysia, Japan, South Korea, US, UK, UAE"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Services Offered (one per line)
+                </label>
+                <textarea
+                  rows={3}
+                  value={servicesText}
+                  onChange={(e) => setServicesText(e.target.value)}
+                  placeholder="Air Cargo Express&#10;Door-to-Door Delivery"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Freight Modes</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFreightModes((prev) => [
+                        ...prev,
+                        {
+                          mode: 'air',
+                          title: 'Air Cargo',
+                          transitTime: '3 – 5 Days',
+                          cutOffSchedule: 'Daily intake',
+                          minWeight: '1 kg',
+                          rateNote: 'Actual or volumetric weight',
+                          highlights: [],
+                        },
+                      ])
+                    }
+                    className="px-2.5 py-1 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Freight Mode
+                  </button>
+                </div>
+
+                {freightModes.map((fm, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <select
+                        value={fm.mode}
+                        aria-label={`Freight mode type ${idx + 1}`}
+                        onChange={(e) =>
+                          setFreightModes((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, mode: e.target.value as PartnerFreightMode['mode'] } : item
+                            )
+                          )
+                        }
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      >
+                        <option value="air">Air Freight</option>
+                        <option value="sea">Sea Freight</option>
+                        <option value="land">Land / Express Truck</option>
+                        <option value="express">Express Courier</option>
+                        <option value="ecommerce">E-Commerce Parcel</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={fm.title}
+                        onChange={(e) =>
+                          setFreightModes((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Title (e.g. Air Cargo Express)"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={fm.minWeight || ''}
+                          onChange={(e) =>
+                            setFreightModes((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, minWeight: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Min weight (e.g. 1 kg)"
+                          className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setFreightModes((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Remove freight mode ${idx + 1}`}
+                          className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={fm.transitTime}
+                        onChange={(e) =>
+                          setFreightModes((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, transitTime: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Transit time"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        value={fm.cutOffSchedule}
+                        onChange={(e) =>
+                          setFreightModes((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, cutOffSchedule: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Cut-off schedule"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        value={fm.rateNote}
+                        onChange={(e) =>
+                          setFreightModes((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, rateNote: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Rate note"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Chargeable / Volumetric Weight Rule
+                </label>
+                <textarea
+                  rows={2}
+                  value={volumetricRule}
+                  onChange={(e) => setVolumetricRule(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+          )}
+
+          {tab === 'branches' && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    Warehouse &amp; Branch Addresses
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAddresses((prev) => [
+                        ...prev,
+                        {
+                          id: `branch-${Date.now()}`,
+                          country: 'Myanmar',
+                          city: '',
+                          branchName: '',
+                          addressLine: '',
+                          postalCode: '',
+                          receivingCodeHint: '',
+                          hoursNote: '',
+                        },
+                      ])
+                    }
+                    className="px-2.5 py-1 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Branch
+                  </button>
+                </div>
+
+                {addresses.map((addr, idx) => (
+                  <div
+                    key={addr.id || idx}
+                    className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={addr.branchName}
+                        onChange={(e) =>
+                          setAddresses((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, branchName: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Branch Name"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        value={addr.city}
+                        onChange={(e) =>
+                          setAddresses((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, city: e.target.value } : item))
+                          )
+                        }
+                        placeholder="City (e.g. Yangon)"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={addr.country}
+                          onChange={(e) =>
+                            setAddresses((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, country: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Country"
+                          className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setAddresses((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Remove branch ${idx + 1}`}
+                          className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={addr.addressLine}
+                      onChange={(e) =>
+                        setAddresses((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, addressLine: e.target.value } : item))
+                        )
+                      }
+                      placeholder="Full street address"
+                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={addr.receivingCodeHint || ''}
+                        onChange={(e) =>
+                          setAddresses((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, receivingCodeHint: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Receiving label hint (optional)"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        value={addr.hoursNote || ''}
+                        onChange={(e) =>
+                          setAddresses((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, hoursNote: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Hours note (optional)"
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Timezone</label>
+                  <input
+                    type="text"
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Business Hours Summary
+                  </label>
+                  <input
+                    type="text"
+                    value={hoursSummary}
+                    onChange={(e) => setHoursSummary(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Schedule Rows</span>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleRows((prev) => [...prev, { days: '', hours: '', note: '' }])}
+                    className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Row
+                  </button>
+                </div>
+                {scheduleRows.map((row, idx) => (
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={row.days}
+                      onChange={(e) =>
+                        setScheduleRows((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, days: e.target.value } : r))
+                        )
+                      }
+                      placeholder="Days (e.g. Mon – Sat)"
+                      className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                    />
+                    <input
+                      type="text"
+                      value={row.hours}
+                      onChange={(e) =>
+                        setScheduleRows((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, hours: e.target.value } : r))
+                        )
+                      }
+                      placeholder="Hours (e.g. 09:00 AM – 06:00 PM)"
+                      className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={row.note || ''}
+                        onChange={(e) =>
+                          setScheduleRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, note: e.target.value } : r))
+                          )
+                        }
+                        placeholder="Note"
+                        className="flex-1 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setScheduleRows((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label={`Remove schedule row ${idx + 1}`}
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === 'contacts' && (
+            <div className="space-y-4">
+              {/* Phones */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Phone Numbers</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPhones((prev) => [...prev, { id: `phone-${Date.now()}`, label: 'Support Desk', country: '', number: '' }])
+                    }
+                    className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Phone
+                  </button>
+                </div>
+                {phones.map((ph, idx) => (
+                  <div key={ph.id || idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={ph.label}
+                      onChange={(e) =>
+                        setPhones((prev) => prev.map((p, i) => (i === idx ? { ...p, label: e.target.value } : p)))
+                      }
+                      placeholder="Label (e.g. Myanmar Desk)"
+                      className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                    />
+                    <input
+                      type="text"
+                      value={ph.country || ''}
+                      onChange={(e) =>
+                        setPhones((prev) => prev.map((p, i) => (i === idx ? { ...p, country: e.target.value } : p)))
+                      }
+                      placeholder="Country (optional)"
+                      className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={ph.number}
+                        onChange={(e) =>
+                          setPhones((prev) => prev.map((p, i) => (i === idx ? { ...p, number: e.target.value } : p)))
+                        }
+                        placeholder="+959..."
+                        className="flex-1 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPhones((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label={`Remove phone ${idx + 1}`}
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* WhatsApp & Viber */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">WhatsApp</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setWhatsappList((prev) => [...prev, { id: `wa-${Date.now()}`, label: 'WhatsApp', value: '' }])
+                      }
+                      className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[11px] font-semibold cursor-pointer"
+                    >
+                      + Add
+                    </button>
+                  </div>
+                  {whatsappList.map((wa, idx) => (
+                    <div key={wa.id || idx} className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={wa.label}
+                        onChange={(e) =>
+                          setWhatsappList((prev) => prev.map((w, i) => (i === idx ? { ...w, label: e.target.value } : w)))
+                        }
+                        placeholder="Label"
+                        className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        value={wa.value}
+                        onChange={(e) =>
+                          setWhatsappList((prev) => prev.map((w, i) => (i === idx ? { ...w, value: e.target.value } : w)))
+                        }
+                        placeholder="+959..."
+                        className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setWhatsappList((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-rose-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Viber</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setViberList((prev) => [...prev, { id: `vb-${Date.now()}`, label: 'Viber', value: '' }])
+                      }
+                      className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[11px] font-semibold cursor-pointer"
+                    >
+                      + Add
+                    </button>
+                  </div>
+                  {viberList.map((vb, idx) => (
+                    <div key={vb.id || idx} className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={vb.label}
+                        onChange={(e) =>
+                          setViberList((prev) => prev.map((v, i) => (i === idx ? { ...v, label: e.target.value } : v)))
+                        }
+                        placeholder="Label"
+                        className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        value={vb.value}
+                        onChange={(e) =>
+                          setViberList((prev) => prev.map((v, i) => (i === idx ? { ...v, value: e.target.value } : v)))
+                        }
+                        placeholder="+959..."
+                        className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setViberList((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-rose-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Facebook & Email */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Facebook Pages</span>
+                    <button
+                      type="button"
+                      onClick={() => setFacebookList((prev) => [...prev, { label: 'Facebook Page', url: '' }])}
+                      className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[11px] font-semibold cursor-pointer"
+                    >
+                      + Add
+                    </button>
+                  </div>
+                  {facebookList.map((fb, idx) => (
+                    <div key={idx} className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={fb.label}
+                        onChange={(e) =>
+                          setFacebookList((prev) => prev.map((f, i) => (i === idx ? { ...f, label: e.target.value } : f)))
+                        }
+                        placeholder="Label"
+                        className="w-2/5 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <input
+                        type="url"
+                        value={fb.url}
+                        onChange={(e) =>
+                          setFacebookList((prev) => prev.map((f, i) => (i === idx ? { ...f, url: e.target.value } : f)))
+                        }
+                        placeholder="https://facebook.com/..."
+                        className="w-3/5 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFacebookList((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-rose-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Contact Email (optional)
+                  </label>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    placeholder="support@partner.com"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              {/* Announcements */}
+              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Announcements</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAnnouncements((prev) => [
+                        {
+                          id: `ann-${Date.now()}`,
+                          title: '',
+                          date: new Date().toISOString().slice(0, 10),
+                          pinned: false,
+                          category: 'notice',
+                          content: '',
+                        },
+                        ...prev,
+                      ])
+                    }
+                    className="px-2.5 py-1 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Announcement
+                  </button>
+                </div>
+
+                {announcements.map((ann, idx) => (
+                  <div
+                    key={ann.id || idx}
+                    className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={ann.title}
+                        onChange={(e) =>
+                          setAnnouncements((prev) =>
+                            prev.map((a, i) => (i === idx ? { ...a, title: e.target.value } : a))
+                          )
+                        }
+                        placeholder="Announcement Title"
+                        className="sm:col-span-2 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="date"
+                          value={ann.date}
+                          onChange={(e) =>
+                            setAnnouncements((prev) =>
+                              prev.map((a, i) => (i === idx ? { ...a, date: e.target.value } : a))
+                            )
+                          }
+                          className="flex-1 px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setAnnouncements((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={ann.content}
+                      onChange={(e) =>
+                        setAnnouncements((prev) =>
+                          prev.map((a, i) => (i === idx ? { ...a, content: e.target.value } : a))
+                        )
+                      }
+                      placeholder="Announcement details..."
+                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <select
+                        value={ann.category}
+                        onChange={(e) =>
+                          setAnnouncements((prev) =>
+                            prev.map((a, i) =>
+                              i === idx ? { ...a, category: e.target.value as PartnerAnnouncement['category'] } : a
+                            )
+                          )
+                        }
+                        className="px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      >
+                        <option value="notice">Notice</option>
+                        <option value="rate_update">Rate Update</option>
+                        <option value="schedule">Schedule</option>
+                        <option value="promotion">Promotion</option>
+                      </select>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(ann.pinned)}
+                          onChange={(e) =>
+                            setAnnouncements((prev) =>
+                              prev.map((a, i) => (i === idx ? { ...a, pinned: e.target.checked } : a))
+                            )
+                          }
+                        />
+                        <span>Pinned</span>
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Accepted Cargo (one per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={acceptedCargoText}
+                    onChange={(e) => setAcceptedCargoText(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Restricted Cargo (one per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={restrictedCargoText}
+                    onChange={(e) => setRestrictedCargoText(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Warehouse Labeling &amp; Handover Steps (one per line)
+                </label>
+                <textarea
+                  rows={2}
+                  value={labelingStepsText}
+                  onChange={(e) => setLabelingStepsText(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Footer Submit */}
+          <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              <span>{isNew ? 'Create Cargo Partner' : 'Save Cargo Partner'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

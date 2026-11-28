@@ -82,6 +82,24 @@
         "status",
         "traveler"
       ]
+    },
+    "CargoPartner": {
+      "title": "CargoPartner",
+      "description": "Verified international cargo forwarding partner profile managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 120 },
+        "shortName": { "type": "string", "maxLength": 80 },
+        "categoryLabel": { "type": "string", "maxLength": 60 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "feedText": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "logoUrl": { "type": "string", "maxLength": 512 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "description"]
     }
   },
   "firestore": {
@@ -96,6 +114,10 @@
     "/trips/{tripId}": {
       "schema": { "$ref": "#/entities/Trip" },
       "description": "Public trip listings; editable and deletable by listing owner or admin."
+    },
+    "/partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/CargoPartner" },
+      "description": "Public cargo partner business profiles; readable by all, writable exclusively by primary admin."
     }
   }
 }

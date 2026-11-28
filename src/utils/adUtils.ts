@@ -1,3 +1,5 @@
+import type { CargoPartner } from '../types/partner';
+
 // Feed placement: 320x50 iframe banner
 export const ADSTERRA_BANNER_KEY = 'd13f09e326ea9306377915a20333ddd5';
 export const ADSTERRA_BANNER_SCRIPT_SRC =
@@ -102,11 +104,49 @@ export function consumeNextAdRotationOffset(totalAds: number = CUSTOM_FEED_ADS.l
   }
 }
 
-export function getCustomFeedAd(adSlotIndex: number, rotationOffset: number = 0): CustomFeedAd | null {
-  if (adSlotIndex < 0 || adSlotIndex >= CUSTOM_FEED_ADS.length) {
+export function cargoPartnerToCustomFeedAd(partner: CargoPartner): CustomFeedAd {
+  const firstFb = partner.contacts?.facebook?.[0]?.url;
+  const href = firstFb || partner.websiteUrl || `/?partner=${encodeURIComponent(partner.id)}`;
+  const countries = (partner.serviceRegions || [])
+    .map((r) => r.country)
+    .filter(Boolean);
+  const freightBadges = (partner.freightModes || [])
+    .map((m) => m.title)
+    .filter(Boolean)
+    .slice(0, 3);
+
+  return {
+    id: `custom-ad-${partner.id}`,
+    category: 'cargo_partner',
+    partnerId: partner.id,
+    logoUrl: partner.logoUrl || partner.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
+    fallbackLogoUrl: partner.fallbackLogoUrl || partner.logoUrl,
+    title: partner.name,
+    text: partner.feedText || partner.tagline || partner.categoryLabel || 'Cargo Partner',
+    href,
+    serviceCountries: countries,
+    freightBadges: freightBadges.length > 0 ? freightBadges : ['Cargo Partner'],
+  };
+}
+
+export function buildCustomFeedAdsWithPartners(
+  partners: readonly CargoPartner[]
+): CustomFeedAd[] {
+  const baseAds = CUSTOM_FEED_ADS.filter((ad) => ad.category !== 'cargo_partner');
+  const activePartners = (partners || []).filter((p) => p && p.isActive !== false);
+  const partnerAds = activePartners.map(cargoPartnerToCustomFeedAd);
+  return [...baseAds, ...partnerAds];
+}
+
+export function getCustomFeedAd(
+  adSlotIndex: number,
+  rotationOffset: number = 0,
+  ads: readonly CustomFeedAd[] = CUSTOM_FEED_ADS
+): CustomFeedAd | null {
+  if (!Array.isArray(ads) || adSlotIndex < 0 || adSlotIndex >= ads.length) {
     return null;
   }
-  const rotatedAds = getRotatedCustomFeedAds(CUSTOM_FEED_ADS, rotationOffset);
+  const rotatedAds = getRotatedCustomFeedAds(ads, rotationOffset);
   return rotatedAds[adSlotIndex] || null;
 }
 
@@ -123,13 +163,14 @@ export type FeedItem<T> =
 /**
  * Interleaves an ad slot after every `interval` trip items
  * (by default after indices 4, 9, 14, 19, etc.).
- * Slots 0, 1, 2 map to rotated custom ads (including Cargo Partners);
+ * Slots map to rotated custom ads (including Cargo Partners);
  * later slots fall back to the Adsterra feed ad.
  */
 export function buildFeedWithAds<T>(
   trips: readonly T[],
   interval: number = 5,
-  rotationOffset: number = 0
+  rotationOffset: number = 0,
+  ads: readonly CustomFeedAd[] = CUSTOM_FEED_ADS
 ): FeedItem<T>[] {
   if (!Array.isArray(trips) || trips.length === 0) {
     return [];
@@ -142,7 +183,7 @@ export function buildFeedWithAds<T>(
   for (let i = 0; i < trips.length; i++) {
     items.push({ type: 'trip', trip: trips[i], index: i });
     if ((i + 1) % safeInterval === 0) {
-      const customAd = getCustomFeedAd(adSlotIndex, rotationOffset);
+      const customAd = getCustomFeedAd(adSlotIndex, rotationOffset, ads);
       items.push({
         type: 'ad',
         id: customAd ? `partner-slot-${adSlotIndex}-${customAd.id}` : `adsterra-feed-after-${i}`,

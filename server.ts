@@ -18,6 +18,11 @@ import {
   updateUserById,
   syncUserInfoToTrips,
   ensureBootstrapAdmin,
+  getAllPartners,
+  getPartnerById,
+  savePartner,
+  updatePartnerById,
+  deletePartnerById,
 } from './server/storage.ts';
 import {
   EXCLUSIVE_ADMIN_EMAIL,
@@ -28,6 +33,8 @@ import {
   sanitizeUserInput,
   sanitizeAdminUserUpdate,
   sanitizeUserForClient,
+  sanitizeCargoPartnerInput,
+  isValidPartnerId,
   sanitizeText,
   sanitizeHttpUrl,
   isValidTripStatus,
@@ -112,7 +119,7 @@ async function startServer() {
   });
 
   // Strict JSON body size limit
-  app.use(express.json({ limit: '32kb' }));
+  app.use(express.json({ limit: '64kb' }));
 
   // Clean JSON syntax error handler (no stack trace exposure)
   app.use((err: any, _req: any, res: any, next: any) => {
@@ -617,6 +624,126 @@ async function startServer() {
 
   app.patch('/api/admin/users/:id', handleAdminPatchUser);
   app.patch('/api/admin/users', handleAdminPatchUser);
+
+  // API Routes: Cargo Partners (Public read, Admin-only write/edit/delete)
+  app.get('/api/partners', async (req, res) => {
+    if (!checkRateLimit(req, 'partners-read', 120)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const partners = await getAllPartners();
+      return res.json(partners);
+    } catch (err) {
+      console.error('Error fetching cargo partners:', err);
+      return res.status(500).json({ error: 'Failed to fetch cargo partners' });
+    }
+  });
+
+  app.post('/api/partners', async (req, res) => {
+    if (!checkRateLimit(req, 'partners-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const { partner, error } = sanitizeCargoPartnerInput(req.body);
+      if (error || !partner) {
+        return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
+      }
+
+      const existing = await getPartnerById(partner.id);
+      if (existing) {
+        return res.status(409).json({ error: `A cargo partner with ID "${partner.id}" already exists` });
+      }
+
+      const saved = await savePartner(partner);
+      return res.status(201).json(saved);
+    } catch (err) {
+      console.error('Error creating cargo partner:', err);
+      return res.status(500).json({ error: 'Failed to create cargo partner' });
+    }
+  });
+
+  const handlePatchPartner = async (req: any, res: any) => {
+    if (!checkRateLimit(req, 'partners-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const id = String(req.params.id || req.query.id || req.body?.id || '').trim().toLowerCase();
+      if (!isValidPartnerId(id)) {
+        return res.status(400).json({ error: 'Valid partner ID is required' });
+      }
+
+      const existing = await getPartnerById(id);
+      const { partner, error } = sanitizeCargoPartnerInput(
+        { ...(req.body || {}), id },
+        existing
+      );
+      if (error || !partner) {
+        return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
+      }
+
+      const saved = await updatePartnerById(id, partner);
+      return res.json(saved);
+    } catch (err) {
+      console.error('Error updating cargo partner:', err);
+      return res.status(500).json({ error: 'Failed to update cargo partner' });
+    }
+  };
+
+  app.patch('/api/partners/:id', handlePatchPartner);
+  app.patch('/api/partners', handlePatchPartner);
+  app.put('/api/partners/:id', handlePatchPartner);
+  app.put('/api/partners', handlePatchPartner);
+
+  const handleDeletePartner = async (req: any, res: any) => {
+    if (!checkRateLimit(req, 'partners-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const id = String(req.params.id || req.query.id || req.body?.id || '').trim().toLowerCase();
+      if (!isValidPartnerId(id)) {
+        return res.status(400).json({ error: 'Valid partner ID is required' });
+      }
+
+      const deleted = await deletePartnerById(id);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Cargo partner not found' });
+      }
+      return res.json({ success: true, id });
+    } catch (err) {
+      console.error('Error deleting cargo partner:', err);
+      return res.status(500).json({ error: 'Failed to delete cargo partner' });
+    }
+  };
+
+  app.delete('/api/partners/:id', handleDeletePartner);
+  app.delete('/api/partners', handleDeletePartner);
 
   // Mount Vite or static files
   if (!isProduction) {

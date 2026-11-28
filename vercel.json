@@ -15,6 +15,10 @@
       "destination": "/api/users?id=:id"
     },
     {
+      "source": "/api/partners/:id",
+      "destination": "/api/partners?id=:id"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/:path*"
     },

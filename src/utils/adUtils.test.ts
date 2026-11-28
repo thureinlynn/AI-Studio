@@ -9,10 +9,12 @@ import {
   ADSTERRA_NATIVE_SCRIPT_SRC,
   CUSTOM_FEED_ADS,
   buildAdsterraBannerSrcDoc,
+  buildCustomFeedAdsWithPartners,
   buildFeedWithAds,
+  cargoPartnerToCustomFeedAd,
   getRotatedCustomFeedAds,
 } from './adUtils';
-import { getCargoPartnerById } from '../data/cargoPartners';
+import { CARGO_PARTNERS, getCargoPartnerById } from '../data/cargoPartners';
 import { formatGoogleMapsSearchUrl, formatTelUrl } from './tripUtils';
 
 test('buildFeedWithAds returns empty array when trips list is empty', () => {
@@ -131,3 +133,56 @@ test('Native Banner constants match the Trip Detail Adsterra snippet', () => {
     'https://bicea.org/21/a0dcee3020828a955c6cd6883aaf9256'
   );
 });
+
+test('cargoPartnerToCustomFeedAd and buildCustomFeedAdsWithPartners reflect admin edits and visibility', () => {
+  const basePartner = CARGO_PARTNERS[0];
+  const editedPartner = {
+    ...basePartner,
+    name: 'Khint Power Updated',
+    feedText: 'Same-Day Express Air Cargo',
+    serviceRegions: [{ country: 'Thailand' }, { country: 'Japan' }],
+  };
+  const hiddenPartner = {
+    ...basePartner,
+    id: 'hidden-cargo',
+    name: 'Hidden Cargo Ltd.',
+    isActive: false,
+  };
+  const secondActivePartner = {
+    ...basePartner,
+    id: 'shwe-cargo',
+    name: 'Shwe Cargo Logistics',
+    feedText: 'Sea & Land Freight',
+    isActive: true,
+    freightModes: [
+      {
+        mode: 'sea' as const,
+        title: 'Sea Freight',
+        transitTime: '14 days',
+        cutOffSchedule: 'Fridays',
+        rateNote: 'Ask desk',
+        highlights: [],
+      },
+    ],
+  };
+
+  const singleAd = cargoPartnerToCustomFeedAd(editedPartner);
+  assert.equal(singleAd.title, 'Khint Power Updated');
+  assert.equal(singleAd.text, 'Same-Day Express Air Cargo');
+  assert.deepEqual(singleAd.serviceCountries, ['Thailand', 'Japan']);
+
+  const combined = buildCustomFeedAdsWithPartners([editedPartner, hiddenPartner, secondActivePartner]);
+  // 2 base non-cargo ads (AstroNerd, NXE) + 2 active cargo partners = 4
+  assert.equal(combined.length, 4);
+  assert.equal(combined.some((a) => a.partnerId === 'hidden-cargo'), false);
+  assert.equal(combined[2]?.title, 'Khint Power Updated');
+  assert.equal(combined[3]?.title, 'Shwe Cargo Logistics');
+  assert.deepEqual(combined[3]?.freightBadges, ['Sea Freight']);
+
+  const trips = Array.from({ length: 20 }, (_, idx) => ({ id: `t-${idx}` }));
+  const feed = buildFeedWithAds(trips, 5, 0, combined).filter((item) => item.type === 'ad');
+  assert.equal(feed.length, 4);
+  assert.equal(feed[2]?.customAd?.title, 'Khint Power Updated');
+  assert.equal(feed[3]?.customAd?.title, 'Shwe Cargo Logistics');
+});
+

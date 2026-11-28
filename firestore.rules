@@ -158,6 +158,17 @@ service cloud.firestore {
         && (resource.data.userId == request.auth.uid || isAdmin());
     }
 
+    // Public Cargo Partner Profiles: publicly readable, managed exclusively by primary admin
+    match /partners/{partnerId} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && isValidId(partnerId)
+        && request.resource.data.id == partnerId
+        && isNonEmptyString(request.resource.data.name, 120)
+        && isNonEmptyString(request.resource.data.description, 2000);
+      allow delete: if isAdmin() && isValidId(partnerId);
+    }
+
     // Default deny everything else
     match /{document=**} {
       allow read, write: if false;

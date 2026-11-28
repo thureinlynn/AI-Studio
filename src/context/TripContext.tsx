@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useMemo,
 import { TripPost, TripFilters } from '../types/trip';
 import { User } from '../types/user';
 import { CargoPartner } from '../types/partner';
-import { getCargoPartnerById } from '../data/cargoPartners';
+import { CARGO_PARTNERS, getCargoPartnerById } from '../data/cargoPartners';
 import { INITIAL_TRIPS } from '../data/mockTrips';
 import { auth, db, trackPageView, trackConversion, trackEvent } from '../firebase';
 import { collection, onSnapshot, doc, getDoc, setDoc, deleteDoc, updateDoc } from 'firebase/firestore';
@@ -33,6 +33,7 @@ export type AppTab = 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settin
 
 interface TripContextType {
   trips: TripPost[];
+  cargoPartners: CargoPartner[];
   isLoadingTrips: boolean;
   selectedTripId: string | null;
   selectedTrip: TripPost | null;
@@ -78,6 +79,8 @@ interface TripContextType {
   syncUserFieldsToTrips: (targetUser: User) => Promise<void>;
   deleteTrip: (id: string) => void;
   toggleTripStatus: (id: string) => void;
+  saveCargoPartner: (partnerData: Partial<CargoPartner>, isNew?: boolean) => Promise<CargoPartner>;
+  deleteCargoPartner: (id: string) => Promise<boolean>;
   getTravelerCompletedCount: (traveler: { name?: string; userId?: string }) => number;
   confirmDialog: { title: string; message: string; onConfirm: () => void } | null;
   closeConfirmDialog: () => void;
@@ -85,6 +88,7 @@ interface TripContextType {
 }
 
 const STORAGE_KEY = 'luukyone_trips_v2';
+const PARTNERS_STORAGE_KEY = 'luukyone_partners_v1';
 const FALLBACK_POLL_INTERVAL_MS = 60_000;
 
 const defaultFilters: TripFilters = {
@@ -118,6 +122,19 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Failed to load trips from storage', e);
     }
     return INITIAL_TRIPS;
+  });
+
+  const [cargoPartners, setCargoPartners] = useState<CargoPartner[]>(() => {
+    try {
+      const saved = localStorage.getItem(PARTNERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return CARGO_PARTNERS.map((p) => ({ ...p, isActive: p.isActive !== false }));
   });
 
   const [selectedTripId, setSelectedTripId] = useState<string | null>(() => {
@@ -235,6 +252,61 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Failed to persist trips', e);
     }
   }, [trips]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(cargoPartners));
+    } catch {}
+  }, [cargoPartners]);
+
+  // Real-time Firestore + Server sync for Cargo Partners
+  useEffect(() => {
+    let isMounted = true;
+    let hasFirestorePartners = false;
+
+    const fetchServerPartners = async () => {
+      try {
+        const res = await fetch('/api/partners');
+        if (!res.ok) return;
+        const data = (await res.json()) as CargoPartner[];
+        if (Array.isArray(data) && isMounted && !hasFirestorePartners) {
+          setCargoPartners(data);
+        }
+      } catch {}
+    };
+
+    let unsubscribePartners: (() => void) | null = null;
+    try {
+      unsubscribePartners = onSnapshot(
+        collection(db, 'partners'),
+        (snapshot) => {
+          if (!isMounted) return;
+          if (!snapshot.empty) {
+            hasFirestorePartners = true;
+            const list: CargoPartner[] = [];
+            snapshot.forEach((docSnap) => {
+              list.push({ ...(docSnap.data() as CargoPartner), id: docSnap.id });
+            });
+            setCargoPartners(list);
+          } else {
+            fetchServerPartners();
+          }
+        },
+        () => {
+          fetchServerPartners();
+        }
+      );
+    } catch {
+      fetchServerPartners();
+    }
+
+    fetchServerPartners();
+
+    return () => {
+      isMounted = false;
+      if (unsubscribePartners) unsubscribePartners();
+    };
+  }, []);
 
   // Real-time Firestore listener with server API sync/fallback
   useEffect(() => {
@@ -679,12 +751,106 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [completedTripsIndex]
   );
 
+  const saveCargoPartner = useCallback(
+    async (partnerData: Partial<CargoPartner>, isNew: boolean = false): Promise<CargoPartner> => {
+      if (!isAdmin) {
+        throw new Error('Administrator privileges required.');
+      }
+      const headers = await getAuthHeaders();
+      const targetId = (partnerData.id || '').trim().toLowerCase();
+
+      let savedPartner: CargoPartner | null = null;
+      if (headers.Authorization) {
+        const endpoint = isNew ? '/api/partners' : `/api/partners/${encodeURIComponent(targetId)}`;
+        const method = isNew ? 'POST' : 'PATCH';
+        const res = await fetch(endpoint, {
+          method,
+          headers,
+          body: JSON.stringify(partnerData),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to save cargo partner');
+        }
+        savedPartner = data as CargoPartner;
+      }
+
+      if (!savedPartner) {
+        const fallbackId =
+          targetId ||
+          String(partnerData.name || 'partner')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '') ||
+          `partner-${Date.now()}`;
+        savedPartner = {
+          ...(partnerData as CargoPartner),
+          id: fallbackId,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      if (auth.currentUser && isAdmin) {
+        await setDoc(doc(db, 'partners', savedPartner.id), savedPartner, { merge: true }).catch(() => {});
+      }
+
+      setCargoPartners((prev) => {
+        const cleanId = savedPartner!.id.toLowerCase();
+        const idx = prev.findIndex((p) => p.id.toLowerCase() === cleanId);
+        if (idx !== -1) {
+          const next = [...prev];
+          next[idx] = savedPartner!;
+          return next;
+        }
+        return [...prev, savedPartner!];
+      });
+
+      return savedPartner;
+    },
+    [isAdmin, getAuthHeaders]
+  );
+
+  const deleteCargoPartner = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (!isAdmin) return false;
+      const cleanId = id.trim().toLowerCase();
+      const headers = await getAuthHeaders();
+      if (headers.Authorization) {
+        const res = await fetch(`/api/partners/${encodeURIComponent(cleanId)}`, {
+          method: 'DELETE',
+          headers,
+        });
+        if (!res.ok && res.status !== 404) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data?.error || 'Failed to delete cargo partner');
+        }
+      }
+      if (auth.currentUser && isAdmin) {
+        await deleteDoc(doc(db, 'partners', cleanId)).catch(() => {});
+      }
+      setCargoPartners((prev) => prev.filter((p) => p.id.toLowerCase() !== cleanId));
+      if (selectedPartnerId?.toLowerCase() === cleanId) {
+        setSelectedPartnerId(null);
+      }
+      return true;
+    },
+    [isAdmin, getAuthHeaders, selectedPartnerId]
+  );
+
   const selectedTrip = useMemo(() => trips.find((t) => t.id === selectedTripId) || null, [trips, selectedTripId]);
-  const selectedPartner = useMemo(() => getCargoPartnerById(selectedPartnerId), [selectedPartnerId]);
+  const selectedPartner = useMemo(() => {
+    if (!selectedPartnerId) return null;
+    const cleanId = selectedPartnerId.trim().toLowerCase();
+    return (
+      cargoPartners.find((p) => p.id.toLowerCase() === cleanId) ||
+      getCargoPartnerById(selectedPartnerId)
+    );
+  }, [cargoPartners, selectedPartnerId]);
 
   const contextValue = useMemo<TripContextType>(
     () => ({
       trips,
+      cargoPartners,
       isLoadingTrips,
       selectedTripId,
       selectedTrip,
@@ -730,6 +896,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       syncUserFieldsToTrips,
       deleteTrip,
       toggleTripStatus,
+      saveCargoPartner,
+      deleteCargoPartner,
       getTravelerCompletedCount,
       confirmDialog,
       closeConfirmDialog,
@@ -737,6 +905,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }),
     [
       trips,
+      cargoPartners,
       isLoadingTrips,
       selectedTripId,
       selectedTrip,
@@ -781,6 +950,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       syncUserFieldsToTrips,
       deleteTrip,
       toggleTripStatus,
+      saveCargoPartner,
+      deleteCargoPartner,
       getTravelerCompletedCount,
       confirmDialog,
       closeConfirmDialog,
