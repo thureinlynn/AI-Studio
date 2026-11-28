@@ -50,6 +50,7 @@ export const AdminDashboardView: React.FC = () => {
 
   const [usersList, setUsersList] = useState<ManagedUserRecord[]>([]);
   const [userQuery, setUserQuery] = useState('');
+  const [userPage, setUserPage] = useState(1);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
   const [editingUser, setEditingUser] = useState<ManagedUserRecord | null>(null);
   const [isCreateAdminOpen, setIsCreateAdminOpen] = useState(false);
@@ -201,6 +202,11 @@ export const AdminDashboardView: React.FC = () => {
         (u.id || '').toLowerCase().includes(q)
     );
   }, [usersList, userQuery]);
+
+  const USERS_PER_PAGE = 20;
+  const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PER_PAGE));
+  const safeUserPage = Math.min(userPage, totalUserPages);
+  const paginatedUsers = filteredUsers.slice((safeUserPage - 1) * USERS_PER_PAGE, safeUserPage * USERS_PER_PAGE);
 
   const openEditUserModal = (target: ManagedUserRecord) => {
     setEditingUser(target);
@@ -612,7 +618,10 @@ export const AdminDashboardView: React.FC = () => {
               <input
                 type="text"
                 value={userQuery}
-                onChange={(e) => setUserQuery(e.target.value)}
+                onChange={(e) => {
+                  setUserQuery(e.target.value);
+                  setUserPage(1);
+                }}
                 placeholder="Search users by name, email, or user ID..."
                 className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
@@ -649,50 +658,80 @@ export const AdminDashboardView: React.FC = () => {
               No users found.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredUsers.map((u) => (
-                <div
-                  key={u.id}
-                  data-admin-user-id={u.id}
-                  className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="font-bold text-sm text-slate-900 dark:text-white truncate">{u.name}</h4>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                          u.role === 'admin'
-                            ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
-                      >
-                        {u.role === 'admin' ? 'Admin' : 'Traveler'}
-                      </span>
-                    </div>
-                    {u.email && (
-                      <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">{u.email}</div>
-                    )}
-                    {u.bio && (
-                      <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">{u.bio}</p>
-                    )}
-                    <div className="text-[11px] text-slate-400 flex flex-wrap gap-2 pt-0.5">
-                      {u.contacts?.whatsapp && <span>WA: {u.contacts.whatsapp}</span>}
-                      {u.contacts?.telegram && <span>TG: @{u.contacts.telegram}</span>}
-                      {u.contacts?.viber && <span>Viber: {u.contacts.viber}</span>}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => openEditUserModal(u)}
-                    className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl transition-colors cursor-pointer shrink-0 flex items-center gap-1"
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {paginatedUsers.map((u) => (
+                  <div
+                    key={u.id}
+                    data-admin-user-id={u.id}
+                    className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit Info</span>
-                  </button>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="font-bold text-sm text-slate-900 dark:text-white truncate">{u.name}</h4>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                            u.role === 'admin'
+                              ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {u.role === 'admin' ? 'Admin' : 'Traveler'}
+                        </span>
+                      </div>
+                      {u.email && (
+                        <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">{u.email}</div>
+                      )}
+                      {u.bio && (
+                        <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">{u.bio}</p>
+                      )}
+                      <div className="text-[11px] text-slate-400 flex flex-wrap gap-2 pt-0.5">
+                        {u.contacts?.whatsapp && <span>WA: {u.contacts.whatsapp}</span>}
+                        {u.contacts?.telegram && <span>TG: @{u.contacts.telegram}</span>}
+                        {u.contacts?.viber && <span>Viber: {u.contacts.viber}</span>}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openEditUserModal(u)}
+                      className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl transition-colors cursor-pointer shrink-0 flex items-center gap-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit Info</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {totalUserPages > 1 && (
+                <div className="pt-3 flex items-center justify-between text-xs">
+                  <span className="text-slate-500">
+                    Page {safeUserPage} of {totalUserPages} ({filteredUsers.length} users)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeUserPage <= 1}
+                      onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      Prev
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeUserPage >= totalUserPages}
+                      onClick={() => setUserPage((p) => Math.min(totalUserPages, p + 1))}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                    >
+                      Next
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </div>
       )}
