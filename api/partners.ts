@@ -62,9 +62,20 @@ export default async function handler(req: any, res: any) {
       if (error || !partner) {
         return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
       }
-      const existing = await getPartnerById(partner.id);
-      if (existing) {
-        return res.status(409).json({ error: `A cargo partner with ID "${partner.id}" already exists` });
+      const explicitIdProvided = typeof body?.id === 'string' && body.id.trim().length > 0;
+      const allPartners = await getAllPartners();
+      const existing = allPartners.find((p) => p.id.toLowerCase() === partner.id.toLowerCase()) || null;
+      if (existing && !existing.isDeleted) {
+        if (explicitIdProvided) {
+          return res.status(409).json({ error: `A cargo partner with ID "${partner.id}" already exists` });
+        }
+        const existingIds = new Set(allPartners.filter((p) => !p.isDeleted).map((p) => p.id.toLowerCase()));
+        let suffix = 2;
+        const base = partner.id.slice(0, 54);
+        while (existingIds.has(`${base}-${suffix}`)) {
+          suffix += 1;
+        }
+        partner.id = `${base}-${suffix}`;
       }
       const saved = await savePartner(partner);
       return res.status(201).json(saved);

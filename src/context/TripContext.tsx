@@ -14,6 +14,11 @@ import {
 } from '../utils/tripUtils';
 import { getCachedAccountDate, normalizeAvatarUrl } from '../utils/userUtils';
 import { isTransientFirestoreError } from '../utils/firebaseUtils';
+import {
+  arePartnerListsEquivalent,
+  ensureUniquePartnerId,
+  mergeCargoPartnerLists,
+} from '../utils/partnerUtils';
 import { useAuth } from './AuthContext';
 
 export interface PublicTravelerInfo {
@@ -89,7 +94,30 @@ interface TripContextType {
 
 const STORAGE_KEY = 'luukyone_trips_v2';
 const PARTNERS_STORAGE_KEY = 'luukyone_partners_v1';
+const DELETED_PARTNERS_STORAGE_KEY = 'luukyone_deleted_partners_v1';
 const FALLBACK_POLL_INTERVAL_MS = 60_000;
+
+function loadDeletedPartnerIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_PARTNERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((id) => String(id).trim().toLowerCase()).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeletedPartnerIds(ids: readonly string[]) {
+  try {
+    localStorage.setItem(
+      DELETED_PARTNERS_STORAGE_KEY,
+      JSON.stringify(Array.from(new Set(ids.map((id) => id.trim().toLowerCase()).filter(Boolean))))
+    );
+  } catch {}
+}
 
 const defaultFilters: TripFilters = {
   query: '',
@@ -124,17 +152,28 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return INITIAL_TRIPS;
   });
 
+  const serverPartnersRef = useRef<CargoPartner[]>([]);
+  const firestorePartnersRef = useRef<CargoPartner[]>([]);
+  const deletedPartnerIdsRef = useRef<string[]>(loadDeletedPartnerIds());
+  const hasFirestorePartnerSnapshotRef = useRef<boolean>(false);
+  const backfilledFirestoreIdsRef = useRef<Set<string>>(new Set());
+
   const [cargoPartners, setCargoPartners] = useState<CargoPartner[]>(() => {
+    let localParsed: CargoPartner[] = [];
     try {
       const saved = localStorage.getItem(PARTNERS_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed;
+          localParsed = parsed;
         }
       }
     } catch {}
-    return CARGO_PARTNERS.map((p) => ({ ...p, isActive: p.isActive !== false }));
+    return mergeCargoPartnerLists({
+      defaults: CARGO_PARTNERS,
+      localPartners: localParsed,
+      deletedIds: loadDeletedPartnerIds(),
+    });
   });
 
   const [selectedTripId, setSelectedTripId] = useState<string | null>(() => {
@@ -259,18 +298,31 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
   }, [cargoPartners]);
 
-  // Real-time Firestore + Server sync for Cargo Partners
+  const recomputeCargoPartners = useCallback((localOverride?: CargoPartner[]) => {
+    setCargoPartners((prev) => {
+      const next = mergeCargoPartnerLists({
+        defaults: CARGO_PARTNERS,
+        localPartners: localOverride ?? prev,
+        serverPartners: serverPartnersRef.current,
+        firestorePartners: firestorePartnersRef.current,
+        deletedIds: deletedPartnerIdsRef.current,
+      });
+      return arePartnerListsEquivalent(prev, next) ? prev : next;
+    });
+  }, []);
+
+  // Real-time Firestore + Server sync for Cargo Partners (always merged, never overwriting defaults)
   useEffect(() => {
     let isMounted = true;
-    let hasFirestorePartners = false;
 
     const fetchServerPartners = async () => {
       try {
         const res = await fetch('/api/partners');
         if (!res.ok) return;
         const data = (await res.json()) as CargoPartner[];
-        if (Array.isArray(data) && isMounted && !hasFirestorePartners) {
-          setCargoPartners(data);
+        if (Array.isArray(data) && isMounted) {
+          serverPartnersRef.current = data;
+          recomputeCargoPartners();
         }
       } catch {}
     };
@@ -281,16 +333,13 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         collection(db, 'partners'),
         (snapshot) => {
           if (!isMounted) return;
-          if (!snapshot.empty) {
-            hasFirestorePartners = true;
-            const list: CargoPartner[] = [];
-            snapshot.forEach((docSnap) => {
-              list.push({ ...(docSnap.data() as CargoPartner), id: docSnap.id });
-            });
-            setCargoPartners(list);
-          } else {
-            fetchServerPartners();
-          }
+          hasFirestorePartnerSnapshotRef.current = true;
+          const list: CargoPartner[] = [];
+          snapshot.forEach((docSnap) => {
+            list.push({ ...(docSnap.data() as CargoPartner), id: docSnap.id });
+          });
+          firestorePartnersRef.current = list;
+          recomputeCargoPartners();
         },
         () => {
           fetchServerPartners();
@@ -306,7 +355,36 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isMounted = false;
       if (unsubscribePartners) unsubscribePartners();
     };
-  }, []);
+  }, [recomputeCargoPartners]);
+
+  // Ensure built-in/server partners (like Khint Power) are present in Firestore when admin is connected
+  useEffect(() => {
+    if (!isAdmin || !auth.currentUser || !hasFirestorePartnerSnapshotRef.current) {
+      return;
+    }
+
+    const firestoreIds = new Set(
+      firestorePartnersRef.current.map((p) => p.id.trim().toLowerCase())
+    );
+    const deletedSet = new Set(deletedPartnerIdsRef.current);
+
+    for (const partner of cargoPartners) {
+      const cleanId = partner.id.trim().toLowerCase();
+      if (
+        !cleanId ||
+        partner.isDeleted ||
+        deletedSet.has(cleanId) ||
+        firestoreIds.has(cleanId) ||
+        backfilledFirestoreIdsRef.current.has(cleanId)
+      ) {
+        continue;
+      }
+      backfilledFirestoreIdsRef.current.add(cleanId);
+      setDoc(doc(db, 'partners', partner.id), partner, { merge: true }).catch(() => {
+        backfilledFirestoreIdsRef.current.delete(cleanId);
+      });
+    }
+  }, [isAdmin, cargoPartners]);
 
   // Real-time Firestore listener with server API sync/fallback
   useEffect(() => {
@@ -757,7 +835,16 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Administrator privileges required.');
       }
       const headers = await getAuthHeaders();
-      const targetId = (partnerData.id || '').trim().toLowerCase();
+      const explicitTargetId = (partnerData.id || '').trim().toLowerCase();
+      const targetId = isNew
+        ? explicitTargetId || ensureUniquePartnerId(partnerData.name || 'partner', cargoPartners)
+        : explicitTargetId;
+
+      const requestBody: Partial<CargoPartner> = {
+        ...partnerData,
+        ...(targetId ? { id: targetId } : {}),
+        isDeleted: false,
+      };
 
       let savedPartner: CargoPartner | null = null;
       if (headers.Authorization) {
@@ -766,7 +853,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const res = await fetch(endpoint, {
           method,
           headers,
-          body: JSON.stringify(partnerData),
+          body: JSON.stringify(requestBody),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -776,44 +863,53 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!savedPartner) {
+        const nowIso = new Date().toISOString();
         const fallbackId =
-          targetId ||
-          String(partnerData.name || 'partner')
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/^-+|-+$/g, '') ||
-          `partner-${Date.now()}`;
+          targetId || ensureUniquePartnerId(partnerData.name || 'partner', cargoPartners);
         savedPartner = {
           ...(partnerData as CargoPartner),
           id: fallbackId,
-          updatedAt: new Date().toISOString(),
+          isDeleted: false,
+          createdAt: partnerData.createdAt || nowIso,
+          updatedAt: nowIso,
         };
       }
 
+      const cleanId = savedPartner.id.trim().toLowerCase();
+      deletedPartnerIdsRef.current = deletedPartnerIdsRef.current.filter((d) => d !== cleanId);
+      saveDeletedPartnerIds(deletedPartnerIdsRef.current);
+
+      serverPartnersRef.current = [
+        ...serverPartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
+        savedPartner,
+      ];
+
       if (auth.currentUser && isAdmin) {
+        firestorePartnersRef.current = [
+          ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
+          savedPartner,
+        ];
         await setDoc(doc(db, 'partners', savedPartner.id), savedPartner, { merge: true }).catch(() => {});
       }
 
-      setCargoPartners((prev) => {
-        const cleanId = savedPartner!.id.toLowerCase();
-        const idx = prev.findIndex((p) => p.id.toLowerCase() === cleanId);
-        if (idx !== -1) {
-          const next = [...prev];
-          next[idx] = savedPartner!;
-          return next;
-        }
-        return [...prev, savedPartner!];
-      });
+      recomputeCargoPartners([
+        ...cargoPartners.filter((p) => p.id.toLowerCase() !== cleanId),
+        savedPartner,
+      ]);
 
       return savedPartner;
     },
-    [isAdmin, getAuthHeaders]
+    [isAdmin, getAuthHeaders, cargoPartners, recomputeCargoPartners]
   );
 
   const deleteCargoPartner = useCallback(
     async (id: string): Promise<boolean> => {
       if (!isAdmin) return false;
       const cleanId = id.trim().toLowerCase();
+      const existingPartner =
+        cargoPartners.find((p) => p.id.toLowerCase() === cleanId) || getCargoPartnerById(cleanId);
+      const isBuiltInDefault = CARGO_PARTNERS.some((p) => p.id.toLowerCase() === cleanId);
+
       const headers = await getAuthHeaders();
       if (headers.Authorization) {
         const res = await fetch(`/api/partners/${encodeURIComponent(cleanId)}`, {
@@ -825,16 +921,42 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           throw new Error(data?.error || 'Failed to delete cargo partner');
         }
       }
+
+      deletedPartnerIdsRef.current = Array.from(new Set([...deletedPartnerIdsRef.current, cleanId]));
+      saveDeletedPartnerIds(deletedPartnerIdsRef.current);
+      serverPartnersRef.current = serverPartnersRef.current.filter(
+        (p) => p.id.toLowerCase() !== cleanId
+      );
+
       if (auth.currentUser && isAdmin) {
-        await deleteDoc(doc(db, 'partners', cleanId)).catch(() => {});
+        if (isBuiltInDefault && existingPartner) {
+          const tombstone: CargoPartner = {
+            ...existingPartner,
+            id: cleanId,
+            isActive: false,
+            isDeleted: true,
+            updatedAt: new Date().toISOString(),
+          };
+          firestorePartnersRef.current = [
+            ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
+            tombstone,
+          ];
+          await setDoc(doc(db, 'partners', cleanId), tombstone, { merge: true }).catch(() => {});
+        } else {
+          firestorePartnersRef.current = firestorePartnersRef.current.filter(
+            (p) => p.id.toLowerCase() !== cleanId
+          );
+          await deleteDoc(doc(db, 'partners', cleanId)).catch(() => {});
+        }
       }
-      setCargoPartners((prev) => prev.filter((p) => p.id.toLowerCase() !== cleanId));
+
+      recomputeCargoPartners(cargoPartners.filter((p) => p.id.toLowerCase() !== cleanId));
       if (selectedPartnerId?.toLowerCase() === cleanId) {
         setSelectedPartnerId(null);
       }
       return true;
     },
-    [isAdmin, getAuthHeaders, selectedPartnerId]
+    [isAdmin, getAuthHeaders, selectedPartnerId, cargoPartners, recomputeCargoPartners]
   );
 
   const selectedTrip = useMemo(() => trips.find((t) => t.id === selectedTripId) || null, [trips, selectedTripId]);

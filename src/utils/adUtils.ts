@@ -236,3 +236,20 @@ export function buildAdsterraBannerSrcDoc(): string {
   </body>
 </html>`;
 }
+
+export function getProxiedImageUrl(url?: string): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') || trimmed.startsWith('data:')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (trimmed.includes('/api/proxy-image')) {
+      return trimmed;
+    }
+    return `/api/proxy-image?url=${encodeURIComponent(trimmed)}`;
+  }
+  return trimmed;
+}
+

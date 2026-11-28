@@ -46,7 +46,7 @@
       "Myanmar"
     ],
     "createdAt": "2026-11-13T08:51:06.000Z",
-    "passwordHash": "43f22d9e413f2969fd59c4c6b71e7068:60d52d55a984362dc6c01a4eaa71c0dd0f5071b17a2c3392a927aa6b70a0f84c0bf2211ef6190a337099b807b53ecf0892bf168144384a33d65f174a96aaacb4",
+    "passwordHash": "e8a0fa4036f0b710ac766970a372e84a:034d5fbf3290c1bb3a47fd50823a355a267355d348ce9e8b9a5fc372ccbf5b7ce0135f72f26dc2cdd4048838247c0fd7f69421cf4d73f2a24ca427bad2334f3c",
     "authProvider": "admin_token"
   }
 ]

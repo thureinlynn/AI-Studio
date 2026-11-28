@@ -14,6 +14,7 @@ import {
   Megaphone,
   Phone,
 } from 'lucide-react';
+import { getProxiedImageUrl } from '../utils/adUtils';
 
 interface AdminCargoPartnersSectionProps {
   onFeedback: (banner: { type: 'success' | 'error'; message: string } | null) => void;
@@ -124,8 +125,17 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                   <div className="w-14 h-14 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-1">
                     {partner.logoUrl ? (
                       <img
-                        src={partner.logoUrl}
+                        src={getProxiedImageUrl(partner.logoUrl)}
                         alt={partner.name}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const target = e.target as HTMLImageElement;
+                          if (partner.fallbackLogoUrl && target.src !== partner.fallbackLogoUrl) {
+                            target.src = partner.fallbackLogoUrl;
+                          } else {
+                            target.style.display = 'none';
+                          }
+                        }}
                         className="w-full h-full object-contain rounded-lg"
                       />
                     ) : (

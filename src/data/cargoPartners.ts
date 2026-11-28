@@ -1,4 +1,4 @@
-import { CargoPartner } from '../types/partner';
+import type { CargoPartner } from '../types/partner.ts';
 
 export const CARGO_PARTNERS: readonly CargoPartner[] = [
   {
@@ -7,6 +7,7 @@ export const CARGO_PARTNERS: readonly CargoPartner[] = [
     shortName: 'Khint Power Cargo',
     categoryLabel: 'Cargo Partner',
     tagline: 'International Air Cargo & E-Commerce Forwarding',
+    feedText: 'Cargo & E-Commerce',
     description:
       'Dedicated international air freight forwarder and e-commerce cargo specialist connecting Myanmar with global destinations worldwide.',
     logoUrl: '/ads/khint-power-logo.jpg',

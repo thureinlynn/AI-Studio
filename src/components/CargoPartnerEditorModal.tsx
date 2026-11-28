@@ -8,6 +8,7 @@ import {
   PartnerPhoneContact,
 } from '../types/partner';
 import { X, Plus, Trash2, Check, Loader2, Truck } from 'lucide-react';
+import { getProxiedImageUrl } from '../utils/adUtils';
 
 interface CargoPartnerEditorModalProps {
   partner: CargoPartner | null; // null = Create New Cargo Partner
@@ -379,17 +380,61 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Logo URL or Path
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={512}
-                    value={logoUrl}
-                    onChange={(e) => setLogoUrl(e.target.value)}
-                    placeholder="/ads/khint-power-logo.jpg or https://..."
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
-                  />
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                      Logo URL or Upload Image (&lt; 5MB)
+                    </label>
+                    <label className="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer flex items-center gap-1">
+                      <span>Upload File</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 5 * 1024 * 1024) {
+                            setErrorMsg('Image file size must be less than 5 MB.');
+                            return;
+                          }
+                          setErrorMsg(null);
+                          const reader = new FileReader();
+                          reader.onload = (uploadEvent) => {
+                            const result = uploadEvent.target?.result;
+                            if (typeof result === 'string') {
+                              setLogoUrl(result);
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={51200}
+                      value={logoUrl}
+                      onChange={(e) => setLogoUrl(e.target.value)}
+                      placeholder="/ads/khint-power-logo.jpg or upload..."
+                      className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
+                    />
+                    <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-0.5">
+                      {logoUrl.trim() ? (
+                        <img
+                          src={getProxiedImageUrl(logoUrl)}
+                          alt="Logo preview"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            (e.target as HTMLElement).style.display = 'none';
+                          }}
+                          className="w-full h-full object-contain rounded-lg"
+                        />
+                      ) : (
+                        <Truck className="w-4 h-4 text-slate-400" />
+                      )}
+                    </div>
+                  </div>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">

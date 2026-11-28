@@ -66,6 +66,7 @@ export interface CargoPartner {
   websiteUrl?: string;
   establishedYear?: string;
   isActive?: boolean;
+  isDeleted?: boolean;
   createdAt?: string;
   updatedAt?: string;
   servicesOffered: string[];

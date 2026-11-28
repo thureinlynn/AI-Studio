@@ -118,8 +118,8 @@ async function startServer() {
     next();
   });
 
-  // Strict JSON body size limit
-  app.use(express.json({ limit: '64kb' }));
+  // JSON body size limit increased to 10mb for base64 image uploads (< 5MB)
+  app.use(express.json({ limit: '10mb' }));
 
   // Clean JSON syntax error handler (no stack trace exposure)
   app.use((err: any, _req: any, res: any, next: any) => {
@@ -136,6 +136,54 @@ async function startServer() {
       return res.status(204).end();
     }
     next();
+  });
+
+  // Health check endpoint for Cloud Run / deployment probes
+  app.get('/health', (_req, res) => {
+    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+  });
+
+  // Image proxy endpoint to bypass CORS/hotlinking for external logo URLs
+  app.get('/api/proxy-image', async (req, res) => {
+    try {
+      const imageUrl = String(req.query.url || '').trim();
+      const sanitized = sanitizeHttpUrl(imageUrl, 1024);
+      if (!sanitized) {
+        return res.status(400).json({ error: 'Invalid image URL' });
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+      const response = await fetch(sanitized, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) LuukyoneApp/1.0',
+          'Accept': 'image/*',
+        },
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        return res.status(response.status).json({ error: 'Failed to fetch remote image' });
+      }
+
+      const contentType = response.headers.get('content-type') || 'image/jpeg';
+      if (!contentType.startsWith('image/')) {
+        return res.status(400).json({ error: 'URL does not point to a valid image' });
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(buffer);
+    } catch (err: any) {
+      return res.status(500).json({ error: 'Image proxy error: ' + (err?.message || 'unknown') });
+    }
   });
 
   // SEO Routes: Robots.txt & Dynamic Sitemap.xml
@@ -658,9 +706,20 @@ async function startServer() {
         return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
       }
 
-      const existing = await getPartnerById(partner.id);
-      if (existing) {
-        return res.status(409).json({ error: `A cargo partner with ID "${partner.id}" already exists` });
+      const explicitIdProvided = typeof req.body?.id === 'string' && req.body.id.trim().length > 0;
+      const allPartners = await getAllPartners();
+      const existing = allPartners.find((p) => p.id.toLowerCase() === partner.id.toLowerCase()) || null;
+      if (existing && !existing.isDeleted) {
+        if (explicitIdProvided) {
+          return res.status(409).json({ error: `A cargo partner with ID "${partner.id}" already exists` });
+        }
+        const existingIds = new Set(allPartners.filter((p) => !p.isDeleted).map((p) => p.id.toLowerCase()));
+        let suffix = 2;
+        const base = partner.id.slice(0, 54);
+        while (existingIds.has(`${base}-${suffix}`)) {
+          suffix += 1;
+        }
+        partner.id = `${base}-${suffix}`;
       }
 
       const saved = await savePartner(partner);

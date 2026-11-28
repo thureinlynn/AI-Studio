@@ -15,6 +15,7 @@ import {
   sanitizeExternalHttpUrl,
 } from '../utils/tripUtils';
 import { CountryFlagByName } from './CountrySelect';
+import { getProxiedImageUrl } from '../utils/adUtils';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -159,11 +160,11 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2">
             {logoStage !== 'initials' ? (
               <img
-                src={
+                src={getProxiedImageUrl(
                   logoStage === 'fallback' && partner.fallbackLogoUrl
                     ? partner.fallbackLogoUrl
                     : partner.logoUrl
-                }
+                )}
                 alt={`${partner.name} logo`}
                 referrerPolicy="no-referrer"
                 onError={() => {
