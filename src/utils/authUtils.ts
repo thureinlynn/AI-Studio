@@ -1,7 +1,8 @@
 import { User } from '../types/user';
 import { TripPost } from '../types/trip';
 
-export const PRIMARY_ADMIN_EMAILS = ['luukyone.app@gmail.com'];
+export const EXCLUSIVE_ADMIN_EMAIL = 'luukyone.app@gmail.com';
+export const PRIMARY_ADMIN_EMAILS = [EXCLUSIVE_ADMIN_EMAIL];
 
 export interface FirebaseAuthErrorLike {
   code?: string;
@@ -19,8 +20,9 @@ export interface AuthVerificationSubject {
 }
 
 /**
- * Strictly determines whether the current user has verified administrator authorization.
- * Never trusts display names, unverified demo sessions, or unverified emails.
+ * Strictly determines whether the current user is the single authorized administrator
+ * (luukyone.app@gmail.com). Never grants admin privileges to other Google logins,
+ * demo sessions, unverified emails, or stale role fields.
  */
 export function isVerifiedAdminUser(
   user: User | null | undefined,
@@ -30,25 +32,27 @@ export function isVerifiedAdminUser(
   if (!user) return false;
   if (user.authProvider === 'demo') return false;
 
-  if (user.authProvider === 'admin_token' && user.role === 'admin' && Boolean(serverAdminToken && serverAdminToken.trim())) {
+  const userEmail = (user.email || '').trim().toLowerCase();
+
+  if (
+    user.authProvider === 'admin_token' &&
+    user.role === 'admin' &&
+    userEmail === EXCLUSIVE_ADMIN_EMAIL &&
+    Boolean(serverAdminToken && serverAdminToken.trim())
+  ) {
     return true;
   }
 
   if (firebaseUser && firebaseUser.uid) {
     const fbEmail = (firebaseUser.email || '').trim().toLowerCase();
-    if (firebaseUser.emailVerified === true && PRIMARY_ADMIN_EMAILS.includes(fbEmail)) {
-      return true;
-    }
-    if (firebaseUser.uid === user.id && user.role === 'admin') {
-      return true;
-    }
+    return firebaseUser.emailVerified === true && fbEmail === EXCLUSIVE_ADMIN_EMAIL;
   }
 
   return false;
 }
 
 /**
- * Returns true if the active user is the trip owner OR a verified administrator.
+ * Returns true if the active user is the trip owner OR the verified administrator.
  */
 export function canManageTrip(
   user: User | null | undefined,
@@ -134,7 +138,8 @@ export interface ResolveProfileParams {
 
 /**
  * Deterministically merges Firebase Auth identity with existing Firestore user data
- * without overwriting saved contacts, bio, role, or trip history.
+ * without overwriting saved contacts, bio, or trip history, while strictly reserving
+ * the 'admin' role exclusively for the verified primary admin email.
  */
 export function buildResolvedUserProfile({
   uid,
@@ -149,6 +154,7 @@ export function buildResolvedUserProfile({
   isAdminVerified,
 }: ResolveProfileParams): User {
   const cleanEmail = (email || existingData?.email || '').trim();
+  const normalizedEmail = cleanEmail.toLowerCase();
   const fallbackName = cleanEmail ? cleanEmail.split('@')[0] : 'Traveler';
   const data = existingData || {};
   const resolvedProvider: 'google' | 'password' | 'demo' | 'admin_token' | undefined =
@@ -159,7 +165,7 @@ export function buildResolvedUserProfile({
     isGoogleVerified || data.isGoogleVerified || resolvedProvider === 'google'
   );
   const resolvedRole: 'user' | 'admin' =
-    isAdminVerified || data.role === 'admin' ? 'admin' : 'user';
+    normalizedEmail === EXCLUSIVE_ADMIN_EMAIL && isAdminVerified ? 'admin' : 'user';
 
   return {
     id: uid,

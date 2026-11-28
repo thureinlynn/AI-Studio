@@ -308,8 +308,20 @@ test('RBAC prevents role escalation, protects passwordHash, and enables admin tr
   };
   assert.equal(isServerAdmin(verifiedPrimaryAdmin), true);
   assert.equal(
-    isServerAdmin({ uid: 'user-2', email: 'op@luukyone.com', isAdminSession: true }),
+    isServerAdmin({ uid: 'user-2', email: 'luukyone.app@gmail.com', isAdminSession: true }),
     true
+  );
+  // No other email is accepted as server admin even with isAdminSession or storedUser role='admin'
+  assert.equal(
+    isServerAdmin(
+      { uid: 'user-3', email: 'other.google@gmail.com', emailVerified: true },
+      { id: 'user-3', role: 'admin' }
+    ),
+    false
+  );
+  assert.equal(
+    isServerAdmin({ uid: 'user-2', email: 'op@luukyone.com', isAdminSession: true }),
+    false
   );
 
   const existingTrip = sanitizeTripInput(
@@ -390,7 +402,7 @@ test('RBAC prevents role escalation, protects passwordHash, and enables admin tr
     { name: 'Updated Traveler', role: 'admin', isVerified: true, contacts: { telegram: '@new_tg' } }
   );
   assert.ok(userUpdate.user);
-  assert.equal(userUpdate.user.role, 'admin');
+  assert.equal(userUpdate.user.role, 'user');
   assert.equal(userUpdate.user.isVerified, true);
   assert.equal(userUpdate.user.contacts?.telegram, '@new_tg');
 

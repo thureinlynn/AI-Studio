@@ -23,6 +23,7 @@ import {
   pickFirebasePhotoUrl,
   buildResolvedUserProfile,
   isVerifiedAdminUser,
+  EXCLUSIVE_ADMIN_EMAIL,
   PRIMARY_ADMIN_EMAILS,
 } from '../utils/authUtils';
 
@@ -155,12 +156,14 @@ function readStoredAdminSession(): { token: string; user: User } | null {
     const raw = sessionStorage.getItem(ADMIN_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
+    const parsedEmail = String(parsed?.user?.email || '').trim().toLowerCase();
     if (
       parsed &&
       typeof parsed.token === 'string' &&
       parsed.token.length > 10 &&
       parsed.user &&
-      parsed.user.role === 'admin'
+      parsed.user.role === 'admin' &&
+      parsedEmail === EXCLUSIVE_ADMIN_EMAIL
     ) {
       return {
         token: parsed.token,
@@ -185,7 +188,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem('luukyone_current_user');
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          const email = String(parsed.email || '').trim().toLowerCase();
+          if (parsed.role === 'admin' && email !== EXCLUSIVE_ADMIN_EMAIL) {
+            parsed.role = 'user';
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+          }
+        }
+        return parsed;
       }
     } catch (e) {
       console.error('Failed to parse stored user', e);
@@ -208,7 +219,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       if (res.ok) {
         const serverUser = await res.json();
-        if (serverUser && serverUser.role === 'admin' && profile.role !== 'admin') {
+        const isExclusiveAdmin =
+          Boolean(fbUser.emailVerified) &&
+          (fbUser.email || '').trim().toLowerCase() === EXCLUSIVE_ADMIN_EMAIL;
+        if (serverUser && serverUser.role === 'admin' && isExclusiveAdmin && profile.role !== 'admin') {
           const elevated: User = { ...profile, role: 'admin' };
           setUser(elevated);
           localStorage.setItem(STORAGE_KEY, JSON.stringify(elevated));
@@ -255,6 +269,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 : fbPhotoUrl || parsed.avatarUrl;
               existingLocalProfile = {
                 ...parsed,
+                role: isPrimaryAdminEmail ? 'admin' : 'user',
                 ...(hasGoogleProvider ? { authProvider: 'google' as const, isGoogleVerified: true } : {}),
                 avatarUrl: normalizeAvatarUrl(preferredRaw, fbUser.uid, { ...userMeta, ...parsed }),
               };
@@ -265,20 +280,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         try {
           const userDocRef = doc(db, 'users', fbUser.uid);
-          const adminDocRef = doc(db, 'admins', fbUser.uid);
           let snap: any = null;
-          let adminGrantSnap: any = null;
           try {
             const timeoutPromise = new Promise((_, reject) =>
               setTimeout(() => reject(new Error('timeout')), 3000)
             );
             snap = await Promise.race([getDoc(userDocRef), timeoutPromise]);
-            adminGrantSnap = await Promise.race([getDoc(adminDocRef), timeoutPromise]).catch(() => null);
           } catch (docErr: any) {
             console.debug('[Firestore] Using offline cache for user profile:', docErr?.message);
           }
-
-          const hasAdminGrant = Boolean(adminGrantSnap && adminGrantSnap.exists && adminGrantSnap.exists());
 
           const accountCreatedAt =
             (fbUser.metadata?.creationTime ? new Date(fbUser.metadata.creationTime).toISOString() : null) ||
@@ -289,11 +299,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (snap && snap.exists()) {
             const data = snap.data();
-            const isLegacyDeprecatedAdmin =
-              cleanEmail === 'thureinlynn.mm@gmail.com' && !hasAdminGrant && !isPrimaryAdminEmail;
-            const effectiveData = isLegacyDeprecatedAdmin ? { ...data, role: 'user' } : data;
-            const isAdminVerified =
-              isPrimaryAdminEmail || hasAdminGrant || effectiveData.role === 'admin';
+            const hasStaleAdminRole = data.role === 'admin' && !isPrimaryAdminEmail;
+            const effectiveData = hasStaleAdminRole ? { ...data, role: 'user' } : data;
+            const isAdminVerified = isPrimaryAdminEmail;
             const preferredRaw = isAuthenticPhotoUrl(effectiveData.avatarUrl)
               ? effectiveData.avatarUrl
               : fbPhotoUrl || effectiveData.avatarUrl;
@@ -302,7 +310,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               hasGoogleProvider && (!effectiveData.isGoogleVerified || effectiveData.authProvider !== 'google');
 
             if (
-              isLegacyDeprecatedAdmin ||
+              hasStaleAdminRole ||
               (accountCreatedAt && effectiveData.createdAt !== accountCreatedAt) ||
               effectiveData.avatarUrl !== avatar ||
               shouldMarkGoogle
@@ -313,7 +321,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   createdAt: accountCreatedAt,
                   memberSince: accountMemberSince,
                   avatarUrl: avatar,
-                  ...(isLegacyDeprecatedAdmin ? { role: 'user' } : {}),
+                  ...(hasStaleAdminRole ? { role: 'user' } : {}),
                   ...(hasGoogleProvider ? { isGoogleVerified: true, authProvider: 'google' } : {}),
                 },
                 { merge: true }
@@ -334,7 +342,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
             syncUserToServer(fbUser, profile);
           } else if (snap && !snap.exists()) {
-            const isAdminVerified = isPrimaryAdminEmail || hasAdminGrant;
             const initialProfile = buildResolvedUserProfile({
               uid: fbUser.uid,
               email: fbUser.email,
@@ -343,7 +350,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               createdAt: accountCreatedAt,
               memberSince: accountMemberSince,
               existingData: null,
-              isAdminVerified,
+              isAdminVerified: isPrimaryAdminEmail,
               authProvider: hasGoogleProvider ? 'google' : 'password',
               isGoogleVerified: hasGoogleProvider,
             });
@@ -362,7 +369,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 createdAt: accountCreatedAt,
                 memberSince: accountMemberSince,
                 existingData: { bio: 'Community traveler on LuuKyone.' },
-                isAdminVerified: isPrimaryAdminEmail || hasAdminGrant,
+                isAdminVerified: isPrimaryAdminEmail,
                 ...(hasGoogleProvider ? { authProvider: 'google' as const, isGoogleVerified: true } : {}),
               });
             setUser(fallbackProfile);
@@ -480,6 +487,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : fbPhotoUrl || parsed.avatarUrl;
             existingLocalProfile = {
               ...parsed,
+              role: isPrimaryAdminEmail ? 'admin' : 'user',
               avatarUrl: normalizeAvatarUrl(preferredRaw, fbUser.uid, { ...userMeta, ...parsed }),
             };
           }
@@ -488,16 +496,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const userDocRef = doc(db, 'users', fbUser.uid);
       let snap: any = null;
-      let adminGrantSnap: any = null;
       try {
         const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000));
         snap = await Promise.race([getDoc(userDocRef), timeoutPromise]);
-        adminGrantSnap = await Promise.race([getDoc(doc(db, 'admins', fbUser.uid)), timeoutPromise]).catch(() => null);
       } catch (e) {
         console.debug('[Firestore] Using offline fallback for Google user:', e);
       }
-
-      const hasAdminGrant = Boolean(adminGrantSnap && adminGrantSnap.exists && adminGrantSnap.exists());
 
       const accountCreatedAt =
         (fbUser.metadata?.creationTime ? new Date(fbUser.metadata.creationTime).toISOString() : null) ||
@@ -509,15 +513,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let profile: User;
       if (snap && snap.exists()) {
         const data = snap.data();
-        const preferredRaw = isAuthenticPhotoUrl(data.avatarUrl)
-          ? data.avatarUrl
-          : fbPhotoUrl || data.avatarUrl;
-        const resolvedAvatar = normalizeAvatarUrl(preferredRaw, fbUser.uid, { ...userMeta, ...data });
+        const hasStaleAdminRole = data.role === 'admin' && !isPrimaryAdminEmail;
+        const effectiveData = hasStaleAdminRole ? { ...data, role: 'user' } : data;
+        const preferredRaw = isAuthenticPhotoUrl(effectiveData.avatarUrl)
+          ? effectiveData.avatarUrl
+          : fbPhotoUrl || effectiveData.avatarUrl;
+        const resolvedAvatar = normalizeAvatarUrl(preferredRaw, fbUser.uid, { ...userMeta, ...effectiveData });
         if (
-          (accountCreatedAt && data.createdAt !== accountCreatedAt) ||
-          data.avatarUrl !== resolvedAvatar ||
-          !data.isGoogleVerified ||
-          data.authProvider !== 'google'
+          hasStaleAdminRole ||
+          (accountCreatedAt && effectiveData.createdAt !== accountCreatedAt) ||
+          effectiveData.avatarUrl !== resolvedAvatar ||
+          !effectiveData.isGoogleVerified ||
+          effectiveData.authProvider !== 'google'
         ) {
           setDoc(
             userDocRef,
@@ -525,6 +532,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               createdAt: accountCreatedAt,
               memberSince: accountMemberSince,
               avatarUrl: resolvedAvatar,
+              ...(hasStaleAdminRole ? { role: 'user' } : {}),
               isGoogleVerified: true,
               authProvider: 'google',
             },
@@ -538,8 +546,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           avatarUrl: resolvedAvatar,
           createdAt: accountCreatedAt,
           memberSince: accountMemberSince,
-          existingData: data,
-          isAdminVerified: isPrimaryAdminEmail || hasAdminGrant || data.role === 'admin',
+          existingData: effectiveData,
+          isAdminVerified: isPrimaryAdminEmail,
           authProvider: 'google',
           isGoogleVerified: true,
         });
@@ -552,7 +560,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           createdAt: accountCreatedAt,
           memberSince: accountMemberSince,
           existingData: null,
-          isAdminVerified: isPrimaryAdminEmail || hasAdminGrant,
+          isAdminVerified: isPrimaryAdminEmail,
           authProvider: 'google',
           isGoogleVerified: true,
         });
@@ -560,7 +568,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         profile =
           (existingLocalProfile
-            ? { ...existingLocalProfile, authProvider: 'google', isGoogleVerified: true }
+            ? {
+                ...existingLocalProfile,
+                role: isPrimaryAdminEmail ? 'admin' : 'user',
+                authProvider: 'google',
+                isGoogleVerified: true,
+              }
             : null) ||
           buildResolvedUserProfile({
             uid: fbUser.uid,
@@ -570,7 +583,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             createdAt: accountCreatedAt,
             memberSince: accountMemberSince,
             existingData: { bio: 'Community traveler on LuuKyone.' },
-            isAdminVerified: isPrimaryAdminEmail || hasAdminGrant,
+            isAdminVerified: isPrimaryAdminEmail,
             authProvider: 'google',
             isGoogleVerified: true,
           });

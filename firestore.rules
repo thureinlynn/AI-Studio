@@ -23,11 +23,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isPrimaryAdminEmail()
-        || (isAuthenticated() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
-        || (isAuthenticated()
-            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin');
+      return isPrimaryAdminEmail();
     }
 
     function isNonEmptyString(val, maxLen) {
@@ -104,11 +100,9 @@ service cloud.firestore {
         && isNonEmptyString(data.traveler.name, 80);
     }
 
-    // Explicit Admin UID Grants: readable by self or admin, writable only by existing admin
+    // Legacy admin grants collection disabled: exclusively luukyone.app@gmail.com is admin
     match /admins/{adminId} {
-      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
-      allow list: if isPrimaryAdminEmail();
-      allow create, update, delete: if isValidId(adminId) && isAdmin();
+      allow read, write: if false;
     }
 
     // Private User Profiles: owner-scoped or admin-managed, with strict anti-role-escalation

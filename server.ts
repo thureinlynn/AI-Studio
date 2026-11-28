@@ -20,6 +20,7 @@ import {
   ensureBootstrapAdmin,
 } from './server/storage.ts';
 import {
+  EXCLUSIVE_ADMIN_EMAIL,
   verifyRequestAuth,
   isServerAdmin,
   sanitizeTripInput,
@@ -404,6 +405,8 @@ async function startServer() {
         user = await saveUser(sanitized.user);
       } else if (isAdmin && user.role !== 'admin') {
         user = (await updateUserById(user.id, { ...user, role: 'admin' })) || user;
+      } else if (!isAdmin && user.role === 'admin') {
+        user = (await updateUserById(user.id, { ...user, role: 'user' })) || user;
       }
 
       res.json(sanitizeUserForClient(user));
@@ -427,6 +430,7 @@ async function startServer() {
 
       const account = await findUserByEmail(email);
       if (
+        email !== EXCLUSIVE_ADMIN_EMAIL ||
         !account ||
         account.role !== 'admin' ||
         !account.passwordHash ||
@@ -490,7 +494,7 @@ async function startServer() {
       const email = sanitizeText(req.body?.email, 160).toLowerCase();
       const name = sanitizeText(req.body?.name, 80);
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
-      const role = req.body?.role === 'user' ? 'user' : 'admin';
+      const role: 'admin' | 'user' = email === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user';
 
       if (!email || !email.includes('@')) {
         return res.status(400).json({ error: 'Valid email address is required' });

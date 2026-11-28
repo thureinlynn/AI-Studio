@@ -191,46 +191,55 @@ export async function ensureBootstrapAdmin(): Promise<void> {
   if (bootstrapChecked) return;
   bootstrapChecked = true;
 
+  await getAllUsers();
+  let modified = false;
+  for (let i = 0; i < inMemoryUsers.length; i++) {
+    if (inMemoryUsers[i].role === 'admin' && inMemoryUsers[i].email.toLowerCase() !== 'luukyone.app@gmail.com') {
+      inMemoryUsers[i] = { ...inMemoryUsers[i], role: 'user' };
+      modified = true;
+    }
+  }
+
   const bootstrapEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
   const bootstrapPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD;
-  if (!bootstrapEmail || !bootstrapPassword || bootstrapPassword.length < 8) {
-    return;
+  if (bootstrapEmail === 'luukyone.app@gmail.com' && bootstrapPassword && bootstrapPassword.length >= 8) {
+    const existingIdx = inMemoryUsers.findIndex((u) => u.email.toLowerCase() === bootstrapEmail);
+    const passwordHash = hashAdminPassword(bootstrapPassword);
+
+    if (existingIdx !== -1) {
+      inMemoryUsers[existingIdx] = {
+        ...inMemoryUsers[existingIdx],
+        role: 'admin',
+        isVerified: true,
+        passwordHash,
+        authProvider: inMemoryUsers[existingIdx].authProvider || 'admin_token',
+      };
+    } else {
+      const nowIso = new Date().toISOString();
+      inMemoryUsers.push({
+        id: `admin-${Date.now()}`,
+        name: process.env.ADMIN_BOOTSTRAP_NAME?.trim() || 'LuuKyone Admin',
+        email: bootstrapEmail,
+        role: 'admin',
+        passwordHash,
+        isVerified: true,
+        authProvider: 'admin_token',
+        bio: 'Platform Administrator',
+        contacts: { whatsapp: '', viber: '', telegram: '', facebook: '', preferred: 'whatsapp' },
+        rating: 5.0,
+        tripsCompleted: 0,
+        memberSince: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+        languages: ['English', 'Myanmar'],
+        createdAt: nowIso,
+      });
+    }
+    modified = true;
   }
 
-  await getAllUsers();
-  const existingIdx = inMemoryUsers.findIndex((u) => u.email.toLowerCase() === bootstrapEmail);
-  const passwordHash = hashAdminPassword(bootstrapPassword);
-
-  if (existingIdx !== -1) {
-    inMemoryUsers[existingIdx] = {
-      ...inMemoryUsers[existingIdx],
-      role: 'admin',
-      isVerified: true,
-      passwordHash,
-      authProvider: inMemoryUsers[existingIdx].authProvider || 'admin_token',
-    };
-  } else {
-    const nowIso = new Date().toISOString();
-    inMemoryUsers.push({
-      id: `admin-${Date.now()}`,
-      name: process.env.ADMIN_BOOTSTRAP_NAME?.trim() || 'LuuKyone Admin',
-      email: bootstrapEmail,
-      role: 'admin',
-      passwordHash,
-      isVerified: true,
-      authProvider: 'admin_token',
-      bio: 'Platform Administrator',
-      contacts: { whatsapp: '', viber: '', telegram: '', facebook: '', preferred: 'whatsapp' },
-      rating: 5.0,
-      tripsCompleted: 0,
-      memberSince: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-      languages: ['English', 'Myanmar'],
-      createdAt: nowIso,
-    });
+  if (modified) {
+    writeFileUsers(inMemoryUsers);
+    await setKvData('luukyone_users', inMemoryUsers);
   }
-
-  writeFileUsers(inMemoryUsers);
-  await setKvData('luukyone_users', inMemoryUsers);
 }
 
 // Trips API

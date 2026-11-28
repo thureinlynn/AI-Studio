@@ -8,6 +8,7 @@ import {
   ensureBootstrapAdmin,
 } from '../server/storage.ts';
 import {
+  EXCLUSIVE_ADMIN_EMAIL,
   verifyRequestAuth,
   isServerAdmin,
   sanitizeUserInput,
@@ -57,6 +58,7 @@ export default async function handler(req: any, res: any) {
       }
       const account = await findUserByEmail(email);
       if (
+        email !== EXCLUSIVE_ADMIN_EMAIL ||
         !account ||
         account.role !== 'admin' ||
         !account.passwordHash ||
@@ -110,7 +112,7 @@ export default async function handler(req: any, res: any) {
         const email = sanitizeText(body?.email, 160).toLowerCase();
         const name = sanitizeText(body?.name, 80);
         const password = typeof body?.password === 'string' ? body.password : '';
-        const role = body?.role === 'user' ? 'user' : 'admin';
+        const role: 'user' | 'admin' = email === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user';
 
         if (!email || !email.includes('@') || !name) {
           return res.status(400).json({ error: 'Valid name and email are required' });
@@ -125,7 +127,7 @@ export default async function handler(req: any, res: any) {
           email,
           name,
           role,
-          bio: sanitizeText(body?.bio, 400) || existing?.bio || 'Platform Administrator',
+          bio: sanitizeText(body?.bio, 400) || existing?.bio || (role === 'admin' ? 'Platform Administrator' : 'Community traveler'),
           isVerified: true,
           avatarUrl: sanitizeHttpUrl(body?.avatarUrl, 512) || existing?.avatarUrl || '',
           authProvider: password ? 'admin_token' : existing?.authProvider || 'password',
@@ -147,6 +149,8 @@ export default async function handler(req: any, res: any) {
           user = await saveUser(sanitized.user);
         } else if (isAdmin && user.role !== 'admin') {
           user = (await updateUserById(user.id, { ...user, role: 'admin' })) || user;
+        } else if (!isAdmin && user.role === 'admin') {
+          user = (await updateUserById(user.id, { ...user, role: 'user' })) || user;
         }
         return res.status(200).json(sanitizeUserForClient(user));
       }

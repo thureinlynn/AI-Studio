@@ -1,1 +1,52 @@
-[]
+[
+  {
+    "id": "hycTRkVc2fP06vLHjPoCuceZmIS2",
+    "email": "thureinlynn.mm@gmail.com",
+    "name": "Thurein Lynn",
+    "role": "user",
+    "avatarUrl": "https://lh3.googleusercontent.com/a/ACg8ocJPLrfQ0486MFFWc5w6OdI3OsTHXJ-M2q6LL_UDB5LUf3Rrceu5=s96-c",
+    "bio": "Community traveler on LuuKyone.",
+    "isVerified": true,
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "preferred": "whatsapp"
+    },
+    "rating": 5,
+    "tripsCompleted": 0,
+    "memberSince": "Nov 17, 2026",
+    "languages": [
+      "English",
+      "Myanmar"
+    ],
+    "createdAt": "2026-11-17T07:59:31.000Z"
+  },
+  {
+    "id": "Ur2LVmVnIQVz4YfVUgzNfxDCI703",
+    "email": "luukyone.app@gmail.com",
+    "name": "LuuKyone",
+    "role": "admin",
+    "avatarUrl": "https://lh3.googleusercontent.com/a/ACg8ocJ2Gdh-u-oY9pfgIb_QSCSs3gbHDeVhh3Pj4zfFAIe7xxSgsSU=s96-c",
+    "bio": "Community traveler sharing extra baggage allowance.",
+    "isVerified": true,
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "preferred": "whatsapp"
+    },
+    "rating": 5,
+    "tripsCompleted": 0,
+    "memberSince": "Nov 13, 2026",
+    "languages": [
+      "English",
+      "Myanmar"
+    ],
+    "createdAt": "2026-11-13T08:51:06.000Z",
+    "passwordHash": "aebe055f8eff31f61967c03e2342ff4c:97edeb30d5aa9d59ad3ccba28464437b76e052a579d5b5069e504ec7ae72dcd5a37641ba1ea06d98f166a97568abc755295b613251aa0d894e687e8f9d19a8e1",
+    "authProvider": "admin_token"
+  }
+]

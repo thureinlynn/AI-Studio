@@ -4,8 +4,9 @@ import { useAuth } from '../context/AuthContext';
 import { TripPost, TripStatus } from '../types/trip';
 import { User } from '../types/user';
 import { auth, db } from '../firebase';
-import { collection, doc, getDocs, setDoc, deleteDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 import { formatDateDisplay, isDropOffDatePassed } from '../utils/tripUtils';
+import { EXCLUSIVE_ADMIN_EMAIL } from '../utils/authUtils';
 import {
   ShieldCheck,
   Search,
@@ -57,7 +58,6 @@ export const AdminDashboardView: React.FC = () => {
   // Edit user form state
   const [editName, setEditName] = useState('');
   const [editBio, setEditBio] = useState('');
-  const [editRole, setEditRole] = useState<'user' | 'admin'>('user');
   const [editWhatsapp, setEditWhatsapp] = useState('');
   const [editTelegram, setEditTelegram] = useState('');
   const [editFacebook, setEditFacebook] = useState('');
@@ -66,11 +66,10 @@ export const AdminDashboardView: React.FC = () => {
   const [syncToUserTrips, setSyncToUserTrips] = useState(true);
   const [isSavingUser, setIsSavingUser] = useState(false);
 
-  // Create Admin/User account form state
+  // Create User account form state
   const [newAccName, setNewAccName] = useState('');
   const [newAccEmail, setNewAccEmail] = useState('');
   const [newAccPassword, setNewAccPassword] = useState('');
-  const [newAccRole, setNewAccRole] = useState<'admin' | 'user'>('admin');
   const [newAccWhatsapp, setNewAccWhatsapp] = useState('');
   const [newAccTelegram, setNewAccTelegram] = useState('');
   const [isCreatingAcc, setIsCreatingAcc] = useState(false);
@@ -113,11 +112,12 @@ export const AdminDashboardView: React.FC = () => {
         snap.forEach((docSnap) => {
           const d = docSnap.data() as User;
           const id = docSnap.id;
+          const normalizedEmail = (d.email || '').trim().toLowerCase();
           mergedMap.set(id, {
             ...mergedMap.get(id),
             ...d,
             id,
-            role: d.role === 'admin' ? 'admin' : 'user',
+            role: normalizedEmail === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user',
             source: 'firestore',
           });
         });
@@ -135,10 +135,11 @@ export const AdminDashboardView: React.FC = () => {
           const serverUsers = (await res.json()) as User[];
           if (Array.isArray(serverUsers)) {
             for (const su of serverUsers) {
+              const normalizedEmail = (su.email || '').trim().toLowerCase();
               mergedMap.set(su.id, {
                 ...mergedMap.get(su.id),
                 ...su,
-                role: su.role === 'admin' ? 'admin' : 'user',
+                role: normalizedEmail === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user',
                 source: 'server',
               });
             }
@@ -205,7 +206,6 @@ export const AdminDashboardView: React.FC = () => {
     setEditingUser(target);
     setEditName(target.name || '');
     setEditBio(target.bio || '');
-    setEditRole(target.role === 'admin' ? 'admin' : 'user');
     setEditWhatsapp(target.contacts?.whatsapp || '');
     setEditTelegram(target.contacts?.telegram || '');
     setEditFacebook(target.contacts?.facebook || '');
@@ -226,11 +226,15 @@ export const AdminDashboardView: React.FC = () => {
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const isExclusiveAdminTarget =
+      (editingUser.email || '').trim().toLowerCase() === EXCLUSIVE_ADMIN_EMAIL;
+    const enforcedRole: 'user' | 'admin' = isExclusiveAdminTarget ? 'admin' : 'user';
+
     const updatedUser: ManagedUserRecord = {
       ...editingUser,
       name: editName.trim(),
       bio: editBio.trim(),
-      role: editRole,
+      role: enforcedRole,
       contacts: {
         ...editingUser.contacts,
         whatsapp: editWhatsapp.trim(),
@@ -243,7 +247,7 @@ export const AdminDashboardView: React.FC = () => {
     };
 
     try {
-      // 1. Update Firestore user & admin grant docs if Firebase authenticated
+      // 1. Update Firestore user profile doc if Firebase authenticated
       if (auth.currentUser && !editingUser.id.startsWith('admin-')) {
         await setDoc(
           doc(db, 'users', editingUser.id),
@@ -258,17 +262,6 @@ export const AdminDashboardView: React.FC = () => {
           },
           { merge: true }
         ).catch(() => {});
-
-        if (updatedUser.role === 'admin') {
-          await setDoc(doc(db, 'admins', editingUser.id), {
-            uid: editingUser.id,
-            email: updatedUser.email || '',
-            grantedBy: auth.currentUser.uid,
-            grantedAt: new Date().toISOString(),
-          }).catch(() => {});
-        } else {
-          await deleteDoc(doc(db, 'admins', editingUser.id)).catch(() => {});
-        }
       }
 
       // 2. Persist via /api/admin/users/:id
@@ -324,14 +317,15 @@ export const AdminDashboardView: React.FC = () => {
         return;
       }
 
+      const cleanEmail = newAccEmail.trim().toLowerCase();
       const res = await fetch('/api/admin/users', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           name: newAccName.trim(),
-          email: newAccEmail.trim().toLowerCase(),
+          email: cleanEmail,
           password: newAccPassword,
-          role: newAccRole,
+          role: cleanEmail === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user',
           contacts: {
             whatsapp: newAccWhatsapp.trim(),
             telegram: newAccTelegram.trim().replace(/^@+/, ''),
@@ -640,7 +634,7 @@ export const AdminDashboardView: React.FC = () => {
                 className="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-bold text-xs rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>Create Admin / User Account</span>
+                <span>Add User Account</span>
               </button>
             </div>
           </div>
@@ -736,14 +730,11 @@ export const AdminDashboardView: React.FC = () => {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Account Role</label>
-                  <select
-                    value={editRole}
-                    onChange={(e) => setEditRole(e.target.value as 'user' | 'admin')}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
-                  >
-                    <option value="user">Traveler (Standard User)</option>
-                    <option value="admin">Administrator</option>
-                  </select>
+                  <div className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 font-semibold">
+                    {(editingUser.email || '').trim().toLowerCase() === EXCLUSIVE_ADMIN_EMAIL
+                      ? 'Exclusive Administrator'
+                      : 'Traveler (Standard User)'}
+                  </div>
                 </div>
               </div>
 
@@ -846,8 +837,8 @@ export const AdminDashboardView: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">Create Admin / User Account</h3>
-                <p className="text-xs text-slate-500">Creates a server-verified credentialed account.</p>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">Add User Account</h3>
+                <p className="text-xs text-slate-500">Only {EXCLUSIVE_ADMIN_EMAIL} holds Admin privileges.</p>
               </div>
               <button
                 type="button"
@@ -866,7 +857,7 @@ export const AdminDashboardView: React.FC = () => {
                   required
                   value={newAccName}
                   onChange={(e) => setNewAccName(e.target.value)}
-                  placeholder="e.g. LuuKyone Moderator"
+                  placeholder="e.g. Traveler Name"
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
@@ -878,7 +869,7 @@ export const AdminDashboardView: React.FC = () => {
                   required
                   value={newAccEmail}
                   onChange={(e) => setNewAccEmail(e.target.value)}
-                  placeholder="moderator@luukyone.com"
+                  placeholder="traveler@example.com"
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
@@ -896,18 +887,6 @@ export const AdminDashboardView: React.FC = () => {
                   placeholder="Strong password"
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Role</label>
-                <select
-                  value={newAccRole}
-                  onChange={(e) => setNewAccRole(e.target.value as 'admin' | 'user')}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-semibold"
-                >
-                  <option value="admin">Administrator</option>
-                  <option value="user">Standard User</option>
-                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-2">

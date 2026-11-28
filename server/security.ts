@@ -4,7 +4,8 @@ import type { UserAccount } from './storage.ts';
 import { verifyAdminSessionToken } from './adminAuth.ts';
 
 export const DEFAULT_FIREBASE_PROJECT_ID = 'luukyone-b17b7';
-export const DEFAULT_ADMIN_EMAILS = ['luukyone.app@gmail.com'];
+export const EXCLUSIVE_ADMIN_EMAIL = 'luukyone.app@gmail.com';
+export const DEFAULT_ADMIN_EMAILS = [EXCLUSIVE_ADMIN_EMAIL];
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
@@ -30,29 +31,18 @@ export function getFirebaseProjectId(): string {
 }
 
 export function getAdminEmails(): string[] {
-  const configured = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return Array.from(new Set([...DEFAULT_ADMIN_EMAILS, ...configured]));
+  return [EXCLUSIVE_ADMIN_EMAIL];
 }
 
 export function isServerAdmin(
   authUser: VerifiedFirebaseUser | null | undefined,
-  storedUser?: Pick<UserAccount, 'id' | 'role'> | null
+  _storedUser?: Pick<UserAccount, 'id' | 'role'> | null
 ): boolean {
-  if (!authUser) return false;
+  if (!authUser || typeof authUser.email !== 'string') return false;
+  const email = authUser.email.trim().toLowerCase();
+  if (email !== EXCLUSIVE_ADMIN_EMAIL) return false;
   if (authUser.isAdminSession === true) return true;
-  if (
-    authUser.emailVerified === true &&
-    typeof authUser.email === 'string' &&
-    getAdminEmails().includes(authUser.email.trim().toLowerCase())
-  ) {
-    return true;
-  }
-  if (storedUser && storedUser.id === authUser.uid && storedUser.role === 'admin') {
-    return true;
-  }
+  if (authUser.emailVerified === true) return true;
   return false;
 }
 
@@ -587,7 +577,7 @@ export function sanitizeUserInput(
   const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
   const callerIsAdmin = Boolean(options?.isAdmin || isServerAdmin(authUser, existing));
   const resolvedRole: 'user' | 'admin' =
-    callerIsAdmin ? 'admin' : existing?.role === 'admin' ? 'admin' : 'user';
+    callerIsAdmin && email.toLowerCase() === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user';
 
   const user: UserAccount = {
     id: authUser.uid, // Enforced strictly from verified token
@@ -639,7 +629,7 @@ export function sanitizeAdminUserUpdate(
   const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
   const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
   const role: 'user' | 'admin' =
-    body.role === 'admin' || body.role === 'user' ? body.role : existingUser.role || 'user';
+    existingUser.email.trim().toLowerCase() === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user';
 
   const updated: UserAccount = {
     ...existingUser,
