@@ -28,39 +28,7 @@ export interface CustomFeedAd {
   freightBadges?: string[];
 }
 
-export const CUSTOM_FEED_ADS: readonly CustomFeedAd[] = [
-  {
-    id: 'custom-ad-astronerd',
-    category: 'partner',
-    logoUrl:
-      'https://lh7-us.googleusercontent.com/sitesv-images-rt/APXyLQcCv7gv1G9NV5OU3ob4BqVdbwmxMziuJEXPAr7mk5_6Qes4w1-chKJFryoRN8oJ4kXv501gpcK-ropWDD_iepo1zdV0c3PazmrFCvVaD9OQZ3-7Yi0T6K2QqEwZ0bwclm8fxfu8HUCCtGM7XLDUDxsvJ1kxwuglf5n70Ac9KXMrzdXgsvuvp5zKik5bPi0=w16383',
-    fallbackLogoUrl: '/ads/astronerd-logo.png',
-    title: 'AstroNerd Inc.',
-    text: 'Digital Products',
-    href: 'https://www.astronerd.me',
-  },
-  {
-    id: 'custom-ad-nxe-gadgets',
-    category: 'partner',
-    logoUrl: '/ads/nxe-gadgets-logo.jpg',
-    fallbackLogoUrl: '/ads/nxe-gadgets-logo.jpg',
-    title: 'NXE Gadgets',
-    text: 'Electronics Store',
-    href: 'https://web.facebook.com/nxegadgets',
-  },
-  {
-    id: 'custom-ad-khint-power',
-    category: 'cargo_partner',
-    partnerId: 'khint-power',
-    logoUrl: '/ads/khint-power-logo.jpg',
-    fallbackLogoUrl: '/ads/khint-power-logo.jpg',
-    title: 'Khint Power International Trading Co.,Ltd.',
-    text: 'Cargo & E-commerence',
-    href: 'https://web.facebook.com/Khintpowercargo',
-    serviceCountries: ['Thailand', 'Myanmar', 'China', 'Singapore', 'Malaysia', 'Japan', 'South Korea'],
-    freightBadges: ['Air Cargo'],
-  },
-];
+export const CUSTOM_FEED_ADS: readonly CustomFeedAd[] = [];
 
 const AD_ROTATION_STORAGE_KEY = 'luukyone_partner_ad_rotation_offset';
 
