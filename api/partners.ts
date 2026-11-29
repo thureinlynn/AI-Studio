@@ -18,7 +18,7 @@ import {
 function parseBody(body: any) {
   if (!body) return {};
   if (typeof body === 'string') {
-    if (Buffer.byteLength(body, 'utf8') > 65536) {
+    if (Buffer.byteLength(body, 'utf8') > 10 * 1024 * 1024) {
       throw new Error('PAYLOAD_TOO_LARGE');
     }
     return JSON.parse(body);

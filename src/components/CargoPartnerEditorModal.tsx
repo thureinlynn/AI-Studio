@@ -8,7 +8,13 @@ import {
   PartnerPhoneContact,
 } from '../types/partner';
 import { X, Plus, Trash2, Check, Loader2, Truck } from 'lucide-react';
-import { getProxiedImageUrl } from '../utils/adUtils';
+import { normalizeImageInputUrl } from '../utils/adUtils';
+import {
+  compressImageToDataUrl,
+  isSupabaseConfigured,
+  uploadCargoPartnerAvatar,
+} from '../utils/supabaseStorage';
+import { PartnerLogoImg } from './PartnerLogoImg';
 
 interface CargoPartnerEditorModalProps {
   partner: CargoPartner | null; // null = Create New Cargo Partner
@@ -89,7 +95,37 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
 
   const [tab, setTab] = useState<EditorTab>('general');
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size >= 5 * 1024 * 1024) {
+      setErrorMsg('Image file size must be less than 5 MB.');
+      return;
+    }
+    setErrorMsg(null);
+    setIsUploadingLogo(true);
+    try {
+      if (isSupabaseConfigured) {
+        try {
+          const publicUrl = await uploadCargoPartnerAvatar(file, id.trim() || 'cargo-partner');
+          setLogoUrl(publicUrl);
+          return;
+        } catch (err: any) {
+          console.warn('Supabase upload fallback to compressed image:', err);
+        }
+      }
+      const compressedDataUrl = await compressImageToDataUrl(file);
+      setLogoUrl(compressedDataUrl);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to read selected image file.');
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
 
   // General
   const [id, setId] = useState(initial.id);
@@ -161,8 +197,9 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       tagline: tagline.trim() || 'International Air Cargo & Logistics',
       feedText: feedText.trim() || tagline.trim() || 'Cargo & Logistics',
       description: description.trim(),
-      logoUrl: logoUrl.trim() || '/ads/khint-power-logo.jpg',
-      fallbackLogoUrl: logoUrl.trim() || initial.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
+      logoUrl: normalizeImageInputUrl(logoUrl) || '/ads/khint-power-logo.jpg',
+      fallbackLogoUrl:
+        normalizeImageInputUrl(logoUrl) || initial.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
       websiteUrl: websiteUrl.trim(),
       establishedYear: establishedYear.trim(),
       isActive,
@@ -385,55 +422,40 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                       Logo URL or Upload Image (&lt; 5MB)
                     </label>
                     <label className="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer flex items-center gap-1">
-                      <span>Upload File</span>
+                      <span>{isUploadingLogo ? 'Uploading...' : 'Upload File'}</span>
                       <input
                         type="file"
                         accept="image/*"
+                        disabled={isUploadingLogo}
                         className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          if (file.size > 5 * 1024 * 1024) {
-                            setErrorMsg('Image file size must be less than 5 MB.');
-                            return;
-                          }
-                          setErrorMsg(null);
-                          const reader = new FileReader();
-                          reader.onload = (uploadEvent) => {
-                            const result = uploadEvent.target?.result;
-                            if (typeof result === 'string') {
-                              setLogoUrl(result);
-                            }
-                          };
-                          reader.readAsDataURL(file);
-                        }}
+                        onChange={handleImageFileChange}
                       />
                     </label>
                   </div>
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
-                      maxLength={51200}
+                      maxLength={500000}
                       value={logoUrl}
                       onChange={(e) => setLogoUrl(e.target.value)}
                       placeholder="/ads/khint-power-logo.jpg or upload..."
                       className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
                     />
-                    <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-0.5">
-                      {logoUrl.trim() ? (
-                        <img
-                          src={getProxiedImageUrl(logoUrl)}
-                          alt="Logo preview"
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
-                          className="w-full h-full object-contain rounded-lg"
-                        />
-                      ) : (
-                        <Truck className="w-4 h-4 text-slate-400" />
-                      )}
-                    </div>
+                    <label className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-0.5 cursor-pointer hover:border-sky-500 transition-colors" title="Click to upload image file (< 5MB)">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={isUploadingLogo}
+                        className="hidden"
+                        onChange={handleImageFileChange}
+                      />
+                      <PartnerLogoImg
+                        logoUrl={logoUrl}
+                        alt="Logo preview"
+                        className="w-full h-full object-contain rounded-lg"
+                        fallback={<Truck className="w-4 h-4 text-slate-400" />}
+                      />
+                    </label>
                   </div>
                 </div>
                 <div>

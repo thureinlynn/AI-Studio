@@ -12,6 +12,7 @@ import {
 import { sanitizeExternalHttpUrl } from '../utils/tripUtils';
 import { useTrips } from '../context/TripContext';
 import { CountryFlagByName } from './CountrySelect';
+import { PartnerLogoImg } from './PartnerLogoImg';
 
 export interface AdsterraAdCardProps {
   /** 'feed' renders the 320x50 iframe banner (or custom ad / cargo partner card); 'detail' renders the Native Banner */
@@ -37,11 +38,6 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceId = useId();
   const resolvedSlotKey = slotKey || instanceId;
-  const [logoStage, setLogoStage] = useState<'primary' | 'fallback' | 'initials'>('primary');
-
-  useEffect(() => {
-    setLogoStage('primary');
-  }, [customAd?.logoUrl, customAd?.fallbackLogoUrl]);
 
   useEffect(() => {
     if (customAd) return;
@@ -187,29 +183,17 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
           {/* Partner Business Identity */}
           <div className="w-full flex-1 flex items-center gap-3.5 p-3.5 rounded-xl bg-white/85 dark:bg-slate-800/80 border border-sky-100 dark:border-slate-700 group-hover:border-blue-300 dark:group-hover:border-blue-700 transition-colors">
             <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-1">
-              {logoStage !== 'initials' ? (
-                <img
-                  src={
-                    logoStage === 'fallback' && customAd.fallbackLogoUrl
-                      ? customAd.fallbackLogoUrl
-                      : customAd.logoUrl
-                  }
-                  alt={customAd.title}
-                  referrerPolicy="no-referrer"
-                  onError={() => {
-                    if (logoStage === 'primary' && customAd.fallbackLogoUrl) {
-                      setLogoStage('fallback');
-                    } else {
-                      setLogoStage('initials');
-                    }
-                  }}
-                  className="w-full h-full object-contain rounded-lg"
-                />
-              ) : (
-                <span className="text-sm font-bold text-blue-600 dark:text-blue-400">
-                  {initials}
-                </span>
-              )}
+              <PartnerLogoImg
+                logoUrl={customAd.logoUrl}
+                fallbackLogoUrl={customAd.fallbackLogoUrl}
+                alt={customAd.title}
+                className="w-full h-full object-contain rounded-lg"
+                fallback={
+                  <span className="text-sm font-bold text-blue-600 dark:text-blue-400">
+                    {initials}
+                  </span>
+                }
+              />
             </div>
 
             <div className="flex-1 min-w-0">
@@ -281,29 +265,17 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
         >
           <div className="flex-1 flex items-center gap-3.5 p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 group-hover:border-blue-300 dark:group-hover:border-blue-700 transition-colors">
             <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-1">
-              {logoStage !== 'initials' ? (
-                <img
-                  src={
-                    logoStage === 'fallback' && customAd.fallbackLogoUrl
-                      ? customAd.fallbackLogoUrl
-                      : customAd.logoUrl
-                  }
-                  alt={customAd.title}
-                  referrerPolicy="no-referrer"
-                  onError={() => {
-                    if (logoStage === 'primary' && customAd.fallbackLogoUrl) {
-                      setLogoStage('fallback');
-                    } else {
-                      setLogoStage('initials');
-                    }
-                  }}
-                  className="w-full h-full object-contain rounded-lg"
-                />
-              ) : (
-                <span className="text-sm font-bold text-blue-600 dark:text-blue-400">
-                  {initials}
-                </span>
-              )}
+              <PartnerLogoImg
+                logoUrl={customAd.logoUrl}
+                fallbackLogoUrl={customAd.fallbackLogoUrl}
+                alt={customAd.title}
+                className="w-full h-full object-contain rounded-lg"
+                fallback={
+                  <span className="text-sm font-bold text-blue-600 dark:text-blue-400">
+                    {initials}
+                  </span>
+                }
+              />
             </div>
 
             <div className="flex-1 min-w-0">

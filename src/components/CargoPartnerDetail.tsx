@@ -2,6 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { CargoPartner, PartnerBranchAddress } from '../types/partner';
 import { useTrips } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
+import {
+  compressImageToDataUrl,
+  isSupabaseConfigured,
+  uploadCargoPartnerAvatar,
+} from '../utils/supabaseStorage';
 import { SEO } from './SEO';
 import { formatCanonicalUrl, generatePartnerJsonLd } from '../utils/seoUtils';
 import {
@@ -15,7 +21,8 @@ import {
   sanitizeExternalHttpUrl,
 } from '../utils/tripUtils';
 import { CountryFlagByName } from './CountrySelect';
-import { getProxiedImageUrl } from '../utils/adUtils';
+import { normalizeImageInputUrl } from '../utils/adUtils';
+import { PartnerLogoImg } from './PartnerLogoImg';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -63,14 +70,16 @@ const ANNOUNCEMENT_CATEGORY_LABEL: Record<string, string> = {
 };
 
 export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner }) => {
-  const { closePartnerDetail } = useTrips();
+  const { closePartnerDetail, saveCargoPartner } = useTrips();
   const { t } = useLanguage();
-  const [logoStage, setLogoStage] = useState<'primary' | 'fallback' | 'initials'>('primary');
+  const { isAdmin } = useAuth();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  React.useEffect(() => {
-    setLogoStage('primary');
-  }, [partner.id, partner.logoUrl]);
+  const [isEditingLogo, setIsEditingLogo] = useState(false);
+  const [newLogoInput, setNewLogoInput] = useState('');
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isSavingLogo, setIsSavingLogo] = useState(false);
+  const [logoModalError, setLogoModalError] = useState<string | null>(null);
+  const [logoModalNote, setLogoModalNote] = useState<string | null>(null);
   // Group multiple branch addresses by country
   const addressesByCountry = useMemo(() => {
     const groups = new Map<string, PartnerBranchAddress[]>();
@@ -157,31 +166,49 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
       <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs mb-8">
         <div className="flex flex-col md:flex-row md:items-start gap-6">
           {/* Company Logo */}
-          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2">
-            {logoStage !== 'initials' ? (
-              <img
-                src={getProxiedImageUrl(
-                  logoStage === 'fallback' && partner.fallbackLogoUrl
-                    ? partner.fallbackLogoUrl
-                    : partner.logoUrl
-                )}
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => {
+                setNewLogoInput(partner.logoUrl || '');
+                setLogoModalError(null);
+                setLogoModalNote(null);
+                setIsEditingLogo(true);
+              }}
+              aria-label="Edit partner logo"
+              title="Click to change logo (URL or upload image)"
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2 relative group cursor-pointer hover:border-sky-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            >
+              <PartnerLogoImg
+                logoUrl={partner.logoUrl}
+                fallbackLogoUrl={partner.fallbackLogoUrl}
                 alt={`${partner.name} logo`}
-                referrerPolicy="no-referrer"
-                onError={() => {
-                  if (logoStage === 'primary' && partner.fallbackLogoUrl) {
-                    setLogoStage('fallback');
-                  } else {
-                    setLogoStage('initials');
-                  }
-                }}
                 className="w-full h-full object-contain rounded-xl"
+                fallback={
+                  <span className="text-xl font-extrabold text-amber-700 dark:text-amber-400">
+                    {initials}
+                  </span>
+                }
               />
-            ) : (
-              <span className="text-xl font-extrabold text-amber-700 dark:text-amber-400">
-                {initials}
+              <span className="absolute inset-x-0 bottom-0 bg-slate-950/70 text-white text-[10px] font-bold py-0.5 text-center opacity-90 group-hover:opacity-100 transition-opacity">
+                Edit Logo
               </span>
-            )}
-          </div>
+            </button>
+          ) : (
+            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2">
+              <PartnerLogoImg
+                logoUrl={partner.logoUrl}
+                fallbackLogoUrl={partner.fallbackLogoUrl}
+                alt={`${partner.name} logo`}
+                className="w-full h-full object-contain rounded-xl"
+                fallback={
+                  <span className="text-xl font-extrabold text-amber-700 dark:text-amber-400">
+                    {initials}
+                  </span>
+                }
+              />
+            </div>
+          )}
 
           {/* Company Title, Category & Overview */}
           <div className="flex-1 min-w-0 space-y-3">
@@ -798,6 +825,147 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
           </section>
         </div>
       </div>
+
+      {isEditingLogo && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Change Partner Logo
+            </h3>
+            <p className="text-xs text-slate-500">
+              Enter an image URL address or upload an image file (&lt; 5MB) to store in Supabase (<span className="font-mono">cargo-partner-avatars</span>).
+            </p>
+            {logoModalError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs font-medium">
+                {logoModalError}
+              </div>
+            )}
+            {logoModalNote && (
+              <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 text-sky-700 dark:text-sky-300 text-xs">
+                {logoModalNote}
+              </div>
+            )}
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Image URL Address
+                </label>
+                <input
+                  type="text"
+                  maxLength={500000}
+                  value={newLogoInput}
+                  onChange={(e) => {
+                    setNewLogoInput(e.target.value);
+                    setLogoModalError(null);
+                  }}
+                  placeholder="https://... or /ads/..."
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Or Upload Image (&lt; 5MB)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={isUploadingLogo}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    if (file.size >= 5 * 1024 * 1024) {
+                      setLogoModalError('Image file size must be smaller than 5 MB.');
+                      return;
+                    }
+                    setLogoModalError(null);
+                    setLogoModalNote(null);
+                    setIsUploadingLogo(true);
+                    try {
+                      if (isSupabaseConfigured) {
+                        try {
+                          const publicUrl = await uploadCargoPartnerAvatar(file, partner.id);
+                          setNewLogoInput(publicUrl);
+                          setLogoModalNote('Uploaded to Supabase Storage (cargo-partner-avatars).');
+                          return;
+                        } catch (supaErr: any) {
+                          setLogoModalNote(
+                            `Supabase upload unavailable (${supaErr?.message || 'storage error'}). Compressed locally for Firestore save.`
+                          );
+                        }
+                      } else {
+                        setLogoModalNote('Prepared compressed image for Firestore save.');
+                      }
+                      const compressedUrl = await compressImageToDataUrl(file);
+                      setNewLogoInput(compressedUrl);
+                    } catch (err: any) {
+                      setLogoModalError(err?.message || 'Could not process image file.');
+                    } finally {
+                      setIsUploadingLogo(false);
+                    }
+                  }}
+                  className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100 dark:file:bg-sky-950 dark:file:text-sky-300 cursor-pointer"
+                />
+              </div>
+              {newLogoInput.trim() && (
+                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <div className="w-12 h-12 rounded-lg bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center p-1 shrink-0">
+                    <PartnerLogoImg
+                      logoUrl={newLogoInput}
+                      alt="Preview"
+                      className="w-full h-full object-contain"
+                      fallback={<Truck className="w-5 h-5 text-slate-400" />}
+                    />
+                  </div>
+                  <span className="text-[11px] text-slate-500 truncate font-mono">
+                    {newLogoInput.startsWith('data:') ? 'Uploaded image ready to save' : newLogoInput}
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsEditingLogo(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isUploadingLogo || isSavingLogo || !newLogoInput.trim()}
+                onClick={async () => {
+                  const normalized = normalizeImageInputUrl(newLogoInput);
+                  if (!normalized) {
+                    setLogoModalError('Please enter a valid image URL or upload a file.');
+                    return;
+                  }
+                  setLogoModalError(null);
+                  setIsSavingLogo(true);
+                  try {
+                    await saveCargoPartner(
+                      {
+                        ...partner,
+                        logoUrl: normalized,
+                        fallbackLogoUrl: normalized,
+                      },
+                      false
+                    );
+                    setIsEditingLogo(false);
+                  } catch (err: any) {
+                    setLogoModalError(err?.message || 'Failed to update partner logo.');
+                  } finally {
+                    setIsSavingLogo(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 text-white hover:bg-sky-700 cursor-pointer disabled:opacity-50"
+              >
+                {isUploadingLogo ? 'Uploading...' : isSavingLogo ? 'Saving...' : 'Save Logo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,4 +1,162 @@
 import type { CargoPartner } from '../types/partner';
+import type { TripFilters } from '../types/trip';
+import { COUNTRIES } from '../data/countries';
+import { POPULAR_CITIES } from '../data/cities';
+
+const LOCATION_COUNTRY_ALIASES: Record<string, string> = {
+  uk: 'United Kingdom',
+  gb: 'United Kingdom',
+  'united kingdom': 'United Kingdom',
+  britain: 'United Kingdom',
+  'great britain': 'United Kingdom',
+  england: 'United Kingdom',
+  us: 'United States',
+  usa: 'United States',
+  'united states': 'United States',
+  'united states of america': 'United States',
+  uae: 'United Arab Emirates',
+  'united arab emirates': 'United Arab Emirates',
+  dubai: 'United Arab Emirates',
+  'abu dhabi': 'United Arab Emirates',
+  korea: 'South Korea',
+  'south korea': 'South Korea',
+  burma: 'Myanmar',
+};
+
+export function canonicalizeCountryToken(raw: string): string {
+  const norm = raw.trim().toLowerCase();
+  if (!norm) return '';
+
+  const alias = LOCATION_COUNTRY_ALIASES[norm];
+  if (alias) return alias.toLowerCase();
+
+  const exactCountry = COUNTRIES.find(
+    (c) =>
+      c.name.toLowerCase() === norm ||
+      (norm.length === 2 && c.code.toLowerCase() === norm)
+  );
+  if (exactCountry) {
+    return exactCountry.name.toLowerCase();
+  }
+
+  const cityMatch = POPULAR_CITIES.find(
+    (c) =>
+      c.city.toLowerCase() === norm ||
+      (norm.length >= 3 && Boolean(c.code) && c.code!.toLowerCase() === norm)
+  );
+  if (cityMatch) {
+    return canonicalizeCountryToken(cityMatch.country);
+  }
+
+  return norm;
+}
+
+export function doesPartnerMatchLocationTerm(
+  partner: CargoPartner,
+  rawTerm: string
+): boolean {
+  const term = rawTerm.trim().toLowerCase();
+  if (!term || term === 'all') return true;
+
+  const canonicalQuery = canonicalizeCountryToken(term);
+  const subTokens = term
+    .split(/[\s,/()-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3);
+  const canonicalSubTokens = subTokens.map((t) => canonicalizeCountryToken(t));
+
+  const partnerCountries = [
+    ...(partner.serviceRegions || []).map((r) => r.country),
+    ...(partner.addresses || []).map((a) => a.country),
+  ].filter(Boolean);
+
+  for (const country of partnerCountries) {
+    const cLower = country.trim().toLowerCase();
+    const cCanonical = canonicalizeCountryToken(country);
+
+    if (
+      cLower === term ||
+      cCanonical === canonicalQuery ||
+      canonicalSubTokens.includes(cCanonical)
+    ) {
+      return true;
+    }
+
+    if (
+      term.length >= 3 &&
+      (cLower.includes(term) ||
+        cCanonical.includes(term) ||
+        (cLower.length >= 3 && term.includes(cLower)) ||
+        (cCanonical.length >= 3 && term.includes(cCanonical)))
+    ) {
+      return true;
+    }
+  }
+
+  if (term.length >= 3) {
+    const branchCities = (partner.addresses || [])
+      .map((a) => a.city?.trim().toLowerCase())
+      .filter(Boolean) as string[];
+    const corridors = (partner.serviceRegions || [])
+      .map((r) => r.corridorLabel?.trim().toLowerCase())
+      .filter(Boolean) as string[];
+
+    for (const val of [...branchCities, ...corridors]) {
+      if (val === term || val.includes(term) || term.includes(val)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+export function filterMatchingCargoPartners(
+  partners: readonly CargoPartner[],
+  filters: Pick<TripFilters, 'query' | 'departureCity' | 'arrivalCity'>
+): CargoPartner[] {
+  const query = (filters.query || '').trim().toLowerCase();
+  const depRaw = (filters.departureCity || '').trim();
+  const arrRaw = (filters.arrivalCity || '').trim();
+  const dep = depRaw.toLowerCase() === 'all' ? '' : depRaw;
+  const arr = arrRaw.toLowerCase() === 'all' ? '' : arrRaw;
+
+  if (!query && !dep && !arr) {
+    return [];
+  }
+
+  return (partners || []).filter((partner) => {
+    if (!partner || partner.isDeleted || partner.isActive === false) {
+      return false;
+    }
+
+    if (dep && !doesPartnerMatchLocationTerm(partner, dep)) {
+      return false;
+    }
+
+    if (arr && !doesPartnerMatchLocationTerm(partner, arr)) {
+      return false;
+    }
+
+    if (query) {
+      const locationMatch = doesPartnerMatchLocationTerm(partner, query);
+      if (locationMatch) return true;
+
+      if (query.length >= 3) {
+        const textMatch =
+          partner.name.toLowerCase().includes(query) ||
+          (partner.shortName || '').toLowerCase().includes(query) ||
+          (partner.tagline || '').toLowerCase().includes(query) ||
+          (partner.feedText || '').toLowerCase().includes(query);
+        if (textMatch) return true;
+      }
+
+      return false;
+    }
+
+    return true;
+  });
+}
 
 function parseUpdatedTime(partner?: CargoPartner | null): number {
   if (!partner) return 0;
@@ -140,7 +298,14 @@ export function arePartnerListsEquivalent(
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].id !== b[i].id || a[i].updatedAt !== b[i].updatedAt || a[i].name !== b[i].name || a[i].isActive !== b[i].isActive) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].updatedAt !== b[i].updatedAt ||
+      a[i].name !== b[i].name ||
+      a[i].isActive !== b[i].isActive ||
+      a[i].logoUrl !== b[i].logoUrl ||
+      a[i].fallbackLogoUrl !== b[i].fallbackLogoUrl
+    ) {
       return false;
     }
   }

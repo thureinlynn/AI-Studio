@@ -11,8 +11,11 @@ import {
   buildAdsterraBannerSrcDoc,
   buildCustomFeedAdsWithPartners,
   buildFeedWithAds,
+  buildFilteredFeedWithPartners,
   cargoPartnerToCustomFeedAd,
+  getLogoCandidateUrls,
   getRotatedCustomFeedAds,
+  normalizeImageInputUrl,
 } from './adUtils';
 import { CARGO_PARTNERS, getCargoPartnerById } from '../data/cargoPartners';
 import { formatGoogleMapsSearchUrl, formatTelUrl } from './tripUtils';
@@ -185,4 +188,62 @@ test('cargoPartnerToCustomFeedAd and buildCustomFeedAdsWithPartners reflect admi
   assert.equal(feed[2]?.customAd?.title, 'Khint Power Updated');
   assert.equal(feed[3]?.customAd?.title, 'Shwe Cargo Logistics');
 });
+
+test('normalizeImageInputUrl and getLogoCandidateUrls handle direct URLs, Google imgres links, data URIs, and proxy fallbacks', () => {
+  assert.equal(
+    normalizeImageInputUrl('  //cdn.example.com/logo.png  '),
+    'https://cdn.example.com/logo.png'
+  );
+  assert.equal(
+    normalizeImageInputUrl(
+      'https://www.google.com/imgres?imgurl=https%3A%2F%2Fexample.com%2Fcargo-logo.png&imgrefurl=https%3A%2F%2Fexample.com'
+    ),
+    'https://example.com/cargo-logo.png'
+  );
+
+  assert.deepEqual(
+    getLogoCandidateUrls('https://cdn.example.com/logo.png', '/ads/khint-power-logo.jpg'),
+    [
+      'https://cdn.example.com/logo.png',
+      '/api/proxy-image?url=https%3A%2F%2Fcdn.example.com%2Flogo.png',
+      '/ads/khint-power-logo.jpg',
+    ]
+  );
+
+  const dataUri = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.deepEqual(getLogoCandidateUrls(dataUri, dataUri), [dataUri]);
+});
+
+test('buildFilteredFeedWithPartners displays matched Cargo Partner cards for 0, <5, and >=5 filtered trips', () => {
+  const p1 = cargoPartnerToCustomFeedAd(CARGO_PARTNERS[0]);
+  const p2 = cargoPartnerToCustomFeedAd({
+    ...CARGO_PARTNERS[0],
+    id: 'second-cargo',
+    name: 'Second Cargo Co.',
+  });
+
+  // 0 matching trips -> shows matched partners immediately
+  const zeroTrips = buildFilteredFeedWithPartners([], [p1, p2]);
+  assert.equal(zeroTrips.length, 2);
+  assert.equal(zeroTrips[0]?.type, 'ad');
+  assert.equal(zeroTrips[1]?.type, 'ad');
+
+  // 2 matching trips -> appends partners right after trips
+  const twoTrips = buildFilteredFeedWithPartners([{ id: 't1' }, { id: 't2' }], [p1, p2]);
+  assert.deepEqual(
+    twoTrips.map((item) => item.type),
+    ['trip', 'trip', 'ad', 'ad']
+  );
+
+  // 7 matching trips -> puts 1st partner after index 1 (row 1) and 2nd after index 6
+  const sevenTrips = buildFilteredFeedWithPartners(
+    Array.from({ length: 7 }, (_, i) => ({ id: `t-${i}` })),
+    [p1, p2]
+  );
+  assert.equal(sevenTrips[2]?.type, 'ad');
+  assert.equal(sevenTrips[2]?.customAd?.partnerId, 'khint-power');
+  assert.equal(sevenTrips[8]?.type, 'ad');
+  assert.equal(sevenTrips[8]?.customAd?.partnerId, 'second-cargo');
+});
+
 

@@ -147,8 +147,17 @@ async function startServer() {
   app.get('/api/proxy-image', async (req, res) => {
     try {
       const imageUrl = String(req.query.url || '').trim();
-      const sanitized = sanitizeHttpUrl(imageUrl, 1024);
+      const sanitized = sanitizeHttpUrl(imageUrl, 2048);
       if (!sanitized) {
+        return res.status(400).json({ error: 'Invalid image URL' });
+      }
+
+      try {
+        const parsedHost = new URL(sanitized).hostname.toLowerCase();
+        if (parsedHost === '169.254.169.254' || parsedHost === 'metadata.google.internal') {
+          return res.status(400).json({ error: 'Blocked metadata host' });
+        }
+      } catch {
         return res.status(400).json({ error: 'Invalid image URL' });
       }
 
@@ -157,8 +166,9 @@ async function startServer() {
 
       const response = await fetch(sanitized, {
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) LuukyoneApp/1.0',
-          'Accept': 'image/*',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8',
         },
         signal: controller.signal,
       });
@@ -169,16 +179,38 @@ async function startServer() {
         return res.status(response.status).json({ error: 'Failed to fetch remote image' });
       }
 
-      const contentType = response.headers.get('content-type') || 'image/jpeg';
-      if (!contentType.startsWith('image/')) {
-        return res.status(400).json({ error: 'URL does not point to a valid image' });
-      }
-
+      const rawContentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
       const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength > 5 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Remote image exceeds 5 MB limit' });
+      }
       const buffer = Buffer.from(arrayBuffer);
 
+      let resolvedContentType = rawContentType;
+      const isExplicitImage =
+        rawContentType.startsWith('image/') && rawContentType !== 'image/svg+xml';
+      if (!isExplicitImage) {
+        // Sniff common raster image signatures (PNG, JPEG, GIF, WEBP) when CDNs return octet-stream
+        if (buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+          resolvedContentType = 'image/png';
+        } else if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+          resolvedContentType = 'image/jpeg';
+        } else if (buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === 'GIF8') {
+          resolvedContentType = 'image/gif';
+        } else if (
+          buffer.length >= 12 &&
+          buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+        ) {
+          resolvedContentType = 'image/webp';
+        } else {
+          return res.status(400).json({ error: 'URL does not point to a valid raster image' });
+        }
+      }
+
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('Content-Type', resolvedContentType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       return res.send(buffer);
     } catch (err: any) {

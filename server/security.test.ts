@@ -424,6 +424,16 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
   assert.equal(sanitizeAssetOrHttpUrl('javascript:alert(1)'), '');
   assert.equal(sanitizeAssetOrHttpUrl('https://cdn.example.com/logo.png'), 'https://cdn.example.com/logo.png');
 
+  // Supports raster data URLs up to 450KB and long HTTPS CDN URLs up to 2048 chars
+  const validPngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  assert.equal(sanitizeAssetOrHttpUrl(validPngDataUrl), validPngDataUrl);
+  assert.equal(sanitizeAssetOrHttpUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), '');
+  assert.equal(sanitizeAssetOrHttpUrl(`data:image/png;base64,${'A'.repeat(460_000)}`), '');
+
+  const longHttpsUrl = `https://cdn.example.com/path/${'a'.repeat(650)}/logo.webp`;
+  assert.equal(sanitizeAssetOrHttpUrl(longHttpsUrl), longHttpsUrl);
+
   assert.ok(sanitizeCargoPartnerInput(null).error);
   assert.ok(sanitizeCargoPartnerInput({ description: 'Missing name' }).error);
   assert.ok(sanitizeCargoPartnerInput({ name: 'No Desc' }).error);
@@ -480,7 +490,8 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
       name: 'Mandalay Rapid Cargo Updated',
       description: 'Updated network coverage.',
       isActive: false,
-      logoUrl: '/ads/custom-logo.png',
+      logoUrl: validPngDataUrl,
+      fallbackLogoUrl: validPngDataUrl,
     },
     created.partner
   );
@@ -489,7 +500,20 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
   assert.equal(updated.partner.id, 'mandalay-rapid-cargo');
   assert.equal(updated.partner.createdAt, created.partner.createdAt);
   assert.equal(updated.partner.isActive, false);
-  assert.equal(updated.partner.logoUrl, '/ads/custom-logo.png');
+  assert.equal(updated.partner.logoUrl, validPngDataUrl);
+  assert.equal(updated.partner.fallbackLogoUrl, validPngDataUrl);
+
+  // Updating with a >512 char HTTPS URL persists cleanly without falling back to the old logo
+  const updatedWithLongUrl = sanitizeCargoPartnerInput(
+    {
+      name: 'Mandalay Rapid Cargo Updated',
+      description: 'Updated network coverage.',
+      logoUrl: longHttpsUrl,
+      fallbackLogoUrl: longHttpsUrl,
+    },
+    updated.partner
+  );
+  assert.equal(updatedWithLongUrl.partner?.logoUrl, longHttpsUrl);
 });
 
 

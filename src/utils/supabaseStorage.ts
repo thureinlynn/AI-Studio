@@ -1,0 +1,107 @@
+import { isSupabaseConfigured, supabase } from '../supabase';
+
+const BUCKET_NAME = 'cargo-partner-avatars';
+
+export { isSupabaseConfigured };
+
+export async function uploadCargoPartnerAvatar(file: File, partnerId: string): Promise<string> {
+  if (!isSupabaseConfigured) {
+    throw new Error('Supabase Storage environment variables are not configured.');
+  }
+
+  const cleanPartnerId =
+    partnerId
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'cargo-partner';
+  const rawExt = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const fileExt = rawExt || 'png';
+  const fileName = `${cleanPartnerId}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${fileExt}`;
+  const filePath = `partners/${fileName}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(BUCKET_NAME)
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: true,
+      contentType: file.type || undefined,
+    });
+
+  if (uploadError) {
+    throw new Error(`Supabase upload failed: ${uploadError.message}`);
+  }
+
+  const { data } = supabase.storage
+    .from(BUCKET_NAME)
+    .getPublicUrl(filePath);
+
+  if (!data?.publicUrl) {
+    throw new Error('Failed to retrieve public URL from Supabase storage');
+  }
+
+  return data.publicUrl;
+}
+
+/**
+ * Compresses an uploaded raster image (< 5 MB) into a crisp <= 512px data URL
+ * small enough to persist cleanly in Firestore and server storage when
+ * Supabase Storage is not configured.
+ */
+export async function compressImageToDataUrl(
+  file: File,
+  maxDimension: number = 512,
+  maxDataUrlChars: number = 350_000
+): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Unable to read image file.'));
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return rawDataUrl;
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Invalid image file.'));
+    el.src = rawDataUrl;
+  });
+
+  const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
+  const targetWidth = Math.max(1, Math.round((img.width || maxDimension) * scale));
+  const targetHeight = Math.max(1, Math.round((img.height || maxDimension) * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawDataUrl;
+
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+  // Prefer PNG if already small (preserves transparency); otherwise try WebP / JPEG qualities
+  const pngUrl = canvas.toDataURL('image/png');
+  if (pngUrl.length <= maxDataUrlChars) {
+    return pngUrl;
+  }
+
+  for (const quality of [0.85, 0.72, 0.58]) {
+    const webpUrl = canvas.toDataURL('image/webp', quality);
+    if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= maxDataUrlChars) {
+      return webpUrl;
+    }
+    const jpegUrl = canvas.toDataURL('image/jpeg', quality);
+    if (jpegUrl.length <= maxDataUrlChars) {
+      return jpegUrl;
+    }
+  }
+
+  return canvas.toDataURL('image/jpeg', 0.5);
+}

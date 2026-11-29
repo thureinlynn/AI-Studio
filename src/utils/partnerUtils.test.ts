@@ -4,6 +4,7 @@ import { CARGO_PARTNERS } from '../data/cargoPartners';
 import {
   arePartnerListsEquivalent,
   ensureUniquePartnerId,
+  filterMatchingCargoPartners,
   mergeCargoPartnerLists,
 } from './partnerUtils';
 
@@ -94,5 +95,82 @@ test('ensureUniquePartnerId generates non-colliding slug IDs for duplicate names
   assert.equal(
     arePartnerListsEquivalent([CARGO_PARTNERS[0]], [{ ...CARGO_PARTNERS[0], name: 'Changed' }]),
     false
+  );
+  assert.equal(
+    arePartnerListsEquivalent(
+      [CARGO_PARTNERS[0]],
+      [{ ...CARGO_PARTNERS[0], logoUrl: 'https://cdn.example.com/new-logo.png' }]
+    ),
+    false
+  );
+  assert.equal(
+    arePartnerListsEquivalent(
+      [CARGO_PARTNERS[0]],
+      [{ ...CARGO_PARTNERS[0], fallbackLogoUrl: 'https://cdn.example.com/fallback-logo.png' }]
+    ),
+    false
+  );
+});
+
+test('filterMatchingCargoPartners matches countries, aliases, city routes, and excludes inactive/unrelated entries', () => {
+  const thailandMyanmarOnly = {
+    ...CARGO_PARTNERS[0],
+    id: 'thai-mm-cargo',
+    name: 'Thai-MM Express',
+    serviceRegions: [{ country: 'Thailand' }, { country: 'Myanmar' }],
+    addresses: [{ id: 'b1', country: 'Thailand', city: 'Bangkok', branchName: 'BKK', addressLine: 'Bangkok' }],
+  };
+  const inactiveJapan = {
+    ...CARGO_PARTNERS[0],
+    id: 'hidden-japan',
+    name: 'Hidden Japan Cargo',
+    isActive: false,
+    serviceRegions: [{ country: 'Japan' }],
+    addresses: [],
+  };
+  const partners = [CARGO_PARTNERS[0], thailandMyanmarOnly, inactiveJapan];
+
+  // Empty filters return no forced filter matches
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: '', departureCity: '', arrivalCity: '' }),
+    []
+  );
+
+  // Direct country match (both Thailand partners)
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Thailand', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['khint-power', 'thai-mm-cargo']
+  );
+
+  // Alias & full-name resolution: "United States" matches { country: 'US' }, "London" -> "United Kingdom" matches { country: 'UK' }
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'United States', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['khint-power']
+  );
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: '', departureCity: 'London', arrivalCity: '' }).map((p) => p.id),
+    ['khint-power']
+  );
+
+  // Japan only matches active Khint Power (excludes inactiveJapan)
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Japan', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['khint-power']
+  );
+
+  // Combined city route filter requires matching both countries when both dep & arr are provided
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: '', departureCity: 'Bangkok', arrivalCity: 'Tokyo' }).map((p) => p.id),
+    ['khint-power']
+  );
+
+  // Unmatched country or 2-letter prepositions inside phrases must not false-match
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Brazil', departureCity: '', arrivalCity: '' }),
+    []
+  );
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'ship to mars', departureCity: '', arrivalCity: '' }),
+    []
   );
 });

@@ -18,7 +18,9 @@ import {
   Sliders,
   Sparkles,
   Smartphone,
+  User,
 } from 'lucide-react';
+import { getProxiedImageUrl } from '../utils/adUtils';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useAuth } from '../context/AuthContext';
@@ -29,7 +31,7 @@ export const SettingsView: React.FC = () => {
   const { theme, setTheme } = useTheme();
   const { weightUnit, setWeightUnit, currency, setCurrency, resetFilters, openSafetyModal } = useTrips();
   const { isInstallable, isInstalled, isIOS } = usePWAInstall();
-  const { user, isAuthenticated, firebaseUser, updatePassword } = useAuth();
+  const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar } = useAuth();
   const isGoogleUser =
     user?.authProvider === 'google' ||
     user?.isGoogleVerified ||
@@ -43,6 +45,10 @@ export const SettingsView: React.FC = () => {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [avatarInput, setAvatarInput] = useState(user?.avatarUrl || '');
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarSuccess, setAvatarSuccess] = useState<string | null>(null);
+  const [isSavingAvatar, setIsSavingAvatar] = useState(false);
 
   const handleClearFilters = () => {
     resetFilters();
@@ -110,6 +116,149 @@ export const SettingsView: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Card: Profile Photo / Avatar */}
+        {isAuthenticated && user && (
+          <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-xs space-y-5 md:col-span-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center">
+                  <User className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    Profile Photo &amp; Avatar
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Upload an image file (&lt; 5MB) or paste an image address URL for your traveler profile.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {avatarError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 font-medium text-xs">
+                {avatarError}
+              </div>
+            )}
+
+            {avatarSuccess && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 font-medium text-xs">
+                {avatarSuccess}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
+              <label className="w-20 h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center relative cursor-pointer group shadow-xs" title="Click to upload profile photo">
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (file.size > 5 * 1024 * 1024) {
+                      setAvatarError('Image file size must be less than 5 MB.');
+                      return;
+                    }
+                    setAvatarError(null);
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                      const res = ev.target?.result;
+                      if (typeof res === 'string') {
+                        setAvatarInput(res);
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                />
+                {avatarInput.trim() ? (
+                  <img
+                    src={getProxiedImageUrl(avatarInput)}
+                    alt={user.name}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      (e.target as HTMLElement).style.display = 'none';
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <User className="w-8 h-8 text-slate-400" />
+                )}
+                <div className="absolute inset-0 bg-slate-950/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[10px] font-bold">
+                  Upload
+                </div>
+              </label>
+
+              <div className="flex-1 w-full space-y-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Image Address URL or Upload (&lt; 5MB)
+                    </label>
+                    <label className="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">
+                      Browse File
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 5 * 1024 * 1024) {
+                            setAvatarError('Image file size must be less than 5 MB.');
+                            return;
+                          }
+                          setAvatarError(null);
+                          const reader = new FileReader();
+                          reader.onload = (ev) => {
+                            const res = ev.target?.result;
+                            if (typeof res === 'string') {
+                              setAvatarInput(res);
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={51200}
+                    value={avatarInput}
+                    onChange={(e) => setAvatarInput(e.target.value)}
+                    placeholder="https://... or paste image URL"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isSavingAvatar}
+                    onClick={async () => {
+                      setAvatarError(null);
+                      setAvatarSuccess(null);
+                      setIsSavingAvatar(true);
+                      try {
+                        await updateUserAvatar(avatarInput);
+                        setAvatarSuccess('Profile photo updated successfully!');
+                        setTimeout(() => setAvatarSuccess(null), 3000);
+                      } catch (err: any) {
+                        setAvatarError(err?.message || 'Failed to update profile photo.');
+                      } finally {
+                        setIsSavingAvatar(false);
+                      }
+                    }}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingAvatar ? 'Saving...' : 'Save Profile Photo'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Card 1: Appearance & Theme (Dark Mode) */}
         <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-xs space-y-5">
           <div className="flex items-center gap-2.5">

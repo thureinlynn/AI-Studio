@@ -54,6 +54,7 @@ export interface AuthContextType {
   updatePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   updateUserContacts: (contacts: { whatsapp: string; viber: string; telegram: string; facebook?: string }) => Promise<void>;
+  updateUserAvatar: (avatarUrl: string) => Promise<void>;
   updateLocalUserIfMatching: (updatedUser: User) => void;
   resetAuth: () => void;
   instantSignIn: (email: string, name?: string) => { success: boolean };
@@ -837,6 +838,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const updateUserAvatar = async (avatarUrl: string) => {
+    if (!user) return;
+    const cleanUrl = avatarUrl.trim();
+    const updated: User = {
+      ...user,
+      avatarUrl: cleanUrl,
+    };
+    setUser(updated);
+    if (user.authProvider === 'admin_token' && adminToken) {
+      try {
+        sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ token: adminToken, user: updated }));
+      } catch {}
+    } else {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    }
+
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'users', auth.currentUser.uid), { avatarUrl: cleanUrl }, { merge: true });
+      } catch (err) {
+        console.warn('Failed to update avatar in Firestore:', err);
+      }
+    }
+  };
+
   const updateLocalUserIfMatching = useCallback((updatedUser: User) => {
     setUser((prev) => {
       if (!prev || prev.id !== updatedUser.id) return prev;
@@ -945,6 +971,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updatePassword,
         logout,
         updateUserContacts,
+        updateUserAvatar,
         updateLocalUserIfMatching,
         resetAuth,
         instantSignIn,

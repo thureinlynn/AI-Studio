@@ -687,15 +687,24 @@ export function slugifyPartnerId(name: string): string {
   return `partner-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-export function sanitizeAssetOrHttpUrl(value: unknown, maxLen: number = 512): string {
+const SAFE_RASTER_DATA_IMAGE_RE =
+  /^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_DATA_IMAGE_LEN = 450_000;
+
+export function sanitizeAssetOrHttpUrl(value: unknown, maxLen: number = 2048): string {
   if (typeof value !== 'string') return '';
-  const trimmed = value.trim().slice(0, maxLen);
+  const trimmed = value.trim();
   if (!trimmed) return '';
-  // Allow safe local relative asset paths (e.g. /ads/khint-power-logo.jpg) without protocol injection
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/[<>"'\s]/.test(trimmed)) {
-    return trimmed;
+  if (trimmed.startsWith('data:')) {
+    if (trimmed.length > MAX_DATA_IMAGE_LEN) return '';
+    return SAFE_RASTER_DATA_IMAGE_RE.test(trimmed) ? trimmed : '';
   }
-  return sanitizeHttpUrl(trimmed, maxLen);
+  const capped = trimmed.slice(0, maxLen);
+  // Allow safe local relative asset paths (e.g. /ads/khint-power-logo.jpg) without protocol injection
+  if (capped.startsWith('/') && !capped.startsWith('//') && !/[<>"'\s]/.test(capped)) {
+    return capped;
+  }
+  return sanitizeHttpUrl(capped, maxLen);
 }
 
 export function sanitizeCargoPartnerInput(
@@ -888,11 +897,11 @@ export function sanitizeCargoPartnerInput(
     : existingPartner?.contacts?.facebook || [];
 
   const logoUrl =
-    sanitizeAssetOrHttpUrl(body.logoUrl, 512) ||
+    sanitizeAssetOrHttpUrl(body.logoUrl, 2048) ||
     existingPartner?.logoUrl ||
     '/ads/khint-power-logo.jpg';
   const fallbackLogoUrl =
-    sanitizeAssetOrHttpUrl(body.fallbackLogoUrl, 512) ||
+    sanitizeAssetOrHttpUrl(body.fallbackLogoUrl, 2048) ||
     existingPartner?.fallbackLogoUrl ||
     logoUrl;
   const websiteUrl = sanitizeHttpUrl(body.websiteUrl, 300);

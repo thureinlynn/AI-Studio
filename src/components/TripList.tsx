@@ -4,7 +4,14 @@ import { useLanguage } from '../context/LanguageContext';
 import { TripCard } from './TripCard';
 import { AdsterraAdCard } from './AdsterraAdCard';
 import { filterAndSortTrips } from '../utils/tripUtils';
-import { buildCustomFeedAdsWithPartners, buildFeedWithAds, consumeNextAdRotationOffset } from '../utils/adUtils';
+import { filterMatchingCargoPartners } from '../utils/partnerUtils';
+import {
+  buildCustomFeedAdsWithPartners,
+  buildFeedWithAds,
+  buildFilteredFeedWithPartners,
+  cargoPartnerToCustomFeedAd,
+  consumeNextAdRotationOffset,
+} from '../utils/adUtils';
 import { SearchX, Luggage, ArrowUpDown, Plus, Loader2, ChevronDown } from 'lucide-react';
 
 export const TripList: React.FC = () => {
@@ -22,11 +29,15 @@ export const TripList: React.FC = () => {
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
+  const hasLocationOrQueryFilter = Boolean(
+    (filters.query && filters.query.trim()) ||
+    (filters.departureCity && filters.departureCity.trim() && filters.departureCity.trim().toLowerCase() !== 'all') ||
+    (filters.arrivalCity && filters.arrivalCity.trim() && filters.arrivalCity.trim().toLowerCase() !== 'all')
+  );
+
   // Determine if user has typed into search inputs or applied filters
   const hasActiveFilters = Boolean(
-    (filters.query && filters.query.trim()) ||
-    (filters.departureCity && filters.departureCity.trim()) ||
-    (filters.arrivalCity && filters.arrivalCity.trim()) ||
+    hasLocationOrQueryFilter ||
     filters.minWeight !== undefined ||
     filters.maxWeight !== undefined ||
     filters.dateFrom
@@ -36,6 +47,12 @@ export const TripList: React.FC = () => {
   const filteredTrips = useMemo(() => {
     return filterAndSortTrips(allTrips, filters);
   }, [allTrips, filters]);
+
+  // Match active Cargo Partners when country/city/keyword search filters are active
+  const matchingPartnerAds = useMemo(() => {
+    if (!hasLocationOrQueryFilter) return [];
+    return filterMatchingCargoPartners(cargoPartners, filters).map(cargoPartnerToCustomFeedAd);
+  }, [hasLocationOrQueryFilter, cargoPartners, filters]);
 
   // Reset displayedCount when search inputs change
   useEffect(() => {
@@ -50,10 +67,13 @@ export const TripList: React.FC = () => {
     return filteredTrips.slice(0, displayedCount);
   }, [hasActiveFilters, filteredTrips, displayedCount]);
 
-  // Interleave partner/ad cards after every 5 regular trip cards
+  // Interleave matching Cargo Partners on filtered views, or rotate all partner/ad slots on browse view
   const feedItems = useMemo(() => {
+    if (hasActiveFilters) {
+      return buildFilteredFeedWithPartners(visibleTrips, matchingPartnerAds);
+    }
     return buildFeedWithAds(visibleTrips, 5, adRotationOffset, feedPartnerAds);
-  }, [visibleTrips, adRotationOffset, feedPartnerAds]);
+  }, [hasActiveFilters, visibleTrips, matchingPartnerAds, adRotationOffset, feedPartnerAds]);
 
   // Load the next 10 items immediately without artificial timers
   const loadMoreItems = useCallback(() => {
@@ -106,7 +126,9 @@ export const TripList: React.FC = () => {
           </h2>
           <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full tabular-nums">
             {hasActiveFilters
-              ? `${filteredTrips.length} ${filteredTrips.length === 1 ? 'match' : 'matches'}`
+              ? matchingPartnerAds.length > 0
+                ? `${filteredTrips.length} ${filteredTrips.length === 1 ? 'trip' : 'trips'} · ${matchingPartnerAds.length} cargo ${matchingPartnerAds.length === 1 ? 'partner' : 'partners'}`
+                : `${filteredTrips.length} ${filteredTrips.length === 1 ? 'match' : 'matches'}`
               : `${visibleTrips.length} of ${filteredTrips.length} ${filteredTrips.length === 1 ? t('tripSingular') : t('tripPlural')}`}
           </span>
         </div>
@@ -131,12 +153,12 @@ export const TripList: React.FC = () => {
       </div>
 
       {/* Loading state indicator */}
-      {isLoadingTrips && allTrips.length === 0 ? (
+      {isLoadingTrips && allTrips.length === 0 && !hasActiveFilters ? (
         <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400">
           <Loader2 className="w-8 h-8 animate-spin text-blue-600 dark:text-blue-400" />
           <span className="text-xs font-medium">Loading listings...</span>
         </div>
-      ) : allTrips.length === 0 ? (
+      ) : allTrips.length === 0 && matchingPartnerAds.length === 0 ? (
         /* Empty State (No trips at all in database) */
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-10 sm:p-14 text-center border border-slate-200 dark:border-slate-800 max-w-lg mx-auto space-y-4 shadow-xs my-6">
           <div className="w-16 h-16 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
@@ -160,7 +182,7 @@ export const TripList: React.FC = () => {
             </button>
           </div>
         </div>
-      ) : filteredTrips.length === 0 ? (
+      ) : filteredTrips.length === 0 && matchingPartnerAds.length === 0 ? (
         /* Empty Filter State */
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-10 sm:p-14 text-center border border-slate-200 dark:border-slate-800 max-w-lg mx-auto space-y-4 shadow-xs my-6">
           <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto">
@@ -193,8 +215,23 @@ export const TripList: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* Grid of Trips with Pagination & Infinite Scroll */
+        /* Grid of Trips & Matched Cargo Partners */
         <>
+          {filteredTrips.length === 0 && matchingPartnerAds.length > 0 && (
+            <div className="mb-4 px-4 py-3 rounded-2xl bg-sky-50/80 dark:bg-slate-900 border border-sky-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="text-slate-700 dark:text-slate-300 font-medium">
+                {t('noMatchingTitle')} — showing Cargo Partners serving your search:
+              </span>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="self-start sm:self-auto px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                {t('clearFilters')}
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {feedItems.map((item) =>
               item.type === 'trip' ? (

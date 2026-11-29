@@ -199,6 +199,69 @@ export function buildFeedWithAds<T>(
 }
 
 /**
+ * Builds filtered search results interleaving country/route-matched Cargo Partner cards
+ * near the top of results (after index 1, then every 5 trips) so partners serving the
+ * searched country always appear even when fewer than 5 trips match.
+ */
+export function buildFilteredFeedWithPartners<T>(
+  trips: readonly T[],
+  matchedPartnerAds: readonly CustomFeedAd[]
+): FeedItem<T>[] {
+  const safeTrips = Array.isArray(trips) ? trips : [];
+  const safePartners = Array.isArray(matchedPartnerAds) ? matchedPartnerAds : [];
+
+  if (safeTrips.length === 0) {
+    return safePartners.map((ad, idx) => ({
+      type: 'ad' as const,
+      id: `filtered-partner-${idx}-${ad.id}`,
+      afterIndex: -1,
+      adSlotIndex: idx,
+      customAd: ad,
+    }));
+  }
+
+  if (safePartners.length === 0) {
+    return safeTrips.map((trip, index) => ({ type: 'trip' as const, trip, index }));
+  }
+
+  const items: FeedItem<T>[] = [];
+  let partnerIdx = 0;
+
+  for (let i = 0; i < safeTrips.length; i++) {
+    items.push({ type: 'trip', trip: safeTrips[i], index: i });
+    const shouldInsertPartnerHere =
+      partnerIdx < safePartners.length &&
+      (i === 1 || (i > 1 && (i - 1) % 5 === 0));
+
+    if (shouldInsertPartnerHere) {
+      const ad = safePartners[partnerIdx];
+      items.push({
+        type: 'ad',
+        id: `filtered-partner-${partnerIdx}-${ad.id}`,
+        afterIndex: i,
+        adSlotIndex: partnerIdx,
+        customAd: ad,
+      });
+      partnerIdx += 1;
+    }
+  }
+
+  while (partnerIdx < safePartners.length) {
+    const ad = safePartners[partnerIdx];
+    items.push({
+      type: 'ad',
+      id: `filtered-partner-${partnerIdx}-${ad.id}`,
+      afterIndex: safeTrips.length - 1,
+      adSlotIndex: partnerIdx,
+      customAd: ad,
+    });
+    partnerIdx += 1;
+  }
+
+  return items;
+}
+
+/**
  * Generates an isolated HTML document for a 320x50 Adsterra iframe banner slot
  * so `atOptions` and `document.write` execute cleanly per slot without
  * colliding across multiple cards in the feed.
@@ -237,19 +300,72 @@ export function buildAdsterraBannerSrcDoc(): string {
 </html>`;
 }
 
-export function getProxiedImageUrl(url?: string): string {
+export function normalizeImageInputUrl(url?: string): string {
   if (!url) return '';
   const trimmed = url.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/') || trimmed.startsWith('data:')) {
-    return trimmed;
+  if (trimmed.startsWith('//')) {
+    return `https:${trimmed}`;
   }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    if (trimmed.includes('/api/proxy-image')) {
-      return trimmed;
-    }
-    return `/api/proxy-image?url=${encodeURIComponent(trimmed)}`;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.hostname.includes('google.') && parsed.pathname === '/imgres') {
+        const extracted = parsed.searchParams.get('imgurl');
+        if (extracted && /^https?:\/\//i.test(extracted)) {
+          return extracted;
+        }
+      }
+    } catch {}
   }
   return trimmed;
+}
+
+export function getProxiedImageUrl(url?: string): string {
+  const normalized = normalizeImageInputUrl(url);
+  if (!normalized) return '';
+  if (normalized.startsWith('/') || normalized.startsWith('data:')) {
+    return normalized;
+  }
+  if (normalized.startsWith('http://') || normalized.startsWith('https://')) {
+    if (normalized.includes('/api/proxy-image')) {
+      return normalized;
+    }
+    return `/api/proxy-image?url=${encodeURIComponent(normalized)}`;
+  }
+  return normalized;
+}
+
+/**
+ * Returns an ordered, deduplicated list of image URLs to try:
+ * 1) Direct URL (fast path for local /ads/*, data:image/*, Supabase Storage, CORS-friendly CDNs)
+ * 2) Server proxy URL (bypass hotlink/CORS restrictions on external http(s) URLs)
+ * 3) Fallback URL (direct, then proxied if external)
+ */
+export function getLogoCandidateUrls(logoUrl?: string, fallbackLogoUrl?: string): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (val?: string) => {
+    if (val && !candidates.includes(val)) {
+      candidates.push(val);
+    }
+  };
+
+  const primary = normalizeImageInputUrl(logoUrl);
+  if (primary) {
+    pushUnique(primary);
+    if (/^https?:\/\//i.test(primary) && !primary.includes('/api/proxy-image')) {
+      pushUnique(`/api/proxy-image?url=${encodeURIComponent(primary)}`);
+    }
+  }
+
+  const fallback = normalizeImageInputUrl(fallbackLogoUrl);
+  if (fallback && fallback !== primary) {
+    pushUnique(fallback);
+    if (/^https?:\/\//i.test(fallback) && !fallback.includes('/api/proxy-image')) {
+      pushUnique(`/api/proxy-image?url=${encodeURIComponent(fallback)}`);
+    }
+  }
+
+  return candidates;
 }
 
