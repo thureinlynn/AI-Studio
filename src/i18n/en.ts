@@ -231,7 +231,12 @@ export const EN_TRANSLATIONS = {
   "navAdmin": "Admin",
   "editTripBtn": "Edit Trip",
   "adminConsoleTitle": "Admin Console",
-  "adminConsoleSubtitle": "Manage all trip listings, schedules, contact info, and user profiles on behalf of travelers."
+  "adminConsoleSubtitle": "Manage all trip listings, schedules, contact info, and user profiles on behalf of travelers.",
+  "settingsAppInstallationTitle": "App Installation & Full-Screen Mode",
+  "settingsStandaloneActive": "Standalone Active",
+  "settingsStandaloneRunningDesc": "LuuKyone is running in full-screen standalone mode without a browser address bar.",
+  "settingsStandaloneInstallDesc": "Install LuuKyone to your home screen or desktop so it launches full-screen without a browser address bar.",
+  "settingsBrowserHint": "Chrome: open browser menu and select \"Install LuuKyone\". Safari: tap Share → \"Add to Home Screen\"."
 } as const;
 
 export type TranslationKey = keyof typeof EN_TRANSLATIONS;

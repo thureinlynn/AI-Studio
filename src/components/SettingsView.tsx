@@ -31,7 +31,7 @@ export const SettingsView: React.FC = () => {
   const { theme, setTheme } = useTheme();
   const { weightUnit, setWeightUnit, currency, setCurrency, resetFilters, openSafetyModal } = useTrips();
   const { isInstallable, isInstalled, isIOS } = usePWAInstall();
-  const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar } = useAuth();
+  const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar, isAdmin } = useAuth();
   const isGoogleUser =
     user?.authProvider === 'google' ||
     user?.isGoogleVerified ||
@@ -116,8 +116,8 @@ export const SettingsView: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Card: Profile Photo / Avatar */}
-        {isAuthenticated && user && (
+        {/* Card: Profile Photo / Avatar (Admin Only) */}
+        {isAdmin && isAuthenticated && user && (
           <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-xs space-y-5 md:col-span-2">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -579,23 +579,23 @@ export const SettingsView: React.FC = () => {
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                App Installation &amp; Full-Screen Mode
+                {t('settingsAppInstallationTitle')}
               </h3>
               {isInstalled && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                   <CheckCircle2 className="w-3 h-3" />
-                  Standalone Active
+                  {t('settingsStandaloneActive')}
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-xl">
               {isInstalled
-                ? 'LuuKyone is running in full-screen standalone mode without a browser address bar.'
-                : 'Install LuuKyone to your home screen or desktop so it launches full-screen without a browser address bar.'}
+                ? t('settingsStandaloneRunningDesc')
+                : t('settingsStandaloneInstallDesc')}
             </p>
             {!isInstalled && !isInstallable && !isIOS && (
               <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                Chrome: open browser menu and select &ldquo;Install LuuKyone&rdquo;. Safari: tap Share &rarr; &ldquo;Add to Home Screen&rdquo;.
+                {t('settingsBrowserHint')}
               </p>
             )}
           </div>
