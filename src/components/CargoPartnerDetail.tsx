@@ -569,7 +569,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
         {/* Right Sidebar: Business Hours & Direct Contact Buttons (4 cols) */}
         <div className="lg:col-span-4 space-y-6">
           {/* Direct Contact Card */}
-          <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm space-y-5 lg:sticky lg:top-24">
+          <aside aria-label="Direct Business Contacts" className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm space-y-5 lg:sticky lg:top-24">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 Direct Business Contacts
@@ -822,7 +822,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
                 ))}
               </div>
             </div>
-          </section>
+          </aside>
         </div>
       </div>
 
