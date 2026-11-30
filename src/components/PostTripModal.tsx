@@ -757,8 +757,8 @@ export const PostTripModal: React.FC = () => {
                     type="text"
                     maxLength={40}
                     value={whatsapp}
-                    onChange={(e) => setWhatsapp(e.target.value)}
-                    placeholder="+66 81 234 5678"
+                    onChange={(e) => setWhatsapp(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="+66812345678"
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                   />
                 </div>
@@ -805,8 +805,8 @@ export const PostTripModal: React.FC = () => {
                     type="text"
                     maxLength={40}
                     value={viber}
-                    onChange={(e) => setViber(e.target.value)}
-                    placeholder="+95 9 1234 5678"
+                    onChange={(e) => setViber(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="+95912345678"
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
                   />
                 </div>
@@ -821,8 +821,8 @@ export const PostTripModal: React.FC = () => {
                     type="tel"
                     maxLength={40}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+66 81 234 5678 or +95 9 1234 5678"
+                    onChange={(e) => setPhone(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="+66812345678 or +95912345678"
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-500/20 focus:border-slate-500"
                   />
                 </div>
