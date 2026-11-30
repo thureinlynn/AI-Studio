@@ -311,3 +311,123 @@ export function arePartnerListsEquivalent(
   }
   return true;
 }
+
+const SEARCH_LEAD_PARTNER_STORAGE_KEY = 'luukyone_search_lead_partners_v1';
+const GLOBAL_SEARCH_LEAD_KEY = '__global__';
+
+export function buildPartnerMatchGroupKey(partners: readonly Pick<CargoPartner, 'id'>[]): string {
+  return (partners || [])
+    .map((p) => (p?.id || '').trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join('|');
+}
+
+function readSearchLeadPartnerMap(): Record<string, string> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return {};
+    }
+    const raw = window.localStorage.getItem(SEARCH_LEAD_PARTNER_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function getLastSearchLeadPartnerId(groupKey?: string): string | null {
+  const map = readSearchLeadPartnerMap();
+  if (groupKey && typeof map[groupKey] === 'string' && map[groupKey].trim()) {
+    return map[groupKey].trim().toLowerCase();
+  }
+  if (typeof map[GLOBAL_SEARCH_LEAD_KEY] === 'string' && map[GLOBAL_SEARCH_LEAD_KEY].trim()) {
+    return map[GLOBAL_SEARCH_LEAD_KEY].trim().toLowerCase();
+  }
+  return null;
+}
+
+export function setLastSearchLeadPartnerId(
+  partnerId: string | null | undefined,
+  groupKey?: string
+): void {
+  const cleanId = (partnerId || '').trim().toLowerCase();
+  if (!cleanId) return;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    const nextMap = { ...readSearchLeadPartnerMap() };
+    nextMap[GLOBAL_SEARCH_LEAD_KEY] = cleanId;
+    if (groupKey) {
+      nextMap[groupKey] = cleanId;
+    }
+    // Keep storage compact by retaining only recent match groups
+    const keys = Object.keys(nextMap);
+    if (keys.length > 25) {
+      for (const k of keys) {
+        if (k !== GLOBAL_SEARCH_LEAD_KEY && k !== groupKey) {
+          delete nextMap[k];
+          if (Object.keys(nextMap).length <= 20) break;
+        }
+      }
+    }
+    window.localStorage.setItem(SEARCH_LEAD_PARTNER_STORAGE_KEY, JSON.stringify(nextMap));
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+}
+
+export function isContinuingSearchQuery(prevQuery: string, nextQuery: string): boolean {
+  const prev = (prevQuery || '').trim().toLowerCase();
+  const next = (nextQuery || '').trim().toLowerCase();
+  if (!prev || !next) return false;
+  return next === prev || next.startsWith(prev) || prev.startsWith(next);
+}
+
+export interface RandomizePartnersOptions {
+  rng?: () => number;
+  lastFirstPartnerId?: string | null;
+}
+
+/**
+ * Randomly shuffles matched Cargo Partners using Fisher-Yates and ensures
+ * the #1 partner alternates away from `lastFirstPartnerId` whenever 2 or more
+ * partners match, preventing earliest-created partners from always appearing first.
+ */
+export function randomizeCargoPartnersAlternately<T extends Pick<CargoPartner, 'id'>>(
+  partners: readonly T[],
+  options: RandomizePartnersOptions = {}
+): T[] {
+  if (!Array.isArray(partners) || partners.length === 0) {
+    return [];
+  }
+  if (partners.length === 1) {
+    return [partners[0]];
+  }
+
+  const rng = options.rng ?? Math.random;
+  const safeRandom = (): number => {
+    const raw = rng();
+    return Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999999999) : 0;
+  };
+
+  const shuffled = [...partners];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(safeRandom() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  const lastFirst = (options.lastFirstPartnerId || '').trim().toLowerCase();
+  if (lastFirst && shuffled[0].id.trim().toLowerCase() === lastFirst) {
+    const swapIdx = 1 + Math.floor(safeRandom() * (shuffled.length - 1));
+    [shuffled[0], shuffled[swapIdx]] = [shuffled[swapIdx], shuffled[0]];
+  }
+
+  return shuffled;
+}
+

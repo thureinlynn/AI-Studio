@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useTrips } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COMMON_ITEM_CATEGORIES } from '../data/mockTrips';
 import { TripPost } from '../types/trip';
-import { formatMemberSince } from '../utils/tripUtils';
+import { findDuplicateActiveTrip, formatMemberSince } from '../utils/tripUtils';
 import { normalizeAvatarUrl, handleAvatarImageError, isGoogleVerifiedUser } from '../utils/userUtils';
 import { GoogleVerifiedBadge } from './GoogleVerifiedBadge';
 import { CountrySelect } from './CountrySelect';
@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 
 export const PostTripModal: React.FC = () => {
-  const { isPostModalOpen, closePostModal, addNewTrip, openTripDetail, openAuthModal } = useTrips();
+  const { trips, isPostModalOpen, closePostModal, addNewTrip, updateTrip, openTripDetail, openAuthModal } = useTrips();
   const { user, isAuthenticated } = useAuth();
   const { t } = useLanguage();
 
@@ -68,7 +68,15 @@ export const PostTripModal: React.FC = () => {
   const [preferredContact, setPreferredContact] = useState<'whatsapp' | 'viber' | 'telegram' | 'facebook' | 'phone'>('whatsapp');
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [duplicateTrip, setDuplicateTrip] = useState<TripPost | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [successTrip, setSuccessTrip] = useState<TripPost | null>(null);
+  const isSubmittingRef = useRef(false);
+  const modalCardRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollModalToTop = () => {
+    modalCardRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const resetForm = () => {
     setDepartureCity('');
@@ -88,6 +96,9 @@ export const PostTripModal: React.FC = () => {
     setFacebook((user?.contacts as any)?.facebook || '');
     setPhone(user?.contacts?.phone || '');
     setFormError(null);
+    setDuplicateTrip(null);
+    setIsSubmitting(false);
+    isSubmittingRef.current = false;
     setSuccessTrip(null);
   };
 
@@ -114,20 +125,26 @@ export const PostTripModal: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
+
     setFormError(null);
+    setDuplicateTrip(null);
 
     if (!user) {
       setFormError('You must be logged in to post trip information.');
+      scrollModalToTop();
       return;
     }
 
     if (!departureCity.trim() || !arrivalCity.trim()) {
       setFormError('Please provide both Departure and Arrival cities.');
+      scrollModalToTop();
       return;
     }
 
     if (!lastDropOffDate || !checkOutDate) {
       setFormError('Please select both Drop-off and Delivery dates.');
+      scrollModalToTop();
       return;
     }
 
@@ -135,81 +152,140 @@ export const PostTripModal: React.FC = () => {
     const today = new Date().toISOString().split('T')[0];
     if (lastDropOffDate <= today) {
       setFormError('Drop-off date cannot be today or in the past. It must be a future date.');
+      scrollModalToTop();
       return;
     }
 
     // Delivery date can't be earlier than drop-off date
     if (checkOutDate < lastDropOffDate) {
       setFormError('Delivery date cannot be earlier than the drop-off date.');
+      scrollModalToTop();
       return;
     }
 
     const weightVal = Number(weightAvailable);
     if (!weightVal || weightVal <= 0) {
       setFormError('Please enter available luggage weight (minimum 0.5 kg).');
+      scrollModalToTop();
       return;
     }
 
     if (!whatsapp.trim() && !viber.trim() && !telegram.trim() && !facebook.trim() && !phone.trim()) {
       setFormError('Please enter at least one contact channel (WhatsApp, Telegram, Facebook, Viber, or Phone Number).');
+      scrollModalToTop();
       return;
     }
 
     if (!announcement.trim()) {
       setFormError('Please write an information announcement describing your trip and luggage conditions.');
+      scrollModalToTop();
       return;
     }
 
-    // Create the new trip post
-    const createdTrip = addNewTrip({
-      userId: user.id,
-      departureCity: departureCity.trim(),
-      departureCountry: departureCountry.trim() || 'Global',
-      arrivalCity: arrivalCity.trim(),
-      arrivalCountry: arrivalCountry.trim() || 'Global',
-      lastDropOffDate,
-      checkOutDate,
-      departureDate: lastDropOffDate,
-      arrivalDate: checkOutDate,
-      weightCapacityKg: weightVal,
-      weightAvailableKg: weightVal,
-      serviceFeeType: 'free',
-      feeDescription: 'Free peer-to-peer baggage carrier',
-      announcement: announcement.trim(),
-      dropOffLocationNote: dropOffLocationNote.trim(),
-      pickUpLocationNote: pickUpLocationNote.trim(),
-      acceptedItems: selectedAcceptedItems,
-      prohibitedItems: [
-        'Illegal items or narcotics',
-        'Batteries & hazardous chemicals',
-        'Uninspected sealed packages',
-        'Restricted commercial goods',
-      ],
-      contacts: {
-        whatsapp: whatsapp.trim(),
-        viber: viber.trim(),
-        telegram: telegram.trim(),
-        facebook: facebook.trim(),
-        phone: phone.trim(),
-        preferred: preferredContact,
-      },
-      traveler: {
-        name: user.name,
-        avatarUrl: normalizeAvatarUrl(user.avatarUrl, user.id, user),
-        rating: 5.0,
-        reviewCount: 1,
-        tripsCompleted: 0,
-        isVerified: false,
-        isGoogleVerified: isGoogleVerifiedUser(user),
-        authProvider: user.authProvider || (isGoogleVerifiedUser(user) ? 'google' : 'password'),
-        createdAt: user.createdAt || new Date().toISOString(),
-        memberSince: formatMemberSince(user.createdAt || user.memberSince),
-        bio: user.bio || 'Community traveler sharing extra luggage allowance.',
-        languages: user.languages || ['English'],
-      },
-    });
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
 
-    setSuccessTrip(createdTrip);
+    try {
+      const existingDuplicate = findDuplicateActiveTrip(trips, {
+        userId: user.id,
+        departureCity: departureCity.trim(),
+        arrivalCity: arrivalCity.trim(),
+        lastDropOffDate,
+        checkOutDate,
+      });
+
+      if (existingDuplicate) {
+        setDuplicateTrip(existingDuplicate);
+        scrollModalToTop();
+        return;
+      }
+
+      // Create the new trip post
+      const createdTrip = addNewTrip({
+        userId: user.id,
+        departureCity: departureCity.trim(),
+        departureCountry: departureCountry.trim() || 'Global',
+        arrivalCity: arrivalCity.trim(),
+        arrivalCountry: arrivalCountry.trim() || 'Global',
+        lastDropOffDate,
+        checkOutDate,
+        departureDate: lastDropOffDate,
+        arrivalDate: checkOutDate,
+        weightCapacityKg: weightVal,
+        weightAvailableKg: weightVal,
+        serviceFeeType: 'free',
+        feeDescription: 'Free peer-to-peer baggage carrier',
+        announcement: announcement.trim(),
+        dropOffLocationNote: dropOffLocationNote.trim(),
+        pickUpLocationNote: pickUpLocationNote.trim(),
+        acceptedItems: selectedAcceptedItems,
+        prohibitedItems: [
+          'Illegal items or narcotics',
+          'Batteries & hazardous chemicals',
+          'Uninspected sealed packages',
+          'Restricted commercial goods',
+        ],
+        contacts: {
+          whatsapp: whatsapp.trim(),
+          viber: viber.trim(),
+          telegram: telegram.trim(),
+          facebook: facebook.trim(),
+          phone: phone.trim(),
+          preferred: preferredContact,
+        },
+        traveler: {
+          name: user.name,
+          avatarUrl: normalizeAvatarUrl(user.avatarUrl, user.id, user),
+          rating: 5.0,
+          reviewCount: 1,
+          tripsCompleted: 0,
+          isVerified: false,
+          isGoogleVerified: isGoogleVerifiedUser(user),
+          authProvider: user.authProvider || (isGoogleVerifiedUser(user) ? 'google' : 'password'),
+          createdAt: user.createdAt || new Date().toISOString(),
+          memberSince: formatMemberSince(user.createdAt || user.memberSince),
+          bio: user.bio || 'Community traveler sharing extra luggage allowance.',
+          languages: user.languages || ['English'],
+        },
+      });
+
+      setSuccessTrip(createdTrip);
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleUpdateDuplicateTrip = async () => {
+    if (!duplicateTrip || isSubmittingRef.current) return;
+    const weightVal = Number(weightAvailable) || duplicateTrip.weightAvailableKg;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const updated = await updateTrip(duplicateTrip.id, {
+        departureCountry: departureCountry.trim() || duplicateTrip.departureCountry,
+        arrivalCountry: arrivalCountry.trim() || duplicateTrip.arrivalCountry,
+        weightCapacityKg: weightVal,
+        weightAvailableKg: weightVal,
+        announcement: announcement.trim() || duplicateTrip.announcement,
+        dropOffLocationNote: dropOffLocationNote.trim(),
+        pickUpLocationNote: pickUpLocationNote.trim(),
+        acceptedItems: selectedAcceptedItems,
+        contacts: {
+          whatsapp: whatsapp.trim(),
+          viber: viber.trim(),
+          telegram: telegram.trim(),
+          facebook: facebook.trim(),
+          phone: phone.trim(),
+          preferred: preferredContact,
+        },
+      });
+      setDuplicateTrip(null);
+      setSuccessTrip(updated || duplicateTrip);
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   if (successTrip) {
@@ -278,7 +354,7 @@ export const PostTripModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 dark:border-slate-800">
+      <div ref={modalCardRef} className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 dark:border-slate-800">
         
         {/* Modal Header */}
         <div className="sticky top-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between z-10">
@@ -361,9 +437,53 @@ export const PostTripModal: React.FC = () => {
             </div>
 
             {formError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2">
+              <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-xl text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{formError}</span>
+              </div>
+            )}
+
+            {duplicateTrip && (
+              <div
+                role="alert"
+                className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 rounded-2xl text-amber-950 dark:text-amber-200 text-xs space-y-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-bold text-sm">
+                      Duplicate Trip Detected — Only One Active Listing Allowed
+                    </div>
+                    <p className="text-amber-800 dark:text-amber-300/90 leading-relaxed">
+                      You already have an active listing from{' '}
+                      <strong>{duplicateTrip.departureCity}</strong> to{' '}
+                      <strong>{duplicateTrip.arrivalCity}</strong> ({duplicateTrip.lastDropOffDate} to{' '}
+                      {duplicateTrip.checkOutDate}, {duplicateTrip.weightAvailableKg} kg).
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const existingId = duplicateTrip.id;
+                      resetForm();
+                      closePostModal();
+                      openTripDetail(existingId);
+                    }}
+                    className="px-3.5 py-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100/70 dark:hover:bg-slate-800 text-amber-900 dark:text-amber-200 font-semibold rounded-xl transition-colors cursor-pointer"
+                  >
+                    View Existing Listing
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleUpdateDuplicateTrip}
+                    className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    Update Existing Listing Instead
+                  </button>
+                </div>
               </div>
             )}
 
@@ -767,17 +887,21 @@ export const PostTripModal: React.FC = () => {
               <div className="pt-4 flex items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={closePostModal}
+                  onClick={() => {
+                    resetForm();
+                    closePostModal();
+                  }}
                   className="px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
                 >
                   {t('postCancelBtn')}
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 text-white font-bold text-sm rounded-xl transition-all shadow-md shadow-blue-600/25 active:scale-[0.98] cursor-pointer flex items-center gap-2 border border-blue-400/30"
+                  disabled={isSubmitting}
+                  className="px-6 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-sm rounded-xl transition-all shadow-md shadow-blue-600/25 active:scale-[0.98] cursor-pointer flex items-center gap-2 border border-blue-400/30"
                 >
                   <Plus className="w-4 h-4 stroke-[3]" />
-                  <span>{t('postSubmitBtn')}</span>
+                  <span>{isSubmitting ? 'Posting...' : t('postSubmitBtn')}</span>
                 </button>
               </div>
             </div>

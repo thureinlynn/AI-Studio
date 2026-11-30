@@ -19,6 +19,7 @@ import {
   sanitizeCargoPartnerInput,
   resolveAllowedCorsOrigin,
   checkRateLimit,
+  findServerDuplicateActiveTrip,
   DEFAULT_FIREBASE_PROJECT_ID,
 } from './security.ts';
 import {
@@ -523,5 +524,61 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
   );
   assert.equal(updatedWithLongUrl.partner?.logoUrl, longHttpsUrl);
 });
+
+test('findServerDuplicateActiveTrip prevents duplicate active posts by the same user on server', () => {
+  const refDate = new Date(2026, 10, 13);
+  const existing = sanitizeTripInput(
+    {
+      id: 'trip-server-1',
+      departureCity: 'Bangkok',
+      arrivalCity: 'Yangon',
+      lastDropOffDate: '2026-12-10',
+      checkOutDate: '2026-12-12',
+      weightAvailableKg: 10,
+      announcement: 'Original post',
+    },
+    { uid: 'user-1', email: 'u1@example.com', emailVerified: true }
+  ).trip!;
+
+  const duplicateAttempt = sanitizeTripInput(
+    {
+      id: 'trip-server-2',
+      departureCity: '  bangkok ',
+      arrivalCity: 'YANGON',
+      lastDropOffDate: '2026-12-10',
+      checkOutDate: '2026-12-12',
+      weightAvailableKg: 12,
+      announcement: 'Accidental repeat post',
+    },
+    { uid: 'user-1', email: 'u1@example.com', emailVerified: true }
+  ).trip!;
+
+  const differentUserAttempt = sanitizeTripInput(
+    {
+      id: 'trip-server-3',
+      departureCity: 'Bangkok',
+      arrivalCity: 'Yangon',
+      lastDropOffDate: '2026-12-10',
+      checkOutDate: '2026-12-12',
+      weightAvailableKg: 10,
+      announcement: 'Other traveler',
+    },
+    { uid: 'user-2', email: 'u2@example.com', emailVerified: true }
+  ).trip!;
+
+  assert.equal(
+    findServerDuplicateActiveTrip([existing], duplicateAttempt, refDate)?.id,
+    'trip-server-1'
+  );
+  assert.equal(
+    findServerDuplicateActiveTrip([existing], differentUserAttempt, refDate),
+    null
+  );
+  assert.equal(
+    findServerDuplicateActiveTrip([{ ...existing, status: 'fully_booked' }], duplicateAttempt, refDate),
+    null
+  );
+});
+
 
 

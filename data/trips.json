@@ -1,5 +1,164 @@
 [
   {
+    "id": "trip-1796033040697-hzmk8",
+    "userId": "kJyz00CKlOZD1GldewGtQsjVvYs2",
+    "departureCity": "Singapore",
+    "departureCountry": "Global",
+    "arrivalCity": "Mandalay",
+    "arrivalCountry": "Global",
+    "departureDate": "2026-12-15",
+    "arrivalDate": "2026-12-18",
+    "lastDropOffDate": "2026-12-15",
+    "checkOutDate": "2026-12-18",
+    "weightCapacityKg": 12,
+    "weightAvailableKg": 12,
+    "serviceFeeType": "free",
+    "feeDescription": "Free peer-to-peer baggage carrier",
+    "announcement": "First original post",
+    "dropOffLocationNote": "",
+    "pickUpLocationNote": "",
+    "acceptedItems": [],
+    "prohibitedItems": [
+      "Illegal items or narcotics",
+      "Batteries & hazardous chemicals",
+      "Uninspected sealed packages",
+      "Restricted commercial goods"
+    ],
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "phone": "+65 8111 2222",
+      "preferred": "whatsapp"
+    },
+    "traveler": {
+      "name": "PW Dup Tester",
+      "avatarUrl": "https://api.dicebear.com/7.x/avataaars/svg?seed=kJyz00CKlOZD1GldewGtQsjVvYs2",
+      "rating": 5,
+      "reviewCount": 0,
+      "tripsCompleted": 0,
+      "isVerified": false,
+      "isGoogleVerified": false,
+      "authProvider": "password",
+      "createdAt": "Mon, 30 Nov 2026 10:03:57 GMT",
+      "memberSince": "Nov 30, 2026",
+      "bio": "Community traveler sharing extra baggage allowance.",
+      "languages": [
+        "English",
+        "Myanmar"
+      ]
+    },
+    "createdAt": "2026-11-30T10:04:00.697Z",
+    "status": "active"
+  },
+  {
+    "id": "trip-1796032981889-3yuwj",
+    "userId": "9JB8thkFtOhWYoIoKLspqm1DUkw2",
+    "departureCity": "Singapore",
+    "departureCountry": "Global",
+    "arrivalCity": "Mandalay",
+    "arrivalCountry": "Global",
+    "departureDate": "2026-12-15",
+    "arrivalDate": "2026-12-18",
+    "lastDropOffDate": "2026-12-15",
+    "checkOutDate": "2026-12-18",
+    "weightCapacityKg": 12,
+    "weightAvailableKg": 12,
+    "serviceFeeType": "free",
+    "feeDescription": "Free peer-to-peer baggage carrier",
+    "announcement": "First original post",
+    "dropOffLocationNote": "",
+    "pickUpLocationNote": "",
+    "acceptedItems": [],
+    "prohibitedItems": [
+      "Illegal items or narcotics",
+      "Batteries & hazardous chemicals",
+      "Uninspected sealed packages",
+      "Restricted commercial goods"
+    ],
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "phone": "+65 8111 2222",
+      "preferred": "whatsapp"
+    },
+    "traveler": {
+      "name": "PW Dup Tester",
+      "avatarUrl": "https://api.dicebear.com/7.x/avataaars/svg?seed=9JB8thkFtOhWYoIoKLspqm1DUkw2",
+      "rating": 5,
+      "reviewCount": 0,
+      "tripsCompleted": 0,
+      "isVerified": false,
+      "isGoogleVerified": false,
+      "authProvider": "password",
+      "createdAt": "Mon, 30 Nov 2026 10:02:58 GMT",
+      "memberSince": "Nov 30, 2026",
+      "bio": "Community traveler sharing extra baggage allowance.",
+      "languages": [
+        "English",
+        "Myanmar"
+      ]
+    },
+    "createdAt": "2026-11-30T10:03:01.889Z",
+    "status": "active"
+  },
+  {
+    "id": "trip-1796032924249-8pmx3",
+    "userId": "fbz161HhMGNFAFzZtrLmTbZt5Sl1",
+    "departureCity": "Singapore",
+    "departureCountry": "Global",
+    "arrivalCity": "Mandalay",
+    "arrivalCountry": "Global",
+    "departureDate": "2026-12-15",
+    "arrivalDate": "2026-12-18",
+    "lastDropOffDate": "2026-12-15",
+    "checkOutDate": "2026-12-18",
+    "weightCapacityKg": 12,
+    "weightAvailableKg": 12,
+    "serviceFeeType": "free",
+    "feeDescription": "Free peer-to-peer baggage carrier",
+    "announcement": "First original post",
+    "dropOffLocationNote": "",
+    "pickUpLocationNote": "",
+    "acceptedItems": [],
+    "prohibitedItems": [
+      "Illegal items or narcotics",
+      "Batteries & hazardous chemicals",
+      "Uninspected sealed packages",
+      "Restricted commercial goods"
+    ],
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "phone": "+65 8111 2222",
+      "preferred": "whatsapp"
+    },
+    "traveler": {
+      "name": "PW Dup Tester",
+      "avatarUrl": "https://api.dicebear.com/7.x/avataaars/svg?seed=fbz161HhMGNFAFzZtrLmTbZt5Sl1",
+      "rating": 5,
+      "reviewCount": 0,
+      "tripsCompleted": 0,
+      "isVerified": false,
+      "isGoogleVerified": false,
+      "authProvider": "password",
+      "createdAt": "Mon, 30 Nov 2026 10:02:00 GMT",
+      "memberSince": "Nov 30, 2026",
+      "bio": "Community traveler sharing extra baggage allowance.",
+      "languages": [
+        "English",
+        "Myanmar"
+      ]
+    },
+    "createdAt": "2026-11-30T10:02:04.249Z",
+    "status": "active"
+  },
+  {
     "id": "trip-1796029911502-9c9gw",
     "userId": "cS9hzZmyURRV1TaobX5dqP4ReLB3",
     "departureCity": "Bangkok",

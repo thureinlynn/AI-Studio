@@ -3,8 +3,15 @@ import { useTrips } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
 import { TripCard } from './TripCard';
 import { AdsterraAdCard } from './AdsterraAdCard';
-import { filterAndSortTrips } from '../utils/tripUtils';
-import { filterMatchingCargoPartners } from '../utils/partnerUtils';
+import { deduplicateActiveTrips, filterAndSortTrips } from '../utils/tripUtils';
+import {
+  buildPartnerMatchGroupKey,
+  filterMatchingCargoPartners,
+  getLastSearchLeadPartnerId,
+  isContinuingSearchQuery,
+  randomizeCargoPartnersAlternately,
+  setLastSearchLeadPartnerId,
+} from '../utils/partnerUtils';
 import {
   buildCustomFeedAdsWithPartners,
   buildFeedWithAds,
@@ -43,16 +50,93 @@ export const TripList: React.FC = () => {
     filters.dateFrom
   );
 
-  // Perform search filtering across the entire trips dataset in memory
+  // Collapse any accidental duplicate active trips (same traveler, route, and dates)
+  const uniqueTrips = useMemo(() => {
+    return deduplicateActiveTrips(allTrips);
+  }, [allTrips]);
+
+  // Perform search filtering across the deduplicated trips dataset in memory
   const filteredTrips = useMemo(() => {
-    return filterAndSortTrips(allTrips, filters);
-  }, [allTrips, filters]);
+    return filterAndSortTrips(uniqueTrips, filters);
+  }, [uniqueTrips, filters]);
 
   // Match active Cargo Partners when country/city/keyword search filters are active
-  const matchingPartnerAds = useMemo(() => {
+  const matchingPartners = useMemo(() => {
     if (!hasLocationOrQueryFilter) return [];
-    return filterMatchingCargoPartners(cargoPartners, filters).map(cargoPartnerToCustomFeedAd);
-  }, [hasLocationOrQueryFilter, cargoPartners, filters]);
+    return filterMatchingCargoPartners(cargoPartners, {
+      query: filters.query,
+      departureCity: filters.departureCity,
+      arrivalCity: filters.arrivalCity,
+    });
+  }, [hasLocationOrQueryFilter, cargoPartners, filters.query, filters.departureCity, filters.arrivalCity]);
+
+  const searchPartnerOrderRef = useRef<{
+    query: string;
+    dep: string;
+    arr: string;
+    groupKey: string;
+    orderedIds: string[];
+  } | null>(null);
+
+  const orderedMatchingPartners = useMemo(() => {
+    if (!hasLocationOrQueryFilter || matchingPartners.length === 0) {
+      searchPartnerOrderRef.current = null;
+      return [];
+    }
+
+    const normQuery = (filters.query || '').trim().toLowerCase();
+    const normDep = (filters.departureCity || '').trim().toLowerCase();
+    const normArr = (filters.arrivalCity || '').trim().toLowerCase();
+    const groupKey = buildPartnerMatchGroupKey(matchingPartners);
+    const prev = searchPartnerOrderRef.current;
+
+    const isSameSearchSession =
+      prev !== null &&
+      prev.dep === normDep &&
+      prev.arr === normArr &&
+      prev.groupKey === groupKey &&
+      (prev.query === normQuery || isContinuingSearchQuery(prev.query, normQuery));
+
+    let ordered = matchingPartners;
+    if (isSameSearchSession && prev) {
+      const byId = new Map(matchingPartners.map((p) => [p.id, p]));
+      const preserved = prev.orderedIds
+        .map((id) => byId.get(id))
+        .filter((p): p is (typeof matchingPartners)[number] => Boolean(p));
+
+      ordered =
+        preserved.length === matchingPartners.length
+          ? preserved
+          : randomizeCargoPartnersAlternately(matchingPartners, {
+              lastFirstPartnerId: getLastSearchLeadPartnerId(groupKey),
+            });
+    } else {
+      ordered = randomizeCargoPartnersAlternately(matchingPartners, {
+        lastFirstPartnerId: getLastSearchLeadPartnerId(groupKey),
+      });
+    }
+
+    searchPartnerOrderRef.current = {
+      query: normQuery,
+      dep: normDep,
+      arr: normArr,
+      groupKey,
+      orderedIds: ordered.map((p) => p.id),
+    };
+
+    return ordered;
+  }, [hasLocationOrQueryFilter, matchingPartners, filters.query, filters.departureCity, filters.arrivalCity]);
+
+  useEffect(() => {
+    if (orderedMatchingPartners.length >= 2) {
+      const groupKey = buildPartnerMatchGroupKey(orderedMatchingPartners);
+      setLastSearchLeadPartnerId(orderedMatchingPartners[0].id, groupKey);
+    }
+  }, [orderedMatchingPartners]);
+
+  const matchingPartnerAds = useMemo(() => {
+    return orderedMatchingPartners.map(cargoPartnerToCustomFeedAd);
+  }, [orderedMatchingPartners]);
 
   // Reset displayedCount when search inputs change
   useEffect(() => {

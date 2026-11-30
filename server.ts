@@ -43,6 +43,7 @@ import {
   applyCorsHeaders,
   applySecurityHeaders,
   checkRateLimit,
+  findServerDuplicateActiveTrip,
 } from './server/security.ts';
 import { hashAdminPassword, verifyAdminPassword, issueAdminSessionToken } from './server/adminAuth.ts';
 import { generateSitemapXml, SITE_URL } from './src/utils/seoUtils.ts';
@@ -287,6 +288,14 @@ async function startServer() {
       const existing = await getTripById(trip.id);
       if (existing && !isTripOwner(existing, authUser.uid) && !isAdmin) {
         return res.status(403).json({ error: 'Forbidden: you do not own this trip' });
+      }
+
+      if (!existing && trip.status === 'active') {
+        const allTrips = await getAllTrips();
+        const duplicate = findServerDuplicateActiveTrip(allTrips, trip);
+        if (duplicate) {
+          return res.status(200).json(duplicate);
+        }
       }
 
       if (existing && isAdmin) {

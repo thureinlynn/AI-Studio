@@ -11,6 +11,7 @@ import {
   buildCompletedTripsCountMap,
   getCompletedTripsCount,
   areTripListsEquivalent,
+  findDuplicateActiveTrip,
 } from '../utils/tripUtils';
 import { getCachedAccountDate, normalizeAvatarUrl } from '../utils/userUtils';
 import { isTransientFirestoreError } from '../utils/firebaseUtils';
@@ -151,6 +152,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return INITIAL_TRIPS;
   });
+  const tripsRef = useRef<TripPost[]>(trips);
+  tripsRef.current = trips;
 
   const serverPartnersRef = useRef<CargoPartner[]>([]);
   const firestorePartnersRef = useRef<CargoPartner[]>([]);
@@ -591,6 +594,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const closeCalculatorModal = useCallback(() => setIsCalculatorModalOpen(false), []);
 
   const addNewTrip = useCallback((tripData: Omit<TripPost, 'id' | 'createdAt' | 'status'>): TripPost => {
+    const existingDuplicate = findDuplicateActiveTrip(tripsRef.current, tripData);
+    if (existingDuplicate) {
+      return existingDuplicate;
+    }
+
     const newTrip: TripPost = {
       ...tripData,
       id: `trip-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -598,7 +606,12 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       status: 'active',
     };
 
-    setTrips((prev) => [newTrip, ...prev.filter((t) => t.id !== newTrip.id)]);
+    tripsRef.current = [newTrip, ...tripsRef.current.filter((t) => t.id !== newTrip.id)];
+    setTrips((prev) => {
+      const prevDup = findDuplicateActiveTrip(prev, newTrip);
+      if (prevDup) return prev;
+      return [newTrip, ...prev.filter((t) => t.id !== newTrip.id)];
+    });
 
     trackConversion('create_trip', {
       from: newTrip.departureCity,
@@ -618,13 +631,27 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     getAuthHeaders()
-      .then((headers) => {
+      .then(async (headers) => {
         if (!headers.Authorization) return;
-        return fetch('/api/trips', {
+        const res = await fetch('/api/trips', {
           method: 'POST',
           headers,
           body: JSON.stringify(newTrip),
         });
+        if (!res.ok) return;
+        const saved: TripPost = await res.json();
+        if (saved?.id && saved.id !== newTrip.id) {
+          // Server found an existing duplicate trip and kept only one; remove our optimistic duplicate
+          tripsRef.current = tripsRef.current.filter((t) => t.id !== newTrip.id);
+          setTrips((prev) => {
+            const withoutOptimistic = prev.filter((t) => t.id !== newTrip.id);
+            const hasSaved = withoutOptimistic.some((t) => t.id === saved.id);
+            return hasSaved ? withoutOptimistic : [saved, ...withoutOptimistic];
+          });
+          if (auth.currentUser) {
+            deleteDoc(doc(db, 'trips', newTrip.id)).catch(() => {});
+          }
+        }
       })
       .catch((err) => console.error('Failed to persist trip to server:', err));
 

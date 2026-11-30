@@ -13,6 +13,9 @@ import {
   getCompletedTripsCount,
   countCompletedTripsForTraveler,
   areTripListsEquivalent,
+  buildTripDuplicateSignature,
+  findDuplicateActiveTrip,
+  deduplicateActiveTrips,
 } from './tripUtils';
 import { safeJsonLdStringify, escapeXml } from './seoUtils';
 import type { TripPost } from '../types/trip';
@@ -208,4 +211,113 @@ test('areTripListsEquivalent detects matching and modified trip arrays accuratel
   assert.equal(areTripListsEquivalent([tripA], [tripC]), false);
   assert.equal(areTripListsEquivalent([tripA], []), false);
 });
+
+test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user duplicates while preserving distinct trips', () => {
+  const refDate = new Date(2026, 10, 13);
+  const baseTrip: TripPost = {
+    id: 'trip-1',
+    userId: 'user-a',
+    traveler: {
+      name: 'Traveler A',
+      avatarUrl: '',
+      bio: '',
+      isVerified: false,
+      rating: 5,
+      reviewCount: 0,
+      memberSince: '2026',
+      tripsCompleted: 0,
+      languages: ['English'],
+    },
+    departureCity: 'Bangkok',
+    departureCountry: 'Thailand',
+    arrivalCity: 'Yangon',
+    arrivalCountry: 'Myanmar',
+    departureDate: '2026-12-10',
+    arrivalDate: '2026-12-12',
+    lastDropOffDate: '2026-12-10',
+    checkOutDate: '2026-12-12',
+    dropOffLocationNote: '',
+    pickUpLocationNote: '',
+    weightAvailableKg: 10,
+    weightCapacityKg: 10,
+    serviceFeeType: 'free',
+    announcement: 'First post',
+    acceptedItems: [],
+    prohibitedItems: [],
+    contacts: { whatsapp: '+66123456', viber: '', telegram: '', preferred: 'whatsapp' },
+    createdAt: '2026-11-20T10:00:00.000Z',
+    status: 'active',
+  };
+
+  const duplicateLater: TripPost = {
+    ...baseTrip,
+    id: 'trip-2',
+    departureCity: '  bangkok  ',
+    arrivalCity: 'YANGON',
+    announcement: 'Accidental double post',
+    createdAt: '2026-11-20T10:01:00.000Z',
+    updatedAt: '2026-11-20T10:05:00.000Z',
+  };
+
+  const bookedSameRoute: TripPost = {
+    ...baseTrip,
+    id: 'trip-booked',
+    status: 'fully_booked',
+  };
+
+  const otherUserSameRoute: TripPost = {
+    ...baseTrip,
+    id: 'trip-other-user',
+    userId: 'user-b',
+  };
+
+  const sameUserDifferentDates: TripPost = {
+    ...baseTrip,
+    id: 'trip-diff-date',
+    lastDropOffDate: '2026-12-20',
+    checkOutDate: '2026-12-22',
+  };
+
+  assert.equal(
+    buildTripDuplicateSignature(baseTrip),
+    buildTripDuplicateSignature(duplicateLater)
+  );
+
+  // Detects same-user active trip regardless of city casing/spacing
+  const found = findDuplicateActiveTrip(
+    [baseTrip, otherUserSameRoute, sameUserDifferentDates],
+    {
+      userId: 'user-a',
+      departureCity: '  bangkok ',
+      arrivalCity: 'YANGON',
+      lastDropOffDate: '2026-12-10',
+      checkOutDate: '2026-12-12',
+    },
+    { referenceDate: refDate }
+  );
+  assert.equal(found?.id, 'trip-1');
+
+  // Excludes own ID when editing
+  assert.equal(
+    findDuplicateActiveTrip([baseTrip], baseTrip, { excludeTripId: 'trip-1', referenceDate: refDate }),
+    null
+  );
+
+  // Ignores fully_booked / expired listings and different users/dates
+  assert.equal(
+    findDuplicateActiveTrip([bookedSameRoute, otherUserSameRoute, sameUserDifferentDates], baseTrip, { referenceDate: refDate }),
+    null
+  );
+
+  // Deduplication collapses user-a duplicate (keeping newest updatedAt: trip-2) and keeps distinct trips
+  const deduped = deduplicateActiveTrips(
+    [baseTrip, duplicateLater, bookedSameRoute, otherUserSameRoute, sameUserDifferentDates],
+    refDate
+  );
+  assert.deepEqual(
+    deduped.map((t) => t.id),
+    ['trip-2', 'trip-booked', 'trip-other-user', 'trip-diff-date']
+  );
+});
+
 

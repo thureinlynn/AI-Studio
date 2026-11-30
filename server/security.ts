@@ -1057,3 +1057,58 @@ export function checkRateLimit(
   existing.count += 1;
   return true;
 }
+
+function normalizeServerLocationToken(value?: string): string {
+  return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function isServerTripExpired(trip: TripPost, now: Date = new Date()): boolean {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const dateStr = trip.lastDropOffDate || trip.checkOutDate || trip.arrivalDate || trip.departureDate || '';
+  if (!dateStr) return false;
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime() < today.getTime();
+  }
+  const parsed = new Date(dateStr);
+  if (isNaN(parsed.getTime())) return false;
+  parsed.setHours(0, 0, 0, 0);
+  return parsed.getTime() < today.getTime();
+}
+
+/**
+ * Checks if the traveler already has an active, non-expired trip with the same
+ * route and dates so server POST /api/trips prevents duplicate postings.
+ */
+export function findServerDuplicateActiveTrip(
+  existingTrips: readonly TripPost[],
+  candidate: TripPost,
+  referenceDate?: Date
+): TripPost | null {
+  if (!Array.isArray(existingTrips) || candidate.status !== 'active') return null;
+  const userId = (candidate.userId || '').trim();
+  const dep = normalizeServerLocationToken(candidate.departureCity);
+  const arr = normalizeServerLocationToken(candidate.arrivalCity);
+  const dropOff = (candidate.lastDropOffDate || '').trim();
+  const checkOut = (candidate.checkOutDate || '').trim();
+  if (!userId || !dep || !arr || !dropOff || !checkOut) return null;
+
+  for (const trip of existingTrips) {
+    if (!trip || trip.id === candidate.id || trip.status !== 'active') continue;
+    if (isServerTripExpired(trip, referenceDate)) continue;
+    if (
+      (trip.userId || '').trim() === userId &&
+      normalizeServerLocationToken(trip.departureCity) === dep &&
+      normalizeServerLocationToken(trip.arrivalCity) === arr &&
+      (trip.lastDropOffDate || '').trim() === dropOff &&
+      (trip.checkOutDate || '').trim() === checkOut
+    ) {
+      return trip;
+    }
+  }
+  return null;
+}
+

@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { CARGO_PARTNERS } from '../data/cargoPartners';
 import {
   arePartnerListsEquivalent,
+  buildPartnerMatchGroupKey,
   ensureUniquePartnerId,
   filterMatchingCargoPartners,
+  isContinuingSearchQuery,
   mergeCargoPartnerLists,
+  randomizeCargoPartnersAlternately,
 } from './partnerUtils';
 
 test('mergeCargoPartnerLists preserves built-in Khint Power with all original data when Firestore only contains a newly created partner', () => {
@@ -174,3 +177,87 @@ test('filterMatchingCargoPartners matches countries, aliases, city routes, and e
     []
   );
 });
+
+test('randomizeCargoPartnersAlternately shuffles fairly and alternates first partner across searches', () => {
+  const p1 = { ...CARGO_PARTNERS[0], id: 'khint-power', name: 'Khint Power' };
+  const p2 = { ...CARGO_PARTNERS[0], id: 'hello-air-cargo', name: 'Hello Air Cargo' };
+  const p3 = { ...CARGO_PARTNERS[0], id: 'delta-express', name: 'Delta Express' };
+
+  // Empty and single-item edge cases
+  assert.deepEqual(randomizeCargoPartnersAlternately([]), []);
+  assert.deepEqual(
+    randomizeCargoPartnersAlternately([p1]).map((p) => p.id),
+    ['khint-power']
+  );
+
+  // Does not mutate input array and preserves all items
+  const input = [p1, p2, p3];
+  const snapshotIds = input.map((p) => p.id);
+  const seqA = [0.1, 0.2, 0.3];
+  let idxA = 0;
+  const runA = randomizeCargoPartnersAlternately(input, {
+    rng: () => seqA[idxA++ % seqA.length],
+  });
+  assert.deepEqual(
+    input.map((p) => p.id),
+    snapshotIds
+  );
+  assert.deepEqual(runA.map((p) => p.id).sort(), ['delta-express', 'hello-air-cargo', 'khint-power']);
+
+  // Different RNG values produce different orders (not stuck on createdAt/input order)
+  const runB = randomizeCargoPartnersAlternately(input, { rng: () => 0.99 });
+  assert.deepEqual(
+    runB.map((p) => p.id),
+    ['khint-power', 'hello-air-cargo', 'delta-express']
+  );
+
+  // Even if shuffle puts lastFirstPartnerId first, alternation swaps slot 0 to another partner
+  const forcedSameLead = randomizeCargoPartnersAlternately(input, {
+    rng: () => 0.99,
+    lastFirstPartnerId: 'KHINT-POWER',
+  });
+  assert.notEqual(forcedSameLead[0].id, 'khint-power');
+  assert.deepEqual(
+    forcedSameLead.map((p) => p.id).sort(),
+    ['delta-express', 'hello-air-cargo', 'khint-power']
+  );
+
+  // Two-partner alternation across repeated searches guarantees A <-> B flipping
+  const twoPartners = [p1, p2];
+  const firstSearch = randomizeCargoPartnersAlternately(twoPartners, {
+    rng: () => 0.99, // would leave p1 first
+    lastFirstPartnerId: null,
+  });
+  assert.equal(firstSearch[0].id, 'khint-power');
+
+  const secondSearch = randomizeCargoPartnersAlternately(twoPartners, {
+    rng: () => 0.99, // would leave p1 first again, but alternates away from khint-power
+    lastFirstPartnerId: firstSearch[0].id,
+  });
+  assert.deepEqual(
+    secondSearch.map((p) => p.id),
+    ['hello-air-cargo', 'khint-power']
+  );
+
+  const thirdSearch = randomizeCargoPartnersAlternately(twoPartners, {
+    rng: () => 0.0, // would leave p2 first, but alternates away from hello-air-cargo
+    lastFirstPartnerId: secondSearch[0].id,
+  });
+  assert.deepEqual(
+    thirdSearch.map((p) => p.id),
+    ['khint-power', 'hello-air-cargo']
+  );
+});
+
+test('buildPartnerMatchGroupKey and isContinuingSearchQuery handle key normalization cleanly', () => {
+  assert.equal(
+    buildPartnerMatchGroupKey([{ id: 'Khint-Power' }, { id: 'hello-air-cargo' }]),
+    'hello-air-cargo|khint-power'
+  );
+  assert.equal(isContinuingSearchQuery('', 'Myanmar'), false);
+  assert.equal(isContinuingSearchQuery('Myanmar', ''), false);
+  assert.equal(isContinuingSearchQuery('Myan', 'Myanmar'), true);
+  assert.equal(isContinuingSearchQuery('Myanmar', 'Myan'), true);
+  assert.equal(isContinuingSearchQuery('Myanmar', 'Singapore'), false);
+});
+

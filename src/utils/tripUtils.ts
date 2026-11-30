@@ -551,4 +551,112 @@ export function countCompletedTripsForTraveler(
   }).length;
 }
 
+function normalizeTripLocationToken(value?: string): string {
+  return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Builds a canonical duplicate key for an owner's active trip on a specific route & dates.
+ * Ensures the same user cannot accidentally post duplicate active listings for the same trip,
+ * while still allowing different travelers on the same route/dates or different travel dates.
+ */
+export function buildTripDuplicateSignature(
+  trip: Partial<Pick<TripPost, 'userId' | 'departureCity' | 'arrivalCity' | 'lastDropOffDate' | 'checkOutDate'>>
+): string {
+  const userId = (trip.userId || '').trim();
+  const dep = normalizeTripLocationToken(trip.departureCity);
+  const arr = normalizeTripLocationToken(trip.arrivalCity);
+  const dropOff = (trip.lastDropOffDate || '').trim();
+  const checkOut = (trip.checkOutDate || '').trim();
+  if (!userId || !dep || !arr || !dropOff || !checkOut) {
+    return '';
+  }
+  return `${userId}|${dep}|${arr}|${dropOff}|${checkOut}`;
+}
+
+function isActiveNonExpiredTrip(trip?: TripPost | null, referenceDate?: Date): boolean {
+  if (!trip || trip.status !== 'active') return false;
+  return !isDropOffDatePassed(trip.lastDropOffDate, referenceDate) && !isTripExpired(trip, referenceDate);
+}
+
+/**
+ * Returns an existing active, non-expired trip by the same traveler with the same
+ * departure city, arrival city, drop-off date, and delivery date.
+ */
+export function findDuplicateActiveTrip(
+  trips: readonly TripPost[],
+  candidate: Partial<Pick<TripPost, 'userId' | 'departureCity' | 'arrivalCity' | 'lastDropOffDate' | 'checkOutDate'>>,
+  options: { excludeTripId?: string; referenceDate?: Date } = {}
+): TripPost | null {
+  if (!Array.isArray(trips) || trips.length === 0) return null;
+  const sig = buildTripDuplicateSignature(candidate);
+  if (!sig) return null;
+
+  for (const trip of trips) {
+    if (!trip || (options.excludeTripId && trip.id === options.excludeTripId)) {
+      continue;
+    }
+    if (!isActiveNonExpiredTrip(trip, options.referenceDate)) {
+      continue;
+    }
+    if (buildTripDuplicateSignature(trip) === sig) {
+      return trip;
+    }
+  }
+  return null;
+}
+
+function getTripTimestamp(trip: TripPost): number {
+  const raw = trip.updatedAt || trip.createdAt || '';
+  const ts = raw ? new Date(raw).getTime() : 0;
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+/**
+ * Collapses accidental duplicate active listings (same traveler, route, and dates)
+ * keeping the most recently updated entry, while preserving all completed/booked/distinct trips.
+ */
+export function deduplicateActiveTrips(
+  trips: readonly TripPost[],
+  referenceDate?: Date
+): TripPost[] {
+  if (!Array.isArray(trips) || trips.length === 0) return [];
+
+  const winnerBySig = new Map<string, TripPost>();
+  for (const trip of trips) {
+    if (!trip || !isActiveNonExpiredTrip(trip, referenceDate)) continue;
+    const sig = buildTripDuplicateSignature(trip);
+    if (!sig) continue;
+    const existing = winnerBySig.get(sig);
+    if (!existing || getTripTimestamp(trip) > getTripTimestamp(existing)) {
+      winnerBySig.set(sig, trip);
+    }
+  }
+
+  const seenSigs = new Set<string>();
+  const result: TripPost[] = [];
+  for (const trip of trips) {
+    if (!trip) continue;
+    if (!isActiveNonExpiredTrip(trip, referenceDate)) {
+      result.push(trip);
+      continue;
+    }
+    const sig = buildTripDuplicateSignature(trip);
+    if (!sig) {
+      result.push(trip);
+      continue;
+    }
+    if (seenSigs.has(sig)) {
+      continue;
+    }
+    const winner = winnerBySig.get(sig);
+    if (winner && winner.id === trip.id) {
+      seenSigs.add(sig);
+      result.push(trip);
+    }
+  }
+  return result;
+}
+
+
 
