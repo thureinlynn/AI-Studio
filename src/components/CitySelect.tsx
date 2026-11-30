@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { ChevronDown, Search, Check, X, MapPin } from 'lucide-react';
-import { POPULAR_CITIES, CityOption, filterCities } from '../data/cities';
+import { ChevronDown, Search, Check, X, MapPin, Plus } from 'lucide-react';
+import { CityOption, filterCities, getCustomCityCandidate } from '../data/cities';
 
 interface CitySelectProps {
   value: string;
@@ -26,6 +26,8 @@ export const CitySelect: React.FC<CitySelectProps> = ({
 
   const filteredOptions = useMemo(() => filterCities(searchQuery), [searchQuery]);
 
+  const customCityCandidate = useMemo(() => getCustomCityCandidate(searchQuery), [searchQuery]);
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -49,16 +51,28 @@ export const CitySelect: React.FC<CitySelectProps> = ({
     };
   }, [isOpen]);
 
-  useEffect(() => {
-    if (isOpen) {
-      setSearchQuery('');
-      setTimeout(() => searchInputRef.current?.focus(), 10);
-    }
-  }, [isOpen]);
-
   const handleSelect = (cityOpt: CityOption) => {
     onChange(cityOpt.city, cityOpt.country);
+    setSearchQuery('');
     setIsOpen(false);
+  };
+
+  const handleApplyCustomCity = (cityName: string) => {
+    const trimmed = cityName.trim();
+    if (!trimmed) return;
+    onChange(trimmed);
+    setSearchQuery('');
+    setIsOpen(false);
+  };
+
+  const handleToggleDropdown = () => {
+    if (isOpen) {
+      setIsOpen(false);
+    } else {
+      setSearchQuery('');
+      setIsOpen(true);
+      setTimeout(() => searchInputRef.current?.focus(), 10);
+    }
   };
 
   return (
@@ -69,8 +83,28 @@ export const CitySelect: React.FC<CitySelectProps> = ({
           type="text"
           required={required}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onFocus={() => setIsOpen(true)}
+          onChange={(e) => {
+            const nextVal = e.target.value;
+            onChange(nextVal);
+            setSearchQuery(nextVal);
+            if (!isOpen) setIsOpen(true);
+          }}
+          onFocus={() => {
+            setSearchQuery(value);
+            setIsOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && isOpen) {
+              e.preventDefault();
+              if (filteredOptions.length === 1 && !customCityCandidate) {
+                handleSelect(filteredOptions[0]);
+              } else if (customCityCandidate) {
+                handleApplyCustomCity(customCityCandidate);
+              } else {
+                setIsOpen(false);
+              }
+            }
+          }}
           placeholder={placeholder}
           aria-label={ariaLabel || placeholder}
           className="w-full pl-3.5 pr-16 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition-all"
@@ -80,7 +114,10 @@ export const CitySelect: React.FC<CitySelectProps> = ({
           {value && (
             <button
               type="button"
-              onClick={() => onChange('')}
+              onClick={() => {
+                onChange('');
+                setSearchQuery('');
+              }}
               className="p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors cursor-pointer"
               aria-label="Clear city"
             >
@@ -89,7 +126,7 @@ export const CitySelect: React.FC<CitySelectProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setIsOpen((prev) => !prev)}
+            onClick={handleToggleDropdown}
             className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
             aria-label="Toggle city dropdown"
           >
@@ -105,22 +142,52 @@ export const CitySelect: React.FC<CitySelectProps> = ({
         >
           <div className="p-2 border-b border-slate-100 dark:border-slate-800">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search city or airport..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (filteredOptions.length === 1 && !customCityCandidate) {
+                      handleSelect(filteredOptions[0]);
+                    } else if (customCityCandidate) {
+                      handleApplyCustomCity(customCityCandidate);
+                    } else if (filteredOptions.length > 0) {
+                      handleSelect(filteredOptions[0]);
+                    }
+                  }
+                }}
+                placeholder="Search city, airport, or type custom..."
                 className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-500"
               />
             </div>
           </div>
 
           <div className="max-h-56 overflow-y-auto p-1 space-y-0.5">
-            {filteredOptions.length === 0 ? (
+            {customCityCandidate && (
+              <button
+                type="button"
+                role="option"
+                aria-selected={value.trim().toLowerCase() === customCityCandidate.toLowerCase()}
+                onClick={() => handleApplyCustomCity(customCityCandidate)}
+                className="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 text-left cursor-pointer transition-colors bg-blue-50/80 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-950/70 font-semibold border border-blue-200/70 dark:border-blue-800/50 mb-1"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Use &ldquo;{customCityCandidate}&rdquo;</span>
+                </span>
+                <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/80 text-blue-600 dark:text-blue-300 shrink-0">
+                  Custom city
+                </span>
+              </button>
+            )}
+
+            {filteredOptions.length === 0 && !customCityCandidate ? (
               <div className="px-3 py-4 text-center text-xs text-slate-400 dark:text-slate-500">
-                Type custom city name above
+                Type a city name or airport code
               </div>
             ) : (
               filteredOptions.map((cityOpt) => {
@@ -161,3 +228,4 @@ export const CitySelect: React.FC<CitySelectProps> = ({
     </div>
   );
 };
+
