@@ -11,6 +11,7 @@ import {
   formatTelegramUrl,
   formatFacebookUrl,
   formatViberUrl,
+  formatTelUrl,
 } from '../utils/tripUtils';
 import { useTravelerAccountDate, normalizeAvatarUrl, handleAvatarImageError, isGoogleVerifiedUser } from '../utils/userUtils';
 import { GoogleVerifiedBadge } from './GoogleVerifiedBadge';
@@ -22,6 +23,7 @@ import {
   ArrowRight,
   MessageCircle,
   Send,
+  Phone,
   PhoneCall,
   Facebook,
   ExternalLink,
@@ -85,10 +87,11 @@ export const PublicProfileModal: React.FC = () => {
   });
 
   const contacts = publicProfileTraveler.contacts || {};
-  const waUrl = formatWhatsAppUrl(contacts.whatsapp);
-  const tgUrl = formatTelegramUrl(contacts.telegram);
+  const waUrl = formatWhatsAppUrl(contacts.whatsapp || '');
+  const tgUrl = formatTelegramUrl(contacts.telegram || '');
   const fbUrl = formatFacebookUrl(contacts.facebook);
-  const viberUrl = formatViberUrl(contacts.viber);
+  const viberUrl = formatViberUrl(contacts.viber || '');
+  const telUrl = formatTelUrl(contacts.phone || '');
 
   const isOwnProfile = Boolean(user && publicProfileTraveler.userId && user.id === publicProfileTraveler.userId);
   const isGoogleVerified = isGoogleVerifiedUser(
@@ -163,7 +166,7 @@ export const PublicProfileModal: React.FC = () => {
             )}
 
             {/* Direct Contact Channels */}
-            {(waUrl || tgUrl || fbUrl || viberUrl) && (
+            {(waUrl || tgUrl || fbUrl || viberUrl || telUrl) && (
               <div className="pt-2 border-t border-slate-200/60 dark:border-slate-700/60 space-y-2">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
                   {t('detailDirectContactTitle')}
@@ -210,6 +213,15 @@ export const PublicProfileModal: React.FC = () => {
                     >
                       <PhoneCall className="w-3.5 h-3.5" />
                       <span>Viber</span>
+                    </a>
+                  )}
+                  {telUrl && (
+                    <a
+                      href={telUrl}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Phone</span>
                     </a>
                   )}
                 </div>

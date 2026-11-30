@@ -13,6 +13,7 @@ import {
   LogOut,
   MessageCircle,
   Send,
+  Phone,
   PhoneCall,
   Facebook,
   Luggage,
@@ -58,6 +59,7 @@ export const AuthModal: React.FC = () => {
   const [viber, setViber] = useState('');
   const [telegram, setTelegram] = useState('');
   const [facebook, setFacebook] = useState('');
+  const [phone, setPhone] = useState('');
   const [bio, setBio] = useState('');
 
   // UI state
@@ -156,6 +158,7 @@ export const AuthModal: React.FC = () => {
       viber: viber.trim(),
       telegram: telegram.trim(),
       facebook: facebook.trim(),
+      phone: phone.trim(),
       bio: bio.trim(),
     });
     setIsLoading(false);
@@ -295,7 +298,13 @@ export const AuthModal: React.FC = () => {
                       <span>Viber: {user.contacts.viber}</span>
                     </div>
                   ) : null}
-                  {!user.contacts?.whatsapp && !user.contacts?.telegram && !user.contacts?.viber && !(user.contacts as any)?.facebook && (
+                  {user.contacts?.phone ? (
+                    <div className="flex items-center gap-2">
+                      <Phone className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300 shrink-0" />
+                      <span>Phone: {user.contacts.phone}</span>
+                    </div>
+                  ) : null}
+                  {!user.contacts?.whatsapp && !user.contacts?.telegram && !user.contacts?.viber && !(user.contacts as any)?.facebook && !user.contacts?.phone && (
                     <span className="text-slate-400 dark:text-slate-500 font-sans italic">No direct channels saved</span>
                   )}
                 </div>
@@ -769,6 +778,13 @@ export const AuthModal: React.FC = () => {
                         onChange={(e) => setViber(e.target.value)}
                         placeholder="Viber (+95...)"
                         className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                      />
+                      <input
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="Phone Number (+66 / +95...)"
+                        className="sm:col-span-2 w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500"
                       />
                     </div>
                   </div>

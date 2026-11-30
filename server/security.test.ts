@@ -150,7 +150,8 @@ test('sanitizeTripInput enforces authenticated uid, strips spoofing flags, and v
       contacts: {
         whatsapp: '+66812345678',
         facebook: 'https://facebook.com/real',
-        preferred: 'whatsapp',
+        phone: '+66 81 234 5678\x00',
+        preferred: 'phone',
       },
     },
     authUser
@@ -162,6 +163,8 @@ test('sanitizeTripInput enforces authenticated uid, strips spoofing flags, and v
   assert.equal(result.trip.traveler.avatarUrl, '');
   assert.equal(result.trip.departureCity, 'Bangkok');
   assert.equal(result.trip.announcement, 'Safe trip note');
+  assert.equal(result.trip.contacts.phone, '+66 81 234 5678');
+  assert.equal(result.trip.contacts.preferred, 'phone');
 
   // Reject out-of-range weight
   const invalidWeight = sanitizeTripInput(
@@ -197,6 +200,7 @@ test('sanitizeUserInput enforces authenticated uid and email and blocks maliciou
       isVerified: true,
       avatarUrl: 'data:text/html,<script>alert(1)</script>',
       name: 'Clean Name',
+      contacts: { phone: '+95 9 111 2222', preferred: 'phone' },
     },
     authUser
   );
@@ -207,6 +211,8 @@ test('sanitizeUserInput enforces authenticated uid and email and blocks maliciou
   assert.equal(user.email, 'owner@example.com');
   assert.equal(user.isVerified, false);
   assert.equal(user.avatarUrl, '');
+  assert.equal(user.contacts?.phone, '+95 9 111 2222');
+  assert.equal(user.contacts?.preferred, 'phone');
 });
 
 test('ownership, status, ID, URL, CORS, and rate limit guards behave safely', () => {
@@ -403,12 +409,14 @@ test('RBAC prevents role escalation, protects passwordHash, and enables admin tr
       contacts: { whatsapp: '+66111', viber: '', telegram: '', preferred: 'whatsapp' },
       languages: ['English'],
     },
-    { name: 'Updated Traveler', role: 'admin', isVerified: true, contacts: { telegram: '@new_tg' } }
+    { name: 'Updated Traveler', role: 'admin', isVerified: true, contacts: { telegram: '@new_tg', phone: '+66 89 999 0000', preferred: 'phone' } }
   );
   assert.ok(userUpdate.user);
   assert.equal(userUpdate.user.role, 'user');
   assert.equal(userUpdate.user.isVerified, true);
   assert.equal(userUpdate.user.contacts?.telegram, '@new_tg');
+  assert.equal(userUpdate.user.contacts?.phone, '+66 89 999 0000');
+  assert.equal(userUpdate.user.contacts?.preferred, 'phone');
 
   const stripped = sanitizeUserForClient(userUpdate.user) as Record<string, any>;
   assert.equal('passwordHash' in stripped, false);

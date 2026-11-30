@@ -1,1 +1,163 @@
-[]
+[
+  {
+    "id": "trip-1796029911502-9c9gw",
+    "userId": "cS9hzZmyURRV1TaobX5dqP4ReLB3",
+    "departureCity": "Bangkok",
+    "departureCountry": "Global",
+    "arrivalCity": "Yangon",
+    "arrivalCountry": "Global",
+    "departureDate": "2026-12-02",
+    "arrivalDate": "2026-12-04",
+    "lastDropOffDate": "2026-12-02",
+    "checkOutDate": "2026-12-04",
+    "weightCapacityKg": 10,
+    "weightAvailableKg": 10,
+    "serviceFeeType": "free",
+    "feeDescription": "Free peer-to-peer baggage carrier",
+    "announcement": "Final verification trip.",
+    "dropOffLocationNote": "",
+    "pickUpLocationNote": "",
+    "acceptedItems": [],
+    "prohibitedItems": [
+      "Illegal items or narcotics",
+      "Batteries & hazardous chemicals",
+      "Uninspected sealed packages",
+      "Restricted commercial goods"
+    ],
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "phone": "+66 89 777 1234",
+      "preferred": "phone"
+    },
+    "traveler": {
+      "name": "PW Phone Traveler",
+      "avatarUrl": "https://api.dicebear.com/7.x/avataaars/svg?seed=cS9hzZmyURRV1TaobX5dqP4ReLB3",
+      "rating": 5,
+      "reviewCount": 0,
+      "tripsCompleted": 0,
+      "isVerified": false,
+      "isGoogleVerified": false,
+      "authProvider": "password",
+      "createdAt": "Mon, 30 Nov 2026 09:11:46 GMT",
+      "memberSince": "Nov 30, 2026",
+      "bio": "Community traveler sharing extra baggage allowance.",
+      "languages": [
+        "English",
+        "Myanmar"
+      ]
+    },
+    "createdAt": "2026-11-30T09:11:51.502Z",
+    "status": "active",
+    "updatedAt": "2026-11-30T09:11:54.144Z"
+  },
+  {
+    "id": "trip-1796029842143-1xqgo",
+    "userId": "2CkNH1RVdgO96QYmCtGMR2njgBv1",
+    "departureCity": "Bangkok",
+    "departureCountry": "Global",
+    "arrivalCity": "Yangon",
+    "arrivalCountry": "Global",
+    "departureDate": "2026-12-02",
+    "arrivalDate": "2026-12-04",
+    "lastDropOffDate": "2026-12-02",
+    "checkOutDate": "2026-12-04",
+    "weightCapacityKg": 10,
+    "weightAvailableKg": 10,
+    "serviceFeeType": "free",
+    "feeDescription": "Free peer-to-peer baggage carrier",
+    "announcement": "Playwright E2E test with Phone Number contact option.",
+    "dropOffLocationNote": "",
+    "pickUpLocationNote": "",
+    "acceptedItems": [],
+    "prohibitedItems": [
+      "Illegal items or narcotics",
+      "Batteries & hazardous chemicals",
+      "Uninspected sealed packages",
+      "Restricted commercial goods"
+    ],
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "phone": "+66 89 777 1234",
+      "preferred": "phone"
+    },
+    "traveler": {
+      "name": "PW Phone Traveler",
+      "avatarUrl": "https://api.dicebear.com/7.x/avataaars/svg?seed=2CkNH1RVdgO96QYmCtGMR2njgBv1",
+      "rating": 5,
+      "reviewCount": 0,
+      "tripsCompleted": 0,
+      "isVerified": false,
+      "isGoogleVerified": false,
+      "authProvider": "password",
+      "createdAt": "Mon, 30 Nov 2026 09:10:37 GMT",
+      "memberSince": "Nov 30, 2026",
+      "bio": "Community traveler sharing extra baggage allowance.",
+      "languages": [
+        "English",
+        "Myanmar"
+      ]
+    },
+    "createdAt": "2026-11-30T09:10:42.143Z",
+    "status": "active",
+    "updatedAt": "2026-11-30T09:10:58.926Z"
+  },
+  {
+    "id": "trip-1796029729293-rur28",
+    "userId": "UHkir3MNEEgDQl2IWM5EEJK2XP42",
+    "departureCity": "Bangkok",
+    "departureCountry": "Global",
+    "arrivalCity": "Yangon",
+    "arrivalCountry": "Global",
+    "departureDate": "2026-12-02",
+    "arrivalDate": "2026-12-04",
+    "lastDropOffDate": "2026-12-02",
+    "checkOutDate": "2026-12-04",
+    "weightCapacityKg": 10,
+    "weightAvailableKg": 10,
+    "serviceFeeType": "free",
+    "feeDescription": "Free peer-to-peer baggage carrier",
+    "announcement": "Playwright E2E test with Phone Number contact option.",
+    "dropOffLocationNote": "",
+    "pickUpLocationNote": "",
+    "acceptedItems": [],
+    "prohibitedItems": [
+      "Illegal items or narcotics",
+      "Batteries & hazardous chemicals",
+      "Uninspected sealed packages",
+      "Restricted commercial goods"
+    ],
+    "contacts": {
+      "whatsapp": "",
+      "viber": "",
+      "telegram": "",
+      "facebook": "",
+      "phone": "+66 81 555 0199",
+      "preferred": "phone"
+    },
+    "traveler": {
+      "name": "PW Phone Traveler",
+      "avatarUrl": "https://api.dicebear.com/7.x/avataaars/svg?seed=UHkir3MNEEgDQl2IWM5EEJK2XP42",
+      "rating": 5,
+      "reviewCount": 0,
+      "tripsCompleted": 0,
+      "isVerified": false,
+      "isGoogleVerified": false,
+      "authProvider": "password",
+      "createdAt": "Mon, 30 Nov 2026 09:08:44 GMT",
+      "memberSince": "Nov 30, 2026",
+      "bio": "Community traveler sharing extra baggage allowance.",
+      "languages": [
+        "English",
+        "Myanmar"
+      ]
+    },
+    "createdAt": "2026-11-30T09:08:49.293Z",
+    "status": "active"
+  }
+]

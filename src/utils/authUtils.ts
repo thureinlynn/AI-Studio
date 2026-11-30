@@ -188,6 +188,7 @@ export function buildResolvedUserProfile({
       viber: data.contacts?.viber || '',
       telegram: data.contacts?.telegram || '',
       facebook: data.contacts?.facebook || '',
+      phone: data.contacts?.phone || '',
       preferred: data.contacts?.preferred || 'whatsapp',
     },
     tripsCount: data.tripsCount || 0,

@@ -3,7 +3,8 @@ export interface TravelerContact {
   viber: string;    // e.g. +66812345678
   telegram: string; // e.g. @traveler_alex or traveler_alex
   facebook?: string; // e.g. https://facebook.com/alex or alex
-  preferred?: 'whatsapp' | 'viber' | 'telegram' | 'facebook' | 'any';
+  phone?: string;   // e.g. +66812345678 or +95912345678
+  preferred?: 'whatsapp' | 'viber' | 'telegram' | 'facebook' | 'phone' | 'any';
 }
 
 export interface TravelerProfile {

@@ -66,6 +66,7 @@ export const AdminDashboardView: React.FC = () => {
   const [editTelegram, setEditTelegram] = useState('');
   const [editFacebook, setEditFacebook] = useState('');
   const [editViber, setEditViber] = useState('');
+  const [editPhone, setEditPhone] = useState('');
   const [editLanguages, setEditLanguages] = useState('');
   const [syncToUserTrips, setSyncToUserTrips] = useState(true);
   const [isSavingUser, setIsSavingUser] = useState(false);
@@ -76,6 +77,7 @@ export const AdminDashboardView: React.FC = () => {
   const [newAccPassword, setNewAccPassword] = useState('');
   const [newAccWhatsapp, setNewAccWhatsapp] = useState('');
   const [newAccTelegram, setNewAccTelegram] = useState('');
+  const [newAccPhone, setNewAccPhone] = useState('');
   const [isCreatingAcc, setIsCreatingAcc] = useState(false);
 
   const loadManagedUsers = useCallback(async () => {
@@ -99,6 +101,7 @@ export const AdminDashboardView: React.FC = () => {
             viber: t.contacts?.viber || '',
             telegram: t.contacts?.telegram || '',
             facebook: t.contacts?.facebook || '',
+            phone: t.contacts?.phone || '',
             preferred: t.contacts?.preferred || 'whatsapp',
           },
           tripsCount: 1,
@@ -219,6 +222,7 @@ export const AdminDashboardView: React.FC = () => {
     setEditTelegram(target.contacts?.telegram || '');
     setEditFacebook(target.contacts?.facebook || '');
     setEditViber(target.contacts?.viber || '');
+    setEditPhone(target.contacts?.phone || '');
     setEditLanguages((target.languages || ['English', 'Myanmar']).join(', '));
     setSyncToUserTrips(true);
   };
@@ -250,6 +254,7 @@ export const AdminDashboardView: React.FC = () => {
         telegram: editTelegram.trim().replace(/^@+/, ''),
         facebook: editFacebook.trim(),
         viber: editViber.trim(),
+        phone: editPhone.trim(),
         preferred: editingUser.contacts?.preferred || 'whatsapp',
       },
       languages: parsedLanguages.length > 0 ? parsedLanguages : ['English'],
@@ -338,6 +343,7 @@ export const AdminDashboardView: React.FC = () => {
           contacts: {
             whatsapp: newAccWhatsapp.trim(),
             telegram: newAccTelegram.trim().replace(/^@+/, ''),
+            phone: newAccPhone.trim(),
           },
         }),
       });
@@ -351,6 +357,7 @@ export const AdminDashboardView: React.FC = () => {
         setNewAccPassword('');
         setNewAccWhatsapp('');
         setNewAccTelegram('');
+        setNewAccPhone('');
         await loadManagedUsers();
         setFeedbackBanner({
           type: 'success',
@@ -704,6 +711,7 @@ export const AdminDashboardView: React.FC = () => {
                         {u.contacts?.whatsapp && <span>WA: {u.contacts.whatsapp}</span>}
                         {u.contacts?.telegram && <span>TG: @{u.contacts.telegram}</span>}
                         {u.contacts?.viber && <span>Viber: {u.contacts.viber}</span>}
+                        {u.contacts?.phone && <span>Phone: {u.contacts.phone}</span>}
                       </div>
                     </div>
 
@@ -842,6 +850,16 @@ export const AdminDashboardView: React.FC = () => {
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
                   />
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Phone Number</label>
+                  <input
+                    type="tel"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder="+66 81 234 5678"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
               </div>
 
               <div>
@@ -959,6 +977,13 @@ export const AdminDashboardView: React.FC = () => {
                   onChange={(e) => setNewAccTelegram(e.target.value)}
                   placeholder="Telegram (optional)"
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+                <input
+                  type="tel"
+                  value={newAccPhone}
+                  onChange={(e) => setNewAccPhone(e.target.value)}
+                  placeholder="Phone Number (optional)"
+                  className="col-span-2 w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
 

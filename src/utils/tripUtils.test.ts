@@ -6,6 +6,8 @@ import {
   filterAndSortTrips,
   formatFacebookUrl,
   formatTelegramUrl,
+  formatTelUrl,
+  sanitizePhoneNumber,
   sanitizeExternalHttpUrl,
   buildCompletedTripsCountMap,
   getCompletedTripsCount,
@@ -119,6 +121,11 @@ test('contact and external URL sanitizers block phishing domains and unsafe URI 
   assert.equal(formatFacebookUrl('javascript:alert(1)'), 'https://facebook.com/javascriptalert1');
 
   assert.equal(formatTelegramUrl('@alex_travel?start=evil/../foo'), 'https://t.me/alex_travelstartevilfoo');
+
+  assert.equal(sanitizePhoneNumber('+66 81-234-5678'), '66812345678');
+  assert.equal(sanitizePhoneNumber('123'), '');
+  assert.equal(formatTelUrl('+66 81 234 5678'), 'tel:+66812345678');
+  assert.equal(formatTelUrl('javascript:alert(1)'), '');
 });
 
 test('SEO JSON-LD and XML helpers escape script breakout and XML metacharacters', () => {

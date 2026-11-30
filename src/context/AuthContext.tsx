@@ -47,13 +47,14 @@ export interface AuthContextType {
       viber?: string;
       telegram?: string;
       facebook?: string;
+      phone?: string;
       bio?: string;
     }
   ) => Promise<{ success: boolean; error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
   updatePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
-  updateUserContacts: (contacts: { whatsapp: string; viber: string; telegram: string; facebook?: string }) => Promise<void>;
+  updateUserContacts: (contacts: { whatsapp: string; viber: string; telegram: string; facebook?: string; phone?: string }) => Promise<void>;
   updateUserAvatar: (avatarUrl: string) => Promise<void>;
   updateLocalUserIfMatching: (updatedUser: User) => void;
   resetAuth: () => void;
@@ -101,6 +102,7 @@ export const DEMO_USERS: Record<string, User> = {
       viber: '+959450029311',
       telegram: 'alex_thant_travel',
       facebook: '',
+      phone: '+66829143821',
       preferred: 'whatsapp',
     },
     tripsCount: 19,
@@ -122,6 +124,7 @@ export const DEMO_USERS: Record<string, User> = {
       viber: '+33682194552',
       telegram: 'elena_travels',
       facebook: '',
+      phone: '+33682194552',
       preferred: 'telegram',
     },
     tripsCount: 12,
@@ -143,6 +146,7 @@ export const DEMO_USERS: Record<string, User> = {
       viber: '+819012345678',
       telegram: 'kenji_tokyo',
       facebook: '',
+      phone: '+819012345678',
       preferred: 'viber',
     },
     tripsCount: 15,
@@ -657,6 +661,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       viber?: string;
       telegram?: string;
       facebook?: string;
+      phone?: string;
       bio?: string;
     }
   ) => {
@@ -691,6 +696,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           viber: profileData.viber?.trim() || '',
           telegram: profileData.telegram?.trim().replace(/^@/, '') || '',
           facebook: profileData.facebook?.trim() || '',
+          phone: profileData.phone?.trim() || '',
           preferred: 'whatsapp',
         },
         tripsCount: 0,
@@ -751,6 +757,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         viber: '',
         telegram: cleanName.toLowerCase().replace(/\s+/g, '_'),
         facebook: '',
+        phone: '',
         preferred: 'whatsapp',
       },
       tripsCount: 0,
@@ -817,7 +824,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
-  const updateUserContacts = async (contacts: { whatsapp: string; viber: string; telegram: string; facebook?: string }) => {
+  const updateUserContacts = async (contacts: { whatsapp: string; viber: string; telegram: string; facebook?: string; phone?: string }) => {
     if (!user) return;
     const updated: User = {
       ...user,
@@ -905,6 +912,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         viber: '+15551234567',
         telegram: cleanName.toLowerCase().replace(/\s+/g, '_'),
         facebook: '',
+        phone: '+15551234567',
         preferred: 'whatsapp',
       },
       tripsCount: 0,
@@ -934,6 +942,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         viber: data.viber?.trim() || '',
         telegram: data.telegram?.trim().replace(/^@/, '') || '',
         facebook: data.facebook?.trim() || '',
+        phone: data.phone?.trim() || '',
         preferred: 'whatsapp',
       },
       tripsCount: 0,

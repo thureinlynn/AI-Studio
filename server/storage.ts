@@ -21,6 +21,7 @@ export interface UserAccount {
     viber?: string;
     telegram?: string;
     facebook?: string;
+    phone?: string;
     preferred?: string;
   };
   rating?: number;
@@ -269,7 +270,7 @@ export async function ensureBootstrapAdmin(): Promise<void> {
         isVerified: true,
         authProvider: 'admin_token',
         bio: 'Platform Administrator',
-        contacts: { whatsapp: '', viber: '', telegram: '', facebook: '', preferred: 'whatsapp' },
+        contacts: { whatsapp: '', viber: '', telegram: '', facebook: '', phone: '', preferred: 'whatsapp' },
         rating: 5.0,
         tripsCompleted: 0,
         memberSince: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
@@ -458,6 +459,7 @@ export async function syncUserInfoToTrips(targetUser: UserAccount): Promise<numb
         ...(targetUser.contacts?.viber !== undefined ? { viber: targetUser.contacts.viber } : {}),
         ...(targetUser.contacts?.telegram !== undefined ? { telegram: targetUser.contacts.telegram } : {}),
         ...(targetUser.contacts?.facebook !== undefined ? { facebook: targetUser.contacts.facebook } : {}),
+        ...(targetUser.contacts?.phone !== undefined ? { phone: targetUser.contacts.phone } : {}),
       },
       traveler: {
         ...trip.traveler,

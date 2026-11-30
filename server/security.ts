@@ -317,7 +317,7 @@ export function sanitizeTripInput(
     : `trip-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 
   const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
-  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
+  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'phone', 'any']);
   const preferred = allowedPreferred.has(rawContacts.preferred) ? rawContacts.preferred : 'whatsapp';
 
   const rawTraveler = body.traveler && typeof body.traveler === 'object' ? body.traveler : {};
@@ -355,6 +355,7 @@ export function sanitizeTripInput(
       viber: sanitizeText(rawContacts.viber, 40),
       telegram: sanitizeText(rawContacts.telegram, 64),
       facebook: sanitizeText(rawContacts.facebook, 200),
+      phone: sanitizeText(rawContacts.phone, 40),
       preferred,
     },
     traveler: {
@@ -451,7 +452,7 @@ export function sanitizeTripUpdate(
   }
 
   const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
-  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
+  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'phone', 'any']);
   const preferred = allowedPreferred.has(rawContacts.preferred)
     ? rawContacts.preferred
     : existingTrip.contacts?.preferred || 'whatsapp';
@@ -539,6 +540,10 @@ export function sanitizeTripUpdate(
         rawContacts.facebook !== undefined
           ? sanitizeText(rawContacts.facebook, 200)
           : existingTrip.contacts?.facebook || '',
+      phone:
+        rawContacts.phone !== undefined
+          ? sanitizeText(rawContacts.phone, 40)
+          : existingTrip.contacts?.phone || '',
       preferred,
     },
     traveler: {
@@ -581,7 +586,7 @@ export function sanitizeUserInput(
   }
 
   const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
-  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
+  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'phone', 'any']);
   const callerIsAdmin = Boolean(options?.isAdmin || isServerAdmin(authUser, existing));
   const resolvedRole: 'user' | 'admin' =
     callerIsAdmin && email.toLowerCase() === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user';
@@ -599,6 +604,7 @@ export function sanitizeUserInput(
       viber: sanitizeText(rawContacts.viber, 40),
       telegram: sanitizeText(rawContacts.telegram, 64),
       facebook: sanitizeText(rawContacts.facebook, 200),
+      phone: sanitizeText(rawContacts.phone, 40),
       preferred: allowedPreferred.has(rawContacts.preferred) ? rawContacts.preferred : 'whatsapp',
     },
     rating: 5.0,
@@ -634,7 +640,7 @@ export function sanitizeAdminUserUpdate(
   }
 
   const rawContacts = body.contacts && typeof body.contacts === 'object' ? body.contacts : {};
-  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'any']);
+  const allowedPreferred = new Set(['whatsapp', 'viber', 'telegram', 'facebook', 'phone', 'any']);
   const role: 'user' | 'admin' =
     existingUser.email.trim().toLowerCase() === EXCLUSIVE_ADMIN_EMAIL ? 'admin' : 'user';
 
@@ -661,6 +667,10 @@ export function sanitizeAdminUserUpdate(
         rawContacts.facebook !== undefined
           ? sanitizeText(rawContacts.facebook, 200)
           : existingUser.contacts?.facebook || '',
+      phone:
+        rawContacts.phone !== undefined
+          ? sanitizeText(rawContacts.phone, 40)
+          : existingUser.contacts?.phone || '',
       preferred: allowedPreferred.has(rawContacts.preferred)
         ? rawContacts.preferred
         : existingUser.contacts?.preferred || 'whatsapp',

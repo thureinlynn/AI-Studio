@@ -660,7 +660,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (auth.currentUser) {
       try {
-        await setDoc(doc(db, 'trips', id), updatedTrip, { merge: true });
+        const firestoreSafeTrip = JSON.parse(JSON.stringify(updatedTrip));
+        await setDoc(doc(db, 'trips', id), firestoreSafeTrip, { merge: true });
       } catch (err) {
         console.warn('[Firestore] Failed to update trip in db:', err);
       }
@@ -699,6 +700,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           viber: targetUser.contacts?.viber ?? t.contacts.viber,
           telegram: targetUser.contacts?.telegram ?? t.contacts.telegram,
           facebook: targetUser.contacts?.facebook ?? t.contacts.facebook,
+          phone: targetUser.contacts?.phone ?? t.contacts.phone,
         },
         traveler: {
           ...t.traveler,

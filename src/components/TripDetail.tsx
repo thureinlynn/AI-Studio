@@ -13,6 +13,7 @@ import {
   formatFacebookUrl,
   getFacebookDisplay,
   formatViberUrl,
+  formatTelUrl,
   countCompletedTripsForTraveler,
   formatMemberSince,
 } from '../utils/tripUtils';
@@ -27,6 +28,7 @@ import {
   Clock,
   MessageCircle,
   Send,
+  Phone,
   PhoneCall,
   Facebook,
   CheckCircle2,
@@ -78,13 +80,14 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
     isOwnTrip ? user : trip.traveler
   );
 
-  const contacts = trip.contacts || { whatsapp: '', viber: '', telegram: '', facebook: '', preferred: 'whatsapp' as const };
+  const contacts = trip.contacts || { whatsapp: '', viber: '', telegram: '', facebook: '', phone: '', preferred: 'whatsapp' as const };
   const prefilledMsg = `Hi ${travelerName}, I found your trip from ${trip.departureCity} to ${trip.arrivalCity} on LuuKyone. I would like to inquire about sending a parcel with you. Is luggage space still available?`;
 
   const waUrl = formatWhatsAppUrl(contacts.whatsapp, prefilledMsg);
   const tgUrl = formatTelegramUrl(contacts.telegram);
   const fbUrl = formatFacebookUrl(contacts.facebook);
   const viberUrl = formatViberUrl(contacts.viber);
+  const telUrl = formatTelUrl(contacts.phone || '');
 
   const copyToClipboard = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
@@ -590,6 +593,37 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
                     >
                       {copiedKey === 'viber' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                       <span>{copiedKey === 'viber' ? t('detailCopied') : t('detailCopy')}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Direct Phone Button */}
+              {contacts.phone && telUrl ? (
+                <div className="space-y-1 pt-1">
+                  <a
+                    href={telUrl}
+                    onClick={() => trackConversion('contact_traveler', { channel: 'phone', tripId: trip.id, route: `${trip.departureCity}-${trip.arrivalCity}` })}
+                    className={`w-full h-12 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white active:scale-[0.98] text-white dark:text-slate-900 font-semibold text-sm rounded-xl flex items-center justify-center gap-2.5 shadow-sm transition-all cursor-pointer relative ${
+                      contacts.preferred === 'phone' ? 'ring-2 ring-amber-400 dark:ring-amber-500 ring-offset-2 dark:ring-offset-slate-900' : ''
+                    }`}
+                  >
+                    <Phone className="w-5 h-5" />
+                    <span>{t('detailCallPhone')}</span>
+                    {contacts.preferred === 'phone' && (
+                      <span className="absolute right-3 bg-amber-400 text-slate-950 text-[10px] font-extrabold px-2 py-0.5 rounded-md shadow-2xs uppercase tracking-wider">
+                        Preferred
+                      </span>
+                    )}
+                  </a>
+                  <div className="flex items-center justify-between px-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                    <span>{contacts.phone}</span>
+                    <button
+                      onClick={() => copyToClipboard(contacts.phone || '', 'phone')}
+                      className="text-slate-700 dark:text-slate-300 hover:underline flex items-center gap-1 cursor-pointer font-sans"
+                    >
+                      {copiedKey === 'phone' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedKey === 'phone' ? t('detailCopied') : t('detailCopy')}</span>
                     </button>
                   </div>
                 </div>

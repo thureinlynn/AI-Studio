@@ -615,6 +615,7 @@ async function startServer() {
           viber: sanitizeText(rawContacts.viber, 40) || existing?.contacts?.viber || '',
           telegram: sanitizeText(rawContacts.telegram, 64) || existing?.contacts?.telegram || '',
           facebook: sanitizeText(rawContacts.facebook, 200) || existing?.contacts?.facebook || '',
+          phone: sanitizeText(rawContacts.phone, 40) || existing?.contacts?.phone || '',
           preferred: existing?.contacts?.preferred || 'whatsapp',
         },
         languages: Array.isArray(req.body?.languages)

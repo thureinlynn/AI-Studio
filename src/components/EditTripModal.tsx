@@ -12,6 +12,7 @@ import {
   Clock,
   MessageCircle,
   Send,
+  Phone,
   PhoneCall,
   Facebook,
   Luggage,
@@ -58,7 +59,8 @@ export const EditTripModal: React.FC<EditTripModalProps> = ({ trip, onClose }) =
   const [viber, setViber] = useState(trip.contacts?.viber || '');
   const [telegram, setTelegram] = useState(trip.contacts?.telegram || '');
   const [facebook, setFacebook] = useState(trip.contacts?.facebook || '');
-  const [preferredContact, setPreferredContact] = useState<'whatsapp' | 'viber' | 'telegram' | 'facebook' | 'any'>(
+  const [phone, setPhone] = useState(trip.contacts?.phone || '');
+  const [preferredContact, setPreferredContact] = useState<'whatsapp' | 'viber' | 'telegram' | 'facebook' | 'phone' | 'any'>(
     trip.contacts?.preferred || 'whatsapp'
   );
 
@@ -92,6 +94,7 @@ export const EditTripModal: React.FC<EditTripModalProps> = ({ trip, onClose }) =
     setViber(trip.contacts?.viber || '');
     setTelegram(trip.contacts?.telegram || '');
     setFacebook(trip.contacts?.facebook || '');
+    setPhone(trip.contacts?.phone || '');
     setPreferredContact(trip.contacts?.preferred || 'whatsapp');
     setTravelerName(trip.traveler?.name || '');
     setTravelerBio(trip.traveler?.bio || '');
@@ -131,8 +134,8 @@ export const EditTripModal: React.FC<EditTripModalProps> = ({ trip, onClose }) =
       return;
     }
 
-    if (!whatsapp.trim() && !viber.trim() && !telegram.trim() && !facebook.trim()) {
-      setFormError('Please enter at least one contact channel (WhatsApp, Telegram, Facebook, or Viber).');
+    if (!whatsapp.trim() && !viber.trim() && !telegram.trim() && !facebook.trim() && !phone.trim()) {
+      setFormError('Please enter at least one contact channel (WhatsApp, Telegram, Facebook, Viber, or Phone Number).');
       return;
     }
 
@@ -157,7 +160,7 @@ export const EditTripModal: React.FC<EditTripModalProps> = ({ trip, onClose }) =
         departureCountry: departureCountry.trim() || 'Global',
         arrivalCity: arrivalCity.trim(),
         arrivalCountry: arrivalCountry.trim() || 'Global',
-        flightNumber: flightNumber.trim() || undefined,
+        flightNumber: flightNumber.trim(),
         lastDropOffDate,
         checkOutDate,
         departureDate: lastDropOffDate,
@@ -177,6 +180,7 @@ export const EditTripModal: React.FC<EditTripModalProps> = ({ trip, onClose }) =
           viber: viber.trim(),
           telegram: telegram.trim().replace(/^@+/, ''),
           facebook: facebook.trim(),
+          phone: phone.trim(),
           preferred: preferredContact,
         },
         traveler: {
@@ -638,11 +642,26 @@ export const EditTripModal: React.FC<EditTripModalProps> = ({ trip, onClose }) =
                   className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white"
                 />
               </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                  <Phone className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300" />
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  maxLength={40}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+66 81 234 5678"
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
             </div>
 
             <div className="pt-1 flex flex-wrap items-center gap-4 text-xs">
               <span className="font-semibold text-slate-700 dark:text-slate-300">Preferred:</span>
-              {(['whatsapp', 'telegram', 'facebook', 'viber'] as const).map((channel) => (
+              {(['whatsapp', 'telegram', 'facebook', 'viber', 'phone'] as const).map((channel) => (
                 <label key={channel} className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300 capitalize">
                   <input
                     type="radio"

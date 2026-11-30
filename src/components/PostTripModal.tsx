@@ -16,6 +16,7 @@ import {
   Clock,
   MessageCircle,
   Send,
+  Phone,
   PhoneCall,
   Facebook,
   Luggage,
@@ -63,7 +64,8 @@ export const PostTripModal: React.FC = () => {
   const [viber, setViber] = useState(user?.contacts?.viber || '');
   const [telegram, setTelegram] = useState(user?.contacts?.telegram || '');
   const [facebook, setFacebook] = useState((user?.contacts as any)?.facebook || '');
-  const [preferredContact, setPreferredContact] = useState<'whatsapp' | 'viber' | 'telegram' | 'facebook'>('whatsapp');
+  const [phone, setPhone] = useState(user?.contacts?.phone || '');
+  const [preferredContact, setPreferredContact] = useState<'whatsapp' | 'viber' | 'telegram' | 'facebook' | 'phone'>('whatsapp');
 
   const [formError, setFormError] = useState<string | null>(null);
   const [successTrip, setSuccessTrip] = useState<TripPost | null>(null);
@@ -84,6 +86,7 @@ export const PostTripModal: React.FC = () => {
     setViber(user?.contacts?.viber || '');
     setTelegram(user?.contacts?.telegram || '');
     setFacebook((user?.contacts as any)?.facebook || '');
+    setPhone(user?.contacts?.phone || '');
     setFormError(null);
     setSuccessTrip(null);
   };
@@ -95,6 +98,7 @@ export const PostTripModal: React.FC = () => {
       if (!viber) setViber(user.contacts.viber || '');
       if (!telegram) setTelegram(user.contacts.telegram || '');
       if (!facebook) setFacebook((user.contacts as any)?.facebook || '');
+      if (!phone) setPhone(user.contacts.phone || '');
     }
   }, [user]);
 
@@ -146,8 +150,8 @@ export const PostTripModal: React.FC = () => {
       return;
     }
 
-    if (!whatsapp.trim() && !viber.trim() && !telegram.trim() && !facebook.trim()) {
-      setFormError('Please enter at least one contact channel (WhatsApp, Telegram, Facebook, or Viber).');
+    if (!whatsapp.trim() && !viber.trim() && !telegram.trim() && !facebook.trim() && !phone.trim()) {
+      setFormError('Please enter at least one contact channel (WhatsApp, Telegram, Facebook, Viber, or Phone Number).');
       return;
     }
 
@@ -186,6 +190,7 @@ export const PostTripModal: React.FC = () => {
         viber: viber.trim(),
         telegram: telegram.trim(),
         facebook: facebook.trim(),
+        phone: phone.trim(),
         preferred: preferredContact,
       },
       traveler: {
@@ -610,7 +615,7 @@ export const PostTripModal: React.FC = () => {
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
                   <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  5. Contact Channels (WhatsApp, Telegram, Facebook, Viber) *
+                  5. Contact Channels (WhatsApp, Telegram, Facebook, Viber, Phone) *
                 </h4>
                 <span className="text-[10px] text-amber-800 dark:text-amber-300 font-bold bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 rounded border border-amber-200/60 dark:border-amber-900/40">
                   Direct Contact Buttons
@@ -685,6 +690,22 @@ export const PostTripModal: React.FC = () => {
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
                   />
                 </div>
+
+                {/* Phone Number */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                    <Phone className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300" />
+                    Phone Number
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={40}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+66 81 234 5678 or +95 9 1234 5678"
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-500/20 focus:border-slate-500"
+                  />
+                </div>
               </div>
 
               {/* Preferred Contact Radio */}
@@ -729,6 +750,16 @@ export const PostTripModal: React.FC = () => {
                     className="text-amber-500"
                   />
                   <span>Viber</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                  <input
+                    type="radio"
+                    name="preferred_contact"
+                    checked={preferredContact === 'phone'}
+                    onChange={() => setPreferredContact('phone')}
+                    className="text-amber-500"
+                  />
+                  <span>Phone</span>
                 </label>
               </div>
 
