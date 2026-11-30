@@ -205,13 +205,16 @@ export interface MergeCargoPartnersOptions {
   serverPartners?: readonly CargoPartner[];
   firestorePartners?: readonly CargoPartner[];
   deletedIds?: readonly string[];
+  hasAuthoritativeFirestore?: boolean;
+  protectedServerIds?: readonly string[];
 }
 
 /**
  * Safely merges Cargo Partners from static defaults (e.g. Khint Power),
  * browser cache, server API, and Firestore without ever letting a partial
  * collection (such as Firestore containing only newly added partners) wipe
- * out previous or default Cargo Partners.
+ * out default Cargo Partners, while preventing stale server/local caches from
+ * resurrecting non-default partners that were deleted from Firestore.
  */
 export function mergeCargoPartnerLists({
   defaults = [],
@@ -219,21 +222,38 @@ export function mergeCargoPartnerLists({
   serverPartners = [],
   firestorePartners = [],
   deletedIds = [],
+  hasAuthoritativeFirestore = false,
+  protectedServerIds = [],
 }: MergeCargoPartnersOptions): CargoPartner[] {
   const tombstones = new Set<string>(
     (deletedIds || []).map((id) => id.trim().toLowerCase()).filter(Boolean)
   );
   const byId = new Map<string, CargoPartner>();
   const defaultOrder = new Map<string, number>();
+  const authoritativeIds = new Set<string>(
+    (protectedServerIds || []).map((id) => id.trim().toLowerCase()).filter(Boolean)
+  );
 
   defaults.forEach((partner, idx) => {
     if (!partner?.id) return;
     const key = partner.id.trim().toLowerCase();
     defaultOrder.set(key, idx);
+    authoritativeIds.add(key);
     byId.set(key, { ...partner, isActive: partner.isActive !== false });
   });
 
-  const applyLayer = (list: readonly CargoPartner[], preferLayerOnTie: boolean) => {
+  if (hasAuthoritativeFirestore) {
+    for (const raw of firestorePartners || []) {
+      if (!raw?.id) continue;
+      authoritativeIds.add(raw.id.trim().toLowerCase());
+    }
+  }
+
+  const applyLayer = (
+    list: readonly CargoPartner[],
+    preferLayerOnTie: boolean,
+    enforceAuthoritativeFilter: boolean
+  ) => {
     for (const raw of list || []) {
       if (!raw || !raw.id) continue;
       const key = raw.id.trim().toLowerCase();
@@ -243,6 +263,9 @@ export function mergeCargoPartnerLists({
         continue;
       }
       if (tombstones.has(key)) {
+        continue;
+      }
+      if (enforceAuthoritativeFilter && !authoritativeIds.has(key)) {
         continue;
       }
 
@@ -267,9 +290,12 @@ export function mergeCargoPartnerLists({
     }
   };
 
-  applyLayer(localPartners, false);
-  applyLayer(serverPartners, true);
-  applyLayer(firestorePartners, true);
+  const enforceNonFirestoreFilter =
+    Boolean(hasAuthoritativeFirestore) && (firestorePartners || []).length > 0;
+
+  applyLayer(localPartners, false, enforceNonFirestoreFilter);
+  applyLayer(serverPartners, true, enforceNonFirestoreFilter);
+  applyLayer(firestorePartners, true, false);
 
   for (const deadId of tombstones) {
     byId.delete(deadId);

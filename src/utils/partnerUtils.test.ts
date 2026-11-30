@@ -82,6 +82,37 @@ test('mergeCargoPartnerLists applies newer edits and respects explicit deletions
   assert.equal(withDeletedDefault.length, 0);
 });
 
+test('mergeCargoPartnerLists drops stale server/local non-default partners absent from authoritative Firestore snapshot', () => {
+  const staleDeletedFromFirestore = {
+    ...CARGO_PARTNERS[0],
+    id: 'test-cargo',
+    name: 'THU THU Flight Cargo',
+    updatedAt: '2026-11-29T18:57:03.117Z',
+  };
+  const livePartner = {
+    ...CARGO_PARTNERS[0],
+    id: 'hello-air-cargo',
+    name: 'Hello Air Cargo',
+    updatedAt: '2026-11-30T13:49:45.639Z',
+  };
+
+  // Simulate another device with cleared cache where server/cache still has test-cargo,
+  // while Firestore has live partners (without test-cargo because it was deleted there).
+  const merged = mergeCargoPartnerLists({
+    defaults: CARGO_PARTNERS,
+    localPartners: [staleDeletedFromFirestore],
+    serverPartners: [CARGO_PARTNERS[0], staleDeletedFromFirestore],
+    firestorePartners: [livePartner],
+    deletedIds: [],
+    hasAuthoritativeFirestore: true,
+  });
+
+  assert.deepEqual(
+    merged.map((p) => p.id),
+    ['khint-power', 'hello-air-cargo']
+  );
+});
+
 test('ensureUniquePartnerId generates non-colliding slug IDs for duplicate names', () => {
   const existing = [
     CARGO_PARTNERS[0],

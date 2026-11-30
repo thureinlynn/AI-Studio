@@ -530,12 +530,22 @@ export async function updatePartnerById(id: string, updated: CargoPartner): Prom
 export async function deletePartnerById(id: string): Promise<boolean> {
   await getAllPartners();
   const cleanId = id.trim().toLowerCase();
-  const initialLength = inMemoryPartners.length;
-  inMemoryPartners = inMemoryPartners.filter((p) => p.id.toLowerCase() !== cleanId);
-  if (inMemoryPartners.length !== initialLength) {
-    writeFilePartners(inMemoryPartners);
-    await setKvData('luukyone_partners', inMemoryPartners);
-    return true;
+  const idx = inMemoryPartners.findIndex((p) => p.id.toLowerCase() === cleanId);
+  if (idx === -1) {
+    return false;
   }
-  return false;
+  const existing = inMemoryPartners[idx];
+  if (existing.isDeleted) {
+    return false;
+  }
+  inMemoryPartners[idx] = {
+    ...existing,
+    id: cleanId,
+    isActive: false,
+    isDeleted: true,
+    updatedAt: new Date().toISOString(),
+  };
+  writeFilePartners(inMemoryPartners);
+  await setKvData('luukyone_partners', inMemoryPartners);
+  return true;
 }
