@@ -22,7 +22,7 @@ import {
 import { SearchX, Luggage, ArrowUpDown, Plus, Loader2, ChevronDown } from 'lucide-react';
 
 export const TripList: React.FC = () => {
-  const { trips: allTrips, cargoPartners, isLoadingTrips, filters, updateFilterField, resetFilters, openPostModal } = useTrips();
+  const { trips: allTrips, cargoPartners, isLoadingTrips, isSearching, filters, updateFilterField, resetFilters, openPostModal } = useTrips();
   const { t } = useLanguage();
 
   const feedPartnerAds = useMemo(
@@ -215,6 +215,15 @@ export const TripList: React.FC = () => {
                 : `${filteredTrips.length} ${filteredTrips.length === 1 ? 'match' : 'matches'}`
               : `${visibleTrips.length} of ${filteredTrips.length} ${filteredTrips.length === 1 ? t('tripSingular') : t('tripPlural')}`}
           </span>
+          {isSearching && (
+            <span
+              data-testid="results-updating-indicator"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-600 dark:text-blue-400 animate-pulse"
+            >
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>Updating results...</span>
+            </span>
+          )}
         </div>
 
         {/* Sort Dropdown */}
@@ -225,10 +234,14 @@ export const TripList: React.FC = () => {
               {t('sortLabel')}
             </span>
             <select
+              aria-label="Sort trips"
               value={filters.sortBy}
               onChange={(e) => updateFilterField('sortBy', e.target.value as any)}
               className="sort-select-compact px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs md:text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
             >
+              {(Boolean(filters.query.trim()) || filters.sortBy === 'relevance') && (
+                <option value="relevance">Best Match (Relevance)</option>
+              )}
               <option value="date_asc">{t('sortDateAsc')}</option>
               <option value="newest">{t('sortNewest')}</option>
             </select>
@@ -316,7 +329,11 @@ export const TripList: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div
+            className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 transition-opacity duration-150 ${
+              isSearching ? 'opacity-60' : 'opacity-100'
+            }`}
+          >
             {feedItems.map((item) =>
               item.type === 'trip' ? (
                 <TripCard key={item.trip.id} trip={item.trip} />

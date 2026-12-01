@@ -1,3 +1,4 @@
+import Fuse from 'fuse.js';
 import { TripPost, TripFilters } from '../types/trip';
 
 const ALLOWED_FACEBOOK_HOSTS = new Set([
@@ -305,21 +306,132 @@ export interface FilterOptions {
   referenceDate?: Date;
 }
 
+const TRIP_FUSE_OPTIONS = {
+  includeScore: true,
+  ignoreLocation: true,
+  threshold: 0.35,
+  minMatchCharLength: 2,
+  shouldSort: true,
+  keys: [
+    { name: 'departureCity', weight: 2.5 },
+    { name: 'arrivalCity', weight: 2.5 },
+    { name: 'departureCountry', weight: 1.8 },
+    { name: 'arrivalCountry', weight: 1.8 },
+    { name: 'traveler.name', weight: 1.5 },
+    { name: 'acceptedItems', weight: 1.2 },
+    { name: 'announcement', weight: 1.0 },
+    { name: 'dropOffLocationNote', weight: 0.8 },
+    { name: 'pickUpLocationNote', weight: 0.8 },
+    { name: 'flightNumber', weight: 0.8 },
+  ],
+};
+
+function matchesSingleCharToken(trip: TripPost, token: string): boolean {
+  const haystack = [
+    trip.departureCity,
+    trip.arrivalCity,
+    trip.departureCountry,
+    trip.arrivalCountry,
+    trip.traveler?.name || '',
+    trip.announcement || '',
+    trip.dropOffLocationNote || '',
+    trip.pickUpLocationNote || '',
+    trip.flightNumber || '',
+    ...(Array.isArray(trip.acceptedItems) ? trip.acceptedItems : []),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(token);
+}
+
+/**
+ * Performs typo-tolerant fuzzy search across trip fields using Fuse.js and returns
+ * matches sorted by relevance score (lowest Fuse score = best match).
+ * Supports multi-word queries by requiring every search token to match.
+ */
+export function fuzzyMatchAndRankTrips(
+  trips: readonly TripPost[],
+  rawQuery: string
+): Array<{ trip: TripPost; score: number }> {
+  const trimmed = (rawQuery || '').trim();
+  if (!trimmed || !Array.isArray(trips) || trips.length === 0) {
+    return trips.map((trip) => ({ trip, score: 0 }));
+  }
+
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) {
+    return trips.map((trip) => ({ trip, score: 0 }));
+  }
+
+  const fuse = new Fuse(trips as TripPost[], TRIP_FUSE_OPTIONS);
+
+  if (tokens.length === 1) {
+    const token = tokens[0];
+    if (token.length === 1) {
+      const lower = token.toLowerCase();
+      return trips
+        .filter((trip) => matchesSingleCharToken(trip, lower))
+        .map((trip) => ({ trip, score: 0.1 }));
+    }
+    return fuse.search(token).map((result) => ({
+      trip: result.item,
+      score: typeof result.score === 'number' ? result.score : 0.5,
+    }));
+  }
+
+  // Multi-word query: require every token to match and aggregate scores
+  const scoreByIndex = new Map<number, number>();
+  const matchCountByIndex = new Map<number, number>();
+
+  for (const token of tokens) {
+    if (token.length === 1) {
+      const lower = token.toLowerCase();
+      trips.forEach((trip, index) => {
+        if (matchesSingleCharToken(trip, lower)) {
+          scoreByIndex.set(index, (scoreByIndex.get(index) || 0) + 0.1);
+          matchCountByIndex.set(index, (matchCountByIndex.get(index) || 0) + 1);
+        }
+      });
+    } else {
+      const tokenResults = fuse.search(token);
+      for (const res of tokenResults) {
+        const idx = res.refIndex;
+        const s = typeof res.score === 'number' ? res.score : 0.5;
+        scoreByIndex.set(idx, (scoreByIndex.get(idx) || 0) + s);
+        matchCountByIndex.set(idx, (matchCountByIndex.get(idx) || 0) + 1);
+      }
+    }
+  }
+
+  const ranked: Array<{ trip: TripPost; score: number }> = [];
+  for (const [idx, count] of matchCountByIndex.entries()) {
+    if (count === tokens.length) {
+      ranked.push({
+        trip: trips[idx],
+        score: (scoreByIndex.get(idx) || 0) / tokens.length,
+      });
+    }
+  }
+
+  ranked.sort((a, b) => a.score - b.score);
+  return ranked;
+}
+
 /**
  * Filters and sorts trip posts according to search parameters.
- * Automatically excludes expired trips and fully booked trips from the public list by default.
+ * Uses Fuse.js fuzzy search for text queries and excludes expired / fully booked trips by default.
  */
 export function filterAndSortTrips(
   trips: TripPost[],
   filters: TripFilters,
   options: FilterOptions = { hideExpired: true, hideFullyBooked: true }
 ): TripPost[] {
-  const query = (filters.query || '').trim().toLowerCase();
+  const query = (filters.query || '').trim();
   const dep = (filters.departureCity || '').trim().toLowerCase();
   const arr = (filters.arrivalCity || '').trim().toLowerCase();
   const { hideExpired = true, hideFullyBooked = true, referenceDate } = options;
 
-  const filtered = trips.filter((trip) => {
+  const baseFiltered = trips.filter((trip) => {
     // 1. Fully Booked Status: hide from public home list
     if (hideFullyBooked && trip.status === 'fully_booked') {
       return false;
@@ -328,19 +440,6 @@ export function filterAndSortTrips(
     // 2. Auto-expire: hide from public home list once Drop-off date is over
     if (hideExpired && (isDropOffDatePassed(trip.lastDropOffDate, referenceDate) || isTripExpired(trip, referenceDate))) {
       return false;
-    }
-
-    // Text search query across cities, countries, traveler name, announcements, item tags
-    if (query) {
-      const matchDep = trip.departureCity.toLowerCase().includes(query) || trip.departureCountry.toLowerCase().includes(query);
-      const matchArr = trip.arrivalCity.toLowerCase().includes(query) || trip.arrivalCountry.toLowerCase().includes(query);
-      const matchTraveler = trip.traveler.name.toLowerCase().includes(query);
-      const matchAnnouncement = trip.announcement.toLowerCase().includes(query);
-      const matchItems = trip.acceptedItems.some(item => item.toLowerCase().includes(query));
-
-      if (!matchDep && !matchArr && !matchTraveler && !matchAnnouncement && !matchItems) {
-        return false;
-      }
     }
 
     // Departure city match
@@ -374,20 +473,35 @@ export function filterAndSortTrips(
     return true;
   });
 
+  let filtered = baseFiltered;
+  const relevanceRankMap = new Map<string, number>();
+
+  if (query) {
+    const ranked = fuzzyMatchAndRankTrips(baseFiltered, query);
+    filtered = ranked.map((entry, idx) => {
+      relevanceRankMap.set(entry.trip.id, idx);
+      return entry.trip;
+    });
+  }
+
   // Sort
-  return filtered.sort((a, b) => {
-    if (filters.sortBy === 'date_asc') {
-      const dateA = a.departureDate || a.lastDropOffDate || '';
-      const dateB = b.departureDate || b.lastDropOffDate || '';
-      return dateA.localeCompare(dateB);
-    }
+  if (filters.sortBy === 'relevance' && query) {
+    return [...filtered].sort(
+      (a, b) => (relevanceRankMap.get(a.id) ?? 0) - (relevanceRankMap.get(b.id) ?? 0)
+    );
+  }
+
+  return [...filtered].sort((a, b) => {
     if (filters.sortBy === 'weight_desc') {
       return b.weightAvailableKg - a.weightAvailableKg;
     }
     if (filters.sortBy === 'newest') {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     }
-    return 0;
+    // 'date_asc' (default) or fallback when query is empty
+    const dateA = a.departureDate || a.lastDropOffDate || '';
+    const dateB = b.departureDate || b.lastDropOffDate || '';
+    return dateA.localeCompare(dateB);
   });
 }
 

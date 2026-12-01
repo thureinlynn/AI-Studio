@@ -4,6 +4,7 @@ import {
   getDropOffStatus,
   formatDateDisplay,
   filterAndSortTrips,
+  fuzzyMatchAndRankTrips,
   formatFacebookUrl,
   formatTelegramUrl,
   formatTelUrl,
@@ -319,5 +320,108 @@ test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user duplica
     ['trip-2', 'trip-booked', 'trip-other-user', 'trip-diff-date']
   );
 });
+
+test('fuzzyMatchAndRankTrips and filterAndSortTrips handle typos, multi-word queries, and relevance ranking', () => {
+  const refDate = new Date(2026, 10, 13);
+  const makeTrip = (id: string, overrides: Partial<TripPost>): TripPost => ({
+    id,
+    userId: `u-${id}`,
+    traveler: {
+      name: 'Traveler',
+      avatarUrl: '',
+      bio: '',
+      isVerified: false,
+      rating: 5,
+      reviewCount: 0,
+      memberSince: '2026',
+      tripsCompleted: 0,
+      languages: ['English'],
+      ...(overrides.traveler || {}),
+    },
+    departureCity: 'Bangkok',
+    departureCountry: 'Thailand',
+    arrivalCity: 'Yangon',
+    arrivalCountry: 'Myanmar',
+    departureDate: '2026-12-10',
+    arrivalDate: '2026-12-12',
+    lastDropOffDate: '2026-12-10',
+    checkOutDate: '2026-12-12',
+    dropOffLocationNote: '',
+    pickUpLocationNote: '',
+    weightAvailableKg: 10,
+    weightCapacityKg: 10,
+    serviceFeeType: 'free',
+    announcement: '',
+    acceptedItems: ['Documents'],
+    prohibitedItems: [],
+    contacts: { whatsapp: '+66123456', viber: '', telegram: '', preferred: 'whatsapp' },
+    createdAt: '2026-11-10T00:00:00.000Z',
+    status: 'active',
+    ...overrides,
+  });
+
+  const directCityMatch = makeTrip('direct-city', {
+    departureCity: 'Bangkok',
+    arrivalCity: 'Yangon',
+    departureDate: '2026-12-20',
+    lastDropOffDate: '2026-12-19',
+    checkOutDate: '2026-12-21',
+    traveler: { name: 'Su Myat', avatarUrl: '', bio: '', isVerified: false, rating: 5, reviewCount: 0, memberSince: '2026', tripsCompleted: 0, languages: ['English'] },
+    announcement: 'Flying direct with space for cosmetics and medicines.',
+  });
+
+  const noteOnlyMatch = makeTrip('note-only', {
+    departureCity: 'Singapore',
+    departureCountry: 'Singapore',
+    arrivalCity: 'Tokyo',
+    arrivalCountry: 'Japan',
+    departureDate: '2026-12-01',
+    lastDropOffDate: '2026-11-30',
+    checkOutDate: '2026-12-02',
+    traveler: { name: 'Kenji Sato', avatarUrl: '', bio: '', isVerified: false, rating: 5, reviewCount: 0, memberSince: '2026', tripsCompleted: 0, languages: ['English'] },
+    announcement: 'Layover stop near Bangkok airport before flying to Tokyo.',
+    acceptedItems: ['Electronics'],
+  });
+
+  const bangkokToTokyo = makeTrip('bkk-tokyo', {
+    departureCity: 'Bangkok',
+    departureCountry: 'Thailand',
+    arrivalCity: 'Tokyo',
+    arrivalCountry: 'Japan',
+    traveler: { name: 'Aung Kyaw', avatarUrl: '', bio: '', isVerified: false, rating: 5, reviewCount: 0, memberSince: '2026', tripsCompleted: 0, languages: ['English'] },
+    announcement: 'Carrying gifts and documents cleanly.',
+  });
+
+  const allTrips = [noteOnlyMatch, bangkokToTokyo, directCityMatch];
+
+  // 1. Typo matching: "Bangok" should match Bangkok trips (both departureCity and note) and rank city matches ahead of note-only matches
+  const bangokResults = filterAndSortTrips(
+    allTrips,
+    { query: 'Bangok', departureCity: '', arrivalCity: '', sortBy: 'relevance' },
+    { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
+  );
+  assert.ok(bangokResults.length >= 2);
+  assert.notEqual(bangokResults[0].id, 'note-only');
+  assert.ok(bangokResults.some((t) => t.id === 'direct-city'));
+
+  // 2. Typo matching in traveler name ("Knj Sato" or "Kenj") & notes ("cosmtics")
+  const nameMatches = fuzzyMatchAndRankTrips(allTrips, 'Kenj');
+  assert.equal(nameMatches[0]?.trip.id, 'note-only');
+
+  const noteMatches = fuzzyMatchAndRankTrips(allTrips, 'cosmtics');
+  assert.equal(noteMatches[0]?.trip.id, 'direct-city');
+
+  // 3. Multi-word fuzzy query ("Bangok Yagon") matches only Bangkok -> Yangon
+  const multiWordResults = filterAndSortTrips(
+    allTrips,
+    { query: 'Bangok Yagon', departureCity: '', arrivalCity: '', sortBy: 'relevance' },
+    { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
+  );
+  assert.deepEqual(
+    multiWordResults.map((t) => t.id),
+    ['direct-city']
+  );
+});
+
 
 

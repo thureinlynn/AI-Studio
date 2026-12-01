@@ -16,6 +16,8 @@ import {
   findUserByEmail,
   saveUser,
   updateUserById,
+  deleteTripsByUserId,
+  deleteUserById,
   syncUserInfoToTrips,
   ensureBootstrapAdmin,
   getAllPartners,
@@ -511,6 +513,43 @@ async function startServer() {
       res.status(500).json({ error: 'Failed to login' });
     }
   });
+
+  const handleDeleteUser = async (req: any, res: any) => {
+    if (!checkRateLimit(req, 'users-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      const requestedId = sanitizeText(req.params.id || req.query.id || req.body?.id, 128);
+      const targetId = requestedId || authUser.uid;
+
+      if (targetId !== authUser.uid && !isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: you can only delete your own account' });
+      }
+
+      const deletedTripsCount = await deleteTripsByUserId(targetId);
+      const deletedProfile = await deleteUserById(targetId);
+
+      return res.json({
+        success: true,
+        deletedUserId: targetId,
+        deletedTripsCount,
+        deletedProfile,
+      });
+    } catch (err) {
+      console.error('Error deleting user account:', err);
+      return res.status(500).json({ error: 'Failed to delete user account' });
+    }
+  };
+
+  app.delete('/api/users/me', handleDeleteUser);
+  app.delete('/api/users/:id', handleDeleteUser);
+  app.delete('/api/users', handleDeleteUser);
 
   // API Routes: Admin Authentication & User Management
   app.post('/api/admin/login', async (req, res) => {

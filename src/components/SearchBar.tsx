@@ -1,15 +1,93 @@
-import React from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTrips } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
-import { Search, MapPin, X, Filter } from 'lucide-react';
+import { Search, X, Filter, Loader2 } from 'lucide-react';
 import { CitySelect } from './CitySelect';
 
+const SEARCH_DEBOUNCE_MS = 350;
+
 export const SearchBar: React.FC = () => {
-  const { filters, updateFilterField, resetFilters } = useTrips();
+  const { filters, setFilters, updateFilterField, resetFilters, isSearching, setIsSearching } = useTrips();
   const { t } = useLanguage();
 
+  const [localQuery, setLocalQuery] = useState(filters.query);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setLocalQuery(filters.query);
+  }, [filters.query]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const commitQuery = useCallback(
+    (nextQuery: string) => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      setFilters((prev) => {
+        const trimmed = nextQuery.trim();
+        let nextSortBy = prev.sortBy;
+        if (trimmed && prev.sortBy === 'date_asc') {
+          nextSortBy = 'relevance';
+        } else if (!trimmed && prev.sortBy === 'relevance') {
+          nextSortBy = 'date_asc';
+        }
+        if (prev.query === nextQuery && prev.sortBy === nextSortBy) {
+          return prev;
+        }
+        return { ...prev, query: nextQuery, sortBy: nextSortBy };
+      });
+      setIsSearching(false);
+    },
+    [setFilters, setIsSearching]
+  );
+
+  const handleQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setLocalQuery(val);
+
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    if (val === filters.query) {
+      setIsSearching(false);
+      return;
+    }
+
+    setIsSearching(true);
+    debounceTimerRef.current = setTimeout(() => {
+      commitQuery(val);
+    }, SEARCH_DEBOUNCE_MS);
+  };
+
+  const handleQueryKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitQuery(localQuery);
+    }
+  };
+
+  const handleResetAll = () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    setLocalQuery('');
+    setIsSearching(false);
+    resetFilters();
+  };
+
   const hasActiveFilters = Boolean(
-    filters.query || filters.departureCity || filters.arrivalCity || filters.minWeight || filters.maxWeight
+    localQuery || filters.query || filters.departureCity || filters.arrivalCity || filters.minWeight || filters.maxWeight
   );
 
   return (
@@ -21,17 +99,39 @@ export const SearchBar: React.FC = () => {
             {/* General Search Input */}
             <div className="md:col-span-5 relative">
               <label htmlFor="search-query" className="sr-only">Search trips, cities, or keywords</label>
-              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
+              <div className="absolute inset-y-0 left-0 z-10 pl-3.5 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
                 <Search className="w-4 h-4" />
               </div>
               <input
                 id="search-query"
                 type="text"
-                value={filters.query}
-                onChange={(e) => updateFilterField('query', e.target.value)}
+                value={localQuery}
+                onChange={handleQueryChange}
+                onKeyDown={handleQueryKeyDown}
                 placeholder={t('searchQueryPlaceholder')}
-                className="w-full pl-10 pr-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                className="w-full pl-10 pr-9 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
               />
+              {isSearching ? (
+                <div
+                  className="absolute inset-y-0 right-0 z-10 pr-3 flex items-center pointer-events-none"
+                  aria-label="Searching trips"
+                  data-testid="search-loading-spinner"
+                >
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+                </div>
+              ) : localQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalQuery('');
+                    commitQuery('');
+                  }}
+                  aria-label="Clear search query"
+                  className="absolute inset-y-0 right-0 z-10 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
             </div>
 
             {/* Departure City */}
@@ -62,7 +162,8 @@ export const SearchBar: React.FC = () => {
             <div className="md:col-span-1 flex items-center">
               {hasActiveFilters ? (
                 <button
-                  onClick={resetFilters}
+                  type="button"
+                  onClick={handleResetAll}
                   className="w-full py-2.5 px-3 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1 cursor-pointer"
                   title="Clear all filters"
                 >

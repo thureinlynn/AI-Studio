@@ -28,6 +28,14 @@ import {
   issueAdminSessionToken,
   verifyAdminSessionToken,
 } from './adminAuth.ts';
+import {
+  saveUser,
+  findUserById,
+  deleteUserById,
+  saveTrip,
+  getTripById,
+  deleteTripsByUserId,
+} from './storage.ts';
 
 function base64UrlEncode(input: Buffer | string): string {
   return Buffer.from(input)
@@ -578,6 +586,111 @@ test('findServerDuplicateActiveTrip prevents duplicate active posts by the same 
     findServerDuplicateActiveTrip([{ ...existing, status: 'fully_booked' }], duplicateAttempt, refDate),
     null
   );
+});
+
+test('deleteTripsByUserId and deleteUserById remove targeted account and trips without affecting others', async () => {
+  const testUid = `test-del-user-${Date.now()}`;
+  const otherUid = `test-keep-user-${Date.now()}`;
+  const testTripId = `trip-del-${Date.now()}`;
+  const keepTripId = `trip-keep-${Date.now()}`;
+
+  try {
+    await saveUser({
+      id: testUid,
+      name: 'Disposable User',
+      email: `${testUid}@example.com`,
+      role: 'user',
+    });
+    await saveUser({
+      id: otherUid,
+      name: 'Keep User',
+      email: `${otherUid}@example.com`,
+      role: 'user',
+    });
+
+    await saveTrip({
+      id: testTripId,
+      userId: testUid,
+      traveler: {
+        name: 'Disposable User',
+        avatarUrl: '',
+        bio: '',
+        isVerified: false,
+        rating: 5,
+        reviewCount: 0,
+        memberSince: '2026',
+        tripsCompleted: 0,
+        languages: ['English'],
+      },
+      departureCity: 'Bangkok',
+      departureCountry: 'Thailand',
+      arrivalCity: 'Yangon',
+      arrivalCountry: 'Myanmar',
+      departureDate: '2026-12-20',
+      arrivalDate: '2026-12-21',
+      lastDropOffDate: '2026-12-19',
+      checkOutDate: '2026-12-21',
+      dropOffLocationNote: '',
+      pickUpLocationNote: '',
+      weightAvailableKg: 5,
+      weightCapacityKg: 10,
+      serviceFeeType: 'free',
+      announcement: 'Disposable trip',
+      acceptedItems: [],
+      prohibitedItems: [],
+      contacts: { whatsapp: '', viber: '', telegram: '', preferred: 'whatsapp' },
+      createdAt: new Date().toISOString(),
+      status: 'active',
+    });
+
+    await saveTrip({
+      id: keepTripId,
+      userId: otherUid,
+      traveler: {
+        name: 'Keep User',
+        avatarUrl: '',
+        bio: '',
+        isVerified: false,
+        rating: 5,
+        reviewCount: 0,
+        memberSince: '2026',
+        tripsCompleted: 0,
+        languages: ['English'],
+      },
+      departureCity: 'Singapore',
+      departureCountry: 'Singapore',
+      arrivalCity: 'Tokyo',
+      arrivalCountry: 'Japan',
+      departureDate: '2026-12-20',
+      arrivalDate: '2026-12-21',
+      lastDropOffDate: '2026-12-19',
+      checkOutDate: '2026-12-21',
+      dropOffLocationNote: '',
+      pickUpLocationNote: '',
+      weightAvailableKg: 5,
+      weightCapacityKg: 10,
+      serviceFeeType: 'free',
+      announcement: 'Other user trip',
+      acceptedItems: [],
+      prohibitedItems: [],
+      contacts: { whatsapp: '', viber: '', telegram: '', preferred: 'whatsapp' },
+      createdAt: new Date().toISOString(),
+      status: 'active',
+    });
+
+    const removedTrips = await deleteTripsByUserId(testUid);
+    assert.equal(removedTrips, 1);
+    assert.equal(await getTripById(testTripId), null);
+    assert.ok(await getTripById(keepTripId));
+
+    const deletedProfile = await deleteUserById(testUid);
+    assert.equal(deletedProfile, true);
+    assert.equal(await findUserById(testUid), null);
+    assert.ok(await findUserById(otherUid));
+  } finally {
+    await deleteTripsByUserId(otherUid);
+    await deleteUserById(otherUid);
+  }
 });
 
 

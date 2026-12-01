@@ -443,6 +443,34 @@ export async function updateUserById(id: string, updated: UserAccount): Promise<
   return merged;
 }
 
+export async function deleteTripsByUserId(userId: string): Promise<number> {
+  await getAllTrips();
+  const cleanUserId = userId.trim();
+  if (!cleanUserId) return 0;
+  const before = inMemoryTrips.length;
+  inMemoryTrips = inMemoryTrips.filter((t) => t.userId !== cleanUserId);
+  const removed = before - inMemoryTrips.length;
+  if (removed > 0) {
+    writeFileTrips(inMemoryTrips);
+    await setKvData('luukyone_trips', inMemoryTrips);
+  }
+  return removed;
+}
+
+export async function deleteUserById(id: string): Promise<boolean> {
+  await getAllUsers();
+  const cleanId = id.trim();
+  if (!cleanId) return false;
+  const before = inMemoryUsers.length;
+  inMemoryUsers = inMemoryUsers.filter((u) => u.id !== cleanId);
+  if (inMemoryUsers.length !== before) {
+    writeFileUsers(inMemoryUsers);
+    await setKvData('luukyone_users', inMemoryUsers);
+    return true;
+  }
+  return false;
+}
+
 export async function syncUserInfoToTrips(targetUser: UserAccount): Promise<number> {
   await getAllTrips();
   let updatedCount = 0;

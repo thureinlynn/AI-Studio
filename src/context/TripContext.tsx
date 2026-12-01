@@ -37,10 +37,20 @@ export interface PublicTravelerInfo {
 
 export type AppTab = 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings' | 'admin';
 
+export interface ConfirmDialogConfig {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  variant?: 'primary' | 'danger';
+  onConfirm: () => void | Promise<void>;
+}
+
 interface TripContextType {
   trips: TripPost[];
   cargoPartners: CargoPartner[];
   isLoadingTrips: boolean;
+  isSearching: boolean;
+  setIsSearching: React.Dispatch<React.SetStateAction<boolean>>;
   selectedTripId: string | null;
   selectedTrip: TripPost | null;
   selectedPartnerId: string | null;
@@ -84,11 +94,13 @@ interface TripContextType {
   updateTrip: (id: string, updates: Partial<TripPost>) => Promise<TripPost | null>;
   syncUserFieldsToTrips: (targetUser: User) => Promise<void>;
   deleteTrip: (id: string) => void;
+  removeUserTripsLocally: (userId: string) => void;
   toggleTripStatus: (id: string) => void;
   saveCargoPartner: (partnerData: Partial<CargoPartner>, isNew?: boolean) => Promise<CargoPartner>;
   deleteCargoPartner: (id: string) => Promise<boolean>;
   getTravelerCompletedCount: (traveler: { name?: string; userId?: string }) => number;
-  confirmDialog: { title: string; message: string; onConfirm: () => void } | null;
+  confirmDialog: ConfirmDialogConfig | null;
+  openConfirmDialog: (config: ConfirmDialogConfig) => void;
   closeConfirmDialog: () => void;
   resetAllDataToDemoBeginning: () => void;
 }
@@ -197,6 +209,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(true);
+  const [isSearching, setIsSearching] = useState<boolean>(false);
   const [editingTrip, setEditingTrip] = useState<TripPost | null>(null);
 
   const [filters, setFilters] = useState<TripFilters>(defaultFilters);
@@ -205,11 +218,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isSafetyModalOpen, setIsSafetyModalOpen] = useState(false);
   const [isMyTripsModalOpen, setIsMyTripsModalOpen] = useState(false);
   const [isCalculatorModalOpen, setIsCalculatorModalOpen] = useState(false);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    message: string;
-    onConfirm: () => void;
-  } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogConfig | null>(null);
+
+  const openConfirmDialog = useCallback((config: ConfirmDialogConfig) => {
+    setConfirmDialog(config);
+  }, []);
 
   const closeConfirmDialog = useCallback(() => setConfirmDialog(null), []);
 
@@ -577,6 +590,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const resetFilters = useCallback(() => {
+    setIsSearching(false);
     setFilters(defaultFilters);
   }, []);
 
@@ -787,6 +801,19 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       },
     });
   }, [trips, selectedTripId, closeTripDetail, getAuthHeaders]);
+
+  const removeUserTripsLocally = useCallback(
+    (userId: string) => {
+      if (!userId) return;
+      const next = tripsRef.current.filter((t) => t.userId !== userId);
+      tripsRef.current = next;
+      setTrips(next);
+      if (selectedTripId && !next.some((t) => t.id === selectedTripId)) {
+        closeTripDetail();
+      }
+    },
+    [selectedTripId, closeTripDetail]
+  );
 
   const toggleTripStatus = useCallback((id: string) => {
     const tripToToggle = trips.find((t) => t.id === id);
@@ -1008,6 +1035,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       trips,
       cargoPartners,
       isLoadingTrips,
+      isSearching,
+      setIsSearching,
       selectedTripId,
       selectedTrip,
       selectedPartnerId,
@@ -1051,11 +1080,13 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updateTrip,
       syncUserFieldsToTrips,
       deleteTrip,
+      removeUserTripsLocally,
       toggleTripStatus,
       saveCargoPartner,
       deleteCargoPartner,
       getTravelerCompletedCount,
       confirmDialog,
+      openConfirmDialog,
       closeConfirmDialog,
       resetAllDataToDemoBeginning,
     }),
@@ -1063,6 +1094,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       trips,
       cargoPartners,
       isLoadingTrips,
+      isSearching,
       selectedTripId,
       selectedTrip,
       selectedPartnerId,
@@ -1105,11 +1137,13 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updateTrip,
       syncUserFieldsToTrips,
       deleteTrip,
+      removeUserTripsLocally,
       toggleTripStatus,
       saveCargoPartner,
       deleteCargoPartner,
       getTravelerCompletedCount,
       confirmDialog,
+      openConfirmDialog,
       closeConfirmDialog,
       resetAllDataToDemoBeginning,
     ]

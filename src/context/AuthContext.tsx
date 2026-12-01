@@ -13,9 +13,11 @@ import {
   User as FirebaseUser,
   EmailAuthProvider,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  deleteUser,
   updatePassword as firebaseUpdatePassword,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, deleteDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { formatMemberSince } from '../utils/tripUtils';
 import { getDicebearAvatar, normalizeAvatarUrl, isAuthenticPhotoUrl } from '../utils/userUtils';
 import {
@@ -53,6 +55,7 @@ export interface AuthContextType {
   ) => Promise<{ success: boolean; error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
   updatePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  deleteAccount: () => Promise<{ success: boolean; deletedUserId?: string; error?: string }>;
   logout: () => Promise<void>;
   updateUserContacts: (contacts: { whatsapp: string; viber: string; telegram: string; facebook?: string; phone?: string }) => Promise<void>;
   updateUserAvatar: (avatarUrl: string) => Promise<void>;
@@ -824,6 +827,130 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
+  const deleteAccount = async (): Promise<{ success: boolean; deletedUserId?: string; error?: string }> => {
+    if (!user) {
+      return { success: false, error: 'No signed-in account found.' };
+    }
+
+    const currentFbUser = auth.currentUser;
+    const deletedUserId = currentFbUser?.uid || user.id;
+
+    try {
+      // Check recent-login requirement before wiping Firestore / server records
+      if (currentFbUser) {
+        const lastSignInMs = currentFbUser.metadata?.lastSignInTime
+          ? new Date(currentFbUser.metadata.lastSignInTime).getTime()
+          : Date.now();
+        const needsRecentLogin = Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs > 4.5 * 60 * 1000;
+        const hasGoogle = Array.isArray(currentFbUser.providerData) &&
+          currentFbUser.providerData.some((p) => p?.providerId === 'google.com');
+
+        if (needsRecentLogin) {
+          if (hasGoogle) {
+            try {
+              const provider = new GoogleAuthProvider();
+              await reauthenticateWithPopup(currentFbUser, provider);
+            } catch {
+              return {
+                success: false,
+                error: 'For your security, please re-confirm your Google sign-in to delete your account.',
+              };
+            }
+          } else {
+            return {
+              success: false,
+              error: 'For your security, please sign out and sign back in, then try deleting your account again.',
+            };
+          }
+        }
+      }
+
+      const headers = await getAuthHeaders();
+
+      // 1. Delete user trips and profile from Firestore while auth token is active
+      if (currentFbUser) {
+        try {
+          const tripsQuery = query(
+            collection(db, 'trips'),
+            where('userId', '==', currentFbUser.uid)
+          );
+          const tripsSnap = await getDocs(tripsQuery);
+          await Promise.all(
+            tripsSnap.docs.map((tripDoc) => deleteDoc(tripDoc.ref).catch(() => {}))
+          );
+        } catch (err) {
+          console.warn('[Firestore] Failed to remove user trips during account deletion:', err);
+        }
+
+        try {
+          await deleteDoc(doc(db, 'users', currentFbUser.uid));
+        } catch (err) {
+          console.warn('[Firestore] Failed to remove user profile during account deletion:', err);
+        }
+      }
+
+      // 2. Delete user profile and trips from server database
+      if (headers.Authorization) {
+        const res = await fetch('/api/users/me', {
+          method: 'DELETE',
+          headers,
+        });
+        if (!res.ok && res.status !== 404) {
+          const data = await res.json().catch(() => ({}));
+          return {
+            success: false,
+            error: data?.error || 'Failed to delete your account from the database.',
+          };
+        }
+      }
+
+      // 3. Delete Firebase Authentication user
+      if (currentFbUser) {
+        try {
+          await deleteUser(currentFbUser);
+        } catch (err: any) {
+          if (err?.code === 'auth/requires-recent-login') {
+            return {
+              success: false,
+              error: 'For your security, please sign out and sign back in, then try deleting your account again.',
+            };
+          }
+          return {
+            success: false,
+            error: err?.message || 'Failed to remove authentication account.',
+          };
+        }
+      }
+
+      // 4. Clear local auth state and caches
+      try {
+        await signOut(auth);
+      } catch {}
+      setAdminToken(null);
+      try {
+        sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      } catch {}
+      try {
+        const rawDates = localStorage.getItem(ACCOUNT_CREATION_KEY);
+        if (rawDates && user.email) {
+          const parsed = JSON.parse(rawDates);
+          delete parsed[user.email.trim().toLowerCase()];
+          localStorage.setItem(ACCOUNT_CREATION_KEY, JSON.stringify(parsed));
+        }
+      } catch {}
+      localStorage.removeItem(STORAGE_KEY);
+      setFirebaseUser(null);
+      setUser(null);
+
+      return { success: true, deletedUserId };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Failed to delete account. Please try again.',
+      };
+    }
+  };
+
   const updateUserContacts = async (contacts: { whatsapp: string; viber: string; telegram: string; facebook?: string; phone?: string }) => {
     if (!user) return;
     const updated: User = {
@@ -978,6 +1105,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signUpWithFirebase,
         sendPasswordReset,
         updatePassword,
+        deleteAccount,
         logout,
         updateUserContacts,
         updateUserAvatar,

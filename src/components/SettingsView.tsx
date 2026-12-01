@@ -19,19 +19,30 @@ import {
   Sparkles,
   Smartphone,
   User,
+  KeyRound,
+  Trash2,
 } from 'lucide-react';
 import { getProxiedImageUrl } from '../utils/adUtils';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useAuth } from '../context/AuthContext';
-import { KeyRound } from 'lucide-react';
 
 export const SettingsView: React.FC = () => {
   const { language, setLanguage, t } = useLanguage();
   const { theme, setTheme } = useTheme();
-  const { weightUnit, setWeightUnit, currency, setCurrency, resetFilters, openSafetyModal } = useTrips();
+  const {
+    weightUnit,
+    setWeightUnit,
+    currency,
+    setCurrency,
+    resetFilters,
+    openSafetyModal,
+    openConfirmDialog,
+    removeUserTripsLocally,
+    setActiveTab,
+  } = useTrips();
   const { isInstallable, isInstalled, isIOS } = usePWAInstall();
-  const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar, isAdmin } = useAuth();
+  const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar, deleteAccount, isAdmin } = useAuth();
   const isGoogleUser =
     user?.authProvider === 'google' ||
     user?.isGoogleVerified ||
@@ -49,6 +60,8 @@ export const SettingsView: React.FC = () => {
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [avatarSuccess, setAvatarSuccess] = useState<string | null>(null);
   const [isSavingAvatar, setIsSavingAvatar] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
   const handleClearFilters = () => {
     resetFilters();
@@ -96,6 +109,31 @@ export const SettingsView: React.FC = () => {
     } else {
       setPasswordError(res.error || 'Failed to update password.');
     }
+  };
+
+  const handleRequestDeleteAccount = () => {
+    if (!isAuthenticated || !user) return;
+    setDeleteAccountError(null);
+    openConfirmDialog({
+      title: 'Delete Account Permanently',
+      message: `Are you sure you want to delete your account (${user.email || user.name})? This will permanently erase your profile and all your posted trips from our database. This action cannot be undone.`,
+      confirmLabel: 'Delete Account',
+      variant: 'danger',
+      onConfirm: async () => {
+        setIsDeletingAccount(true);
+        setDeleteAccountError(null);
+        const res = await deleteAccount();
+        setIsDeletingAccount(false);
+        if (res.success) {
+          if (res.deletedUserId) {
+            removeUserTripsLocally(res.deletedUserId);
+          }
+          setActiveTab('browse');
+        } else {
+          setDeleteAccountError(res.error || 'Failed to delete your account.');
+        }
+      },
+    });
   };
 
   return (
@@ -607,6 +645,43 @@ export const SettingsView: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* Delete Account Section (Authenticated Users) */}
+      {isAuthenticated && user && (
+        <section className="bg-rose-50/60 dark:bg-rose-950/20 rounded-3xl p-6 border border-rose-200/80 dark:border-rose-900/50 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 border border-rose-200 dark:border-rose-900/60">
+                <Trash2 className="w-4.5 h-4.5" />
+              </div>
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Delete Account
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-xl">
+                  Permanently remove your account, profile details, and all your posted trip listings from the database.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isDeletingAccount}
+              onClick={handleRequestDeleteAccount}
+              className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm shadow-rose-600/20 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{isDeletingAccount ? 'Deleting...' : 'Delete Account'}</span>
+            </button>
+          </div>
+
+          {deleteAccountError && (
+            <div className="p-3 bg-rose-100/80 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-xl text-rose-800 dark:text-rose-300 text-xs font-medium">
+              {deleteAccountError}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* About Box */}
       <div className="bg-slate-100/80 dark:bg-slate-900/50 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">

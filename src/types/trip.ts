@@ -73,5 +73,5 @@ export interface TripFilters {
   minWeight?: number;
   maxWeight?: number;
   dateFrom?: string;
-  sortBy: 'date_asc' | 'weight_desc' | 'newest';
+  sortBy: 'date_asc' | 'weight_desc' | 'newest' | 'relevance';
 }
