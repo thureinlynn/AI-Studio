@@ -668,7 +668,7 @@ export const SearchBar: React.FC = () => {
                         className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                           active
                             ? 'bg-blue-600 border-blue-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
                         }`}
                       >
                         {opt.label}
@@ -702,7 +702,7 @@ export const SearchBar: React.FC = () => {
                         className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                           active
                             ? 'bg-blue-600 border-blue-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
                         }`}
                       >
                         {opt.label}
@@ -727,7 +727,7 @@ export const SearchBar: React.FC = () => {
                     className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                       !filters.dateTo
                         ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
                     }`}
                   >
                     Anytime
@@ -738,7 +738,7 @@ export const SearchBar: React.FC = () => {
                     className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                       filters.dateTo === datePreset7
                         ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
                     }`}
                   >
                     7 days
@@ -749,7 +749,7 @@ export const SearchBar: React.FC = () => {
                     className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                       filters.dateTo === datePreset14
                         ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
                     }`}
                   >
                     14 days
@@ -760,7 +760,7 @@ export const SearchBar: React.FC = () => {
                     aria-label="Drop-off before date"
                     value={filters.dateTo || ''}
                     onChange={(e) => updateFilterField('dateTo', e.target.value || undefined)}
-                    className="px-2 py-1 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+                    className="px-2 py-1 rounded-lg text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
