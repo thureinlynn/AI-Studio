@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { TripPost } from '../types/trip';
 import { useTrips } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatDateDisplay } from '../utils/tripUtils';
+import { getTripMatchSnippet } from '../utils/searchEngine';
 import { normalizeAvatarUrl, handleAvatarImageError, isGoogleVerifiedUser } from '../utils/userUtils';
 import { GoogleVerifiedBadge } from './GoogleVerifiedBadge';
 import { CountryFlagByName } from './CountrySelect';
@@ -11,9 +12,10 @@ import { ArrowRight, Calendar, Clock, ChevronRight } from 'lucide-react';
 
 interface TripCardProps {
   trip: TripPost;
+  matchQuery?: string;
 }
 
-export const TripCard: React.FC<TripCardProps> = React.memo(({ trip }) => {
+export const TripCard: React.FC<TripCardProps> = React.memo(({ trip, matchQuery }) => {
   const { openTripDetail, openPublicProfile, getTravelerCompletedCount } = useTrips();
   const { user } = useAuth();
   const { t } = useLanguage();
@@ -31,6 +33,10 @@ export const TripCard: React.FC<TripCardProps> = React.memo(({ trip }) => {
     name: trip.traveler.name,
     userId: trip.userId,
   });
+  const matchSnippet = useMemo(
+    () => getTripMatchSnippet(trip, matchQuery),
+    [trip, matchQuery]
+  );
 
   return (
     <article
@@ -95,6 +101,23 @@ export const TripCard: React.FC<TripCardProps> = React.memo(({ trip }) => {
             </div>
           </div>
         </div>
+
+        {/* Highlighted Secondary Match Context */}
+        {matchSnippet && (
+          <div
+            data-testid="trip-match-snippet"
+            className="mb-3 px-2.5 py-1.5 rounded-lg bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 text-[11px] text-slate-700 dark:text-slate-200 truncate"
+          >
+            <span className="font-semibold text-amber-800 dark:text-amber-300 mr-1">
+              {matchSnippet.sourceLabel}:
+            </span>
+            <span>{matchSnippet.before}</span>
+            <mark className="bg-amber-200/90 dark:bg-amber-700/70 text-slate-900 dark:text-white px-0.5 rounded font-semibold">
+              {matchSnippet.match}
+            </mark>
+            <span>{matchSnippet.after}</span>
+          </div>
+        )}
       </div>
 
       {/* Footer: Traveler Profile Snapshot & Details Action */}

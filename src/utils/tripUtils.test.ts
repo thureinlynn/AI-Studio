@@ -421,6 +421,67 @@ test('fuzzyMatchAndRankTrips and filterAndSortTrips handle typos, multi-word que
     multiWordResults.map((t) => t.id),
     ['direct-city']
   );
+
+  // 4. Smart natural-language query ("bkk to rgn 10kg free docs") filters route + weight + fee + synonym
+  const smartHeavyBangkokYangon = makeTrip('smart-heavy', {
+    departureCity: 'Bangkok',
+    arrivalCity: 'Yangon',
+    weightAvailableKg: 15,
+    serviceFeeType: 'free',
+    acceptedItems: ['Documents'],
+    departureDate: '2026-12-08',
+    lastDropOffDate: '2026-12-07',
+    checkOutDate: '2026-12-09',
+  });
+  const smartPaidBangkokYangon = makeTrip('smart-paid', {
+    departureCity: 'Bangkok',
+    arrivalCity: 'Yangon',
+    weightAvailableKg: 20,
+    serviceFeeType: 'shared_cost',
+    acceptedItems: ['Documents'],
+    departureDate: '2026-12-06',
+    lastDropOffDate: '2026-12-05',
+    checkOutDate: '2026-12-07',
+  });
+  const smartLightBangkokYangon = makeTrip('smart-light', {
+    departureCity: 'Bangkok',
+    arrivalCity: 'Yangon',
+    weightAvailableKg: 5,
+    serviceFeeType: 'free',
+    acceptedItems: ['Documents'],
+    departureDate: '2026-12-15',
+    lastDropOffDate: '2026-12-14',
+    checkOutDate: '2026-12-16',
+  });
+
+  const smartPool = [smartPaidBangkokYangon, smartLightBangkokYangon, smartHeavyBangkokYangon];
+  const smartResults = filterAndSortTrips(
+    smartPool,
+    { query: 'bkk to rgn 10kg free docs', departureCity: '', arrivalCity: '', sortBy: 'relevance' },
+    { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
+  );
+  assert.deepEqual(
+    smartResults.map((t) => t.id),
+    ['smart-heavy']
+  );
+
+  // 5. dateTo, serviceFeeType, and weight_desc structured filters
+  const filteredStructured = filterAndSortTrips(
+    smartPool,
+    {
+      query: '',
+      departureCity: '',
+      arrivalCity: '',
+      dateTo: '2026-12-10',
+      serviceFeeType: 'all',
+      sortBy: 'weight_desc',
+    },
+    { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
+  );
+  assert.deepEqual(
+    filteredStructured.map((t) => t.id),
+    ['smart-paid', 'smart-heavy']
+  );
 });
 
 

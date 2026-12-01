@@ -4,6 +4,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { TripCard } from './TripCard';
 import { AdsterraAdCard } from './AdsterraAdCard';
 import { deduplicateActiveTrips, filterAndSortTrips } from '../utils/tripUtils';
+import { findDidYouMeanSuggestion } from '../utils/searchEngine';
 import {
   buildPartnerMatchGroupKey,
   filterMatchingCargoPartners,
@@ -47,7 +48,9 @@ export const TripList: React.FC = () => {
     hasLocationOrQueryFilter ||
     filters.minWeight !== undefined ||
     filters.maxWeight !== undefined ||
-    filters.dateFrom
+    filters.dateFrom ||
+    filters.dateTo ||
+    (filters.serviceFeeType && filters.serviceFeeType !== 'all')
   );
 
   // Collapse any accidental duplicate active trips (same traveler, route, and dates)
@@ -59,6 +62,11 @@ export const TripList: React.FC = () => {
   const filteredTrips = useMemo(() => {
     return filterAndSortTrips(uniqueTrips, filters);
   }, [uniqueTrips, filters]);
+
+  const didYouMean = useMemo(() => {
+    if (filteredTrips.length > 0 || !filters.query.trim()) return null;
+    return findDidYouMeanSuggestion(uniqueTrips, filters.query);
+  }, [filteredTrips.length, filters.query, uniqueTrips]);
 
   // Match active Cargo Partners when country/city/keyword search filters are active
   const matchingPartners = useMemo(() => {
@@ -141,7 +149,16 @@ export const TripList: React.FC = () => {
   // Reset displayedCount when search inputs change
   useEffect(() => {
     setDisplayedCount(10);
-  }, [filters.query, filters.departureCity, filters.arrivalCity, filters.minWeight, filters.maxWeight, filters.dateFrom]);
+  }, [
+    filters.query,
+    filters.departureCity,
+    filters.arrivalCity,
+    filters.minWeight,
+    filters.maxWeight,
+    filters.dateFrom,
+    filters.dateTo,
+    filters.serviceFeeType,
+  ]);
 
   // Render displayedCount items when unfiltered, or all matching results when filtered
   const visibleTrips = useMemo(() => {
@@ -243,6 +260,7 @@ export const TripList: React.FC = () => {
                 <option value="relevance">Best Match (Relevance)</option>
               )}
               <option value="date_asc">{t('sortDateAsc')}</option>
+              <option value="weight_desc">Most Weight Available</option>
               <option value="newest">{t('sortNewest')}</option>
             </select>
           </div>
@@ -292,6 +310,18 @@ export const TripList: React.FC = () => {
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto leading-relaxed">
               {t('noMatchingDesc')}
             </p>
+            {didYouMean && (
+              <div className="mt-3 flex items-center justify-center">
+                <button
+                  type="button"
+                  data-testid="did-you-mean-btn"
+                  onClick={() => updateFilterField('query', didYouMean.suggestedQuery)}
+                  className="px-3.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors cursor-pointer"
+                >
+                  Did you mean &ldquo;{didYouMean.label}&rdquo;?
+                </button>
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-center gap-3 pt-2">
             {hasActiveFilters && (
@@ -316,13 +346,25 @@ export const TripList: React.FC = () => {
         <>
           {filteredTrips.length === 0 && matchingPartnerAds.length > 0 && (
             <div className="mb-4 px-4 py-3 rounded-2xl bg-sky-50/80 dark:bg-slate-900 border border-sky-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <span className="text-slate-700 dark:text-slate-300 font-medium">
-                {t('noMatchingTitle')} — showing Cargo Partners serving your search:
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-slate-700 dark:text-slate-300 font-medium">
+                  {t('noMatchingTitle')} — showing Cargo Partners serving your search:
+                </span>
+                {didYouMean && (
+                  <button
+                    type="button"
+                    data-testid="did-you-mean-btn"
+                    onClick={() => updateFilterField('query', didYouMean.suggestedQuery)}
+                    className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-semibold hover:bg-blue-100 transition-colors cursor-pointer"
+                  >
+                    Did you mean &ldquo;{didYouMean.label}&rdquo;?
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={resetFilters}
-                className="self-start sm:self-auto px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                className="self-start sm:self-auto px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
               >
                 {t('clearFilters')}
               </button>
@@ -336,7 +378,7 @@ export const TripList: React.FC = () => {
           >
             {feedItems.map((item) =>
               item.type === 'trip' ? (
-                <TripCard key={item.trip.id} trip={item.trip} />
+                <TripCard key={item.trip.id} trip={item.trip} matchQuery={filters.query} />
               ) : (
                 <AdsterraAdCard
                   key={item.id}

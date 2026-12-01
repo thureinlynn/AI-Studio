@@ -41,6 +41,12 @@ test('filterCities and getCustomCityCandidate handle preloaded matches and custo
   const zurichMatches = filterCities('zrh');
   assert.ok(zurichMatches.some((c) => c.city === 'Zurich' && c.country === 'Switzerland'));
 
+  // Fuzzy typo tolerance in city dropdown
+  const typoBangkok = filterCities('Bangok');
+  assert.ok(typoBangkok.some((c) => c.city === 'Bangkok'));
+  const typoSingapore = filterCities('Singapor');
+  assert.ok(typoSingapore.some((c) => c.city === 'Singapore'));
+
   assert.equal(getCustomCityCandidate(''), '');
   assert.equal(getCustomCityCandidate('Chicago'), '');
   assert.equal(getCustomCityCandidate('ord'), '');

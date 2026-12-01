@@ -1,5 +1,6 @@
 import Fuse from 'fuse.js';
 import { TripPost, TripFilters } from '../types/trip';
+import { parseSmartSearchQuery } from './searchEngine';
 
 const ALLOWED_FACEBOOK_HOSTS = new Set([
   'facebook.com',
@@ -344,10 +345,26 @@ function matchesSingleCharToken(trip: TripPost, token: string): boolean {
   return haystack.includes(token);
 }
 
+function matchesLocationValue(city: string, country: string, target: string): boolean {
+  const normTarget = target.trim().toLowerCase();
+  if (!normTarget) return true;
+  const cLower = (city || '').trim().toLowerCase();
+  const coLower = (country || '').trim().toLowerCase();
+  if (cLower.includes(normTarget) || coLower.includes(normTarget)) {
+    return true;
+  }
+  const fuse = new Fuse([{ city, country }], {
+    includeScore: true,
+    threshold: 0.35,
+    keys: ['city', 'country'],
+  });
+  return fuse.search(normTarget).length > 0;
+}
+
 /**
- * Performs typo-tolerant fuzzy search across trip fields using Fuse.js and returns
- * matches sorted by relevance score (lowest Fuse score = best match).
- * Supports multi-word queries by requiring every search token to match.
+ * Performs intelligent typo-tolerant fuzzy search across trip fields using Fuse.js
+ * combined with natural-language intent extraction (directional routes, minimum kg,
+ * fee types, IATA/city shorthands, and parcel category synonyms).
  */
 export function fuzzyMatchAndRankTrips(
   trips: readonly TripPost[],
@@ -358,18 +375,53 @@ export function fuzzyMatchAndRankTrips(
     return trips.map((trip) => ({ trip, score: 0 }));
   }
 
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) {
-    return trips.map((trip) => ({ trip, score: 0 }));
+  const parsed = parseSmartSearchQuery(trimmed);
+
+  // Step 1: Narrow candidates by any structured intent parsed from natural language
+  const candidates = trips.filter((trip) => {
+    if (parsed.isDirectionalRoute && parsed.routeFrom && parsed.routeTo) {
+      if (!matchesLocationValue(trip.departureCity, trip.departureCountry, parsed.routeFrom)) {
+        return false;
+      }
+      if (!matchesLocationValue(trip.arrivalCity, trip.arrivalCountry, parsed.routeTo)) {
+        return false;
+      }
+    }
+    if (parsed.minWeightKg !== undefined && trip.weightAvailableKg < parsed.minWeightKg) {
+      return false;
+    }
+    if (parsed.serviceFeeType !== undefined && trip.serviceFeeType !== parsed.serviceFeeType) {
+      return false;
+    }
+    return true;
+  });
+
+  if (candidates.length === 0) {
+    return [];
   }
 
-  const fuse = new Fuse(trips as TripPost[], TRIP_FUSE_OPTIONS);
+  // If query was purely structured (e.g. "BKK to RGN 10kg free"), return candidates ordered by spare weight & recency
+  if (parsed.keywords.length === 0) {
+    return [...candidates]
+      .sort((a, b) => {
+        if (b.weightAvailableKg !== a.weightAvailableKg) {
+          return b.weightAvailableKg - a.weightAvailableKg;
+        }
+        return (a.departureDate || a.lastDropOffDate || '').localeCompare(
+          b.departureDate || b.lastDropOffDate || ''
+        );
+      })
+      .map((trip, idx) => ({ trip, score: Math.min(0.4, idx * 0.01) }));
+  }
+
+  const tokens = parsed.keywords;
+  const fuse = new Fuse(candidates as TripPost[], TRIP_FUSE_OPTIONS);
 
   if (tokens.length === 1) {
     const token = tokens[0];
     if (token.length === 1) {
       const lower = token.toLowerCase();
-      return trips
+      return candidates
         .filter((trip) => matchesSingleCharToken(trip, lower))
         .map((trip) => ({ trip, score: 0.1 }));
     }
@@ -386,7 +438,7 @@ export function fuzzyMatchAndRankTrips(
   for (const token of tokens) {
     if (token.length === 1) {
       const lower = token.toLowerCase();
-      trips.forEach((trip, index) => {
+      candidates.forEach((trip, index) => {
         if (matchesSingleCharToken(trip, lower)) {
           scoreByIndex.set(index, (scoreByIndex.get(index) || 0) + 0.1);
           matchCountByIndex.set(index, (matchCountByIndex.get(index) || 0) + 1);
@@ -407,7 +459,7 @@ export function fuzzyMatchAndRankTrips(
   for (const [idx, count] of matchCountByIndex.entries()) {
     if (count === tokens.length) {
       ranked.push({
-        trip: trips[idx],
+        trip: candidates[idx],
         score: (scoreByIndex.get(idx) || 0) / tokens.length,
       });
     }
@@ -462,10 +514,23 @@ export function filterAndSortTrips(
       return false;
     }
 
-    // Date from
+    // Date from / Date to (Drop-off window)
     if (filters.dateFrom) {
       const tripDate = trip.departureDate || trip.lastDropOffDate || '';
       if (tripDate < filters.dateFrom) {
+        return false;
+      }
+    }
+    if (filters.dateTo) {
+      const dropOffOrDep = trip.lastDropOffDate || trip.departureDate || '';
+      if (dropOffOrDep && dropOffOrDep > filters.dateTo) {
+        return false;
+      }
+    }
+
+    // Service fee filter
+    if (filters.serviceFeeType && filters.serviceFeeType !== 'all') {
+      if (trip.serviceFeeType !== filters.serviceFeeType) {
         return false;
       }
     }

@@ -1,3 +1,5 @@
+import Fuse from 'fuse.js';
+
 export interface CityOption {
   city: string;
   country: string;
@@ -151,15 +153,48 @@ export const POPULAR_CITIES: CityOption[] = [
   { city: 'Myawaddy', country: 'Myanmar' },
 ];
 
+const cityFuse = new Fuse(POPULAR_CITIES, {
+  includeScore: true,
+  threshold: 0.32,
+  minMatchCharLength: 2,
+  keys: [
+    { name: 'city', weight: 2.5 },
+    { name: 'code', weight: 2.0 },
+    { name: 'country', weight: 1.2 },
+  ],
+});
+
 export function filterCities(query: string): CityOption[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return POPULAR_CITIES;
-  return POPULAR_CITIES.filter(
+
+  const exactAndSubstring = POPULAR_CITIES.filter(
     (c) =>
       c.city.toLowerCase().includes(normalized) ||
       c.country.toLowerCase().includes(normalized) ||
       (c.code && c.code.toLowerCase().includes(normalized))
   );
+
+  // Rank exact IATA code and prefix city matches first
+  exactAndSubstring.sort((a, b) => {
+    const score = (c: CityOption): number => {
+      const cityLower = c.city.toLowerCase();
+      const codeLower = (c.code || '').toLowerCase();
+      if (codeLower === normalized || cityLower === normalized) return 0;
+      if (cityLower.startsWith(normalized)) return 1;
+      if (codeLower.startsWith(normalized)) return 2;
+      if (cityLower.includes(normalized)) return 3;
+      return 4;
+    };
+    return score(a) - score(b);
+  });
+
+  if (exactAndSubstring.length > 0 || normalized.length < 3) {
+    return exactAndSubstring;
+  }
+
+  // Fallback to Fuse.js fuzzy typo tolerance (e.g. "Bangok" -> "Bangkok", "Singapor" -> "Singapore")
+  return cityFuse.search(normalized).map((r) => r.item);
 }
 
 export function getCustomCityCandidate(query: string): string {

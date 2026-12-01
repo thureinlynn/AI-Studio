@@ -207,6 +207,16 @@ test('filterMatchingCargoPartners matches countries, aliases, city routes, and e
     filterMatchingCargoPartners(partners, { query: 'ship to mars', departureCity: '', arrivalCity: '' }),
     []
   );
+
+  // Smart NLP route with weight/fee modifiers and city typos matches relevant active partners
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'bkk to ygn 10kg free', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['khint-power', 'thai-mm-cargo']
+  );
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Thailnd', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['khint-power', 'thai-mm-cargo']
+  );
 });
 
 test('randomizeCargoPartnersAlternately shuffles fairly and alternates first partner across searches', () => {

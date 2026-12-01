@@ -73,5 +73,7 @@ export interface TripFilters {
   minWeight?: number;
   maxWeight?: number;
   dateFrom?: string;
+  dateTo?: string;
+  serviceFeeType?: 'all' | 'free' | 'voluntary_tip' | 'shared_cost';
   sortBy: 'date_asc' | 'weight_desc' | 'newest' | 'relevance';
 }

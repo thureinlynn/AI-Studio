@@ -1,7 +1,9 @@
+import Fuse from 'fuse.js';
 import type { CargoPartner } from '../types/partner';
 import type { TripFilters } from '../types/trip';
 import { COUNTRIES } from '../data/countries';
 import { POPULAR_CITIES } from '../data/cities';
+import { parseSmartSearchQuery, resolveLocationEntity } from './searchEngine';
 
 const LOCATION_COUNTRY_ALIASES: Record<string, string> = {
   uk: 'United Kingdom',
@@ -51,13 +53,7 @@ export function canonicalizeCountryToken(raw: string): string {
   return norm;
 }
 
-export function doesPartnerMatchLocationTerm(
-  partner: CargoPartner,
-  rawTerm: string
-): boolean {
-  const term = rawTerm.trim().toLowerCase();
-  if (!term || term === 'all') return true;
-
+function matchesLocationDirect(partner: CargoPartner, term: string): boolean {
   const canonicalQuery = canonicalizeCountryToken(term);
   const subTokens = term
     .split(/[\s,/()-]+/)
@@ -93,14 +89,14 @@ export function doesPartnerMatchLocationTerm(
     }
   }
 
-  if (term.length >= 3) {
-    const branchCities = (partner.addresses || [])
-      .map((a) => a.city?.trim().toLowerCase())
-      .filter(Boolean) as string[];
-    const corridors = (partner.serviceRegions || [])
-      .map((r) => r.corridorLabel?.trim().toLowerCase())
-      .filter(Boolean) as string[];
+  const branchCities = (partner.addresses || [])
+    .map((a) => a.city?.trim().toLowerCase())
+    .filter(Boolean) as string[];
+  const corridors = (partner.serviceRegions || [])
+    .map((r) => r.corridorLabel?.trim().toLowerCase())
+    .filter(Boolean) as string[];
 
+  if (term.length >= 3) {
     for (const val of [...branchCities, ...corridors]) {
       if (val === term || val.includes(term) || term.includes(val)) {
         return true;
@@ -111,11 +107,90 @@ export function doesPartnerMatchLocationTerm(
   return false;
 }
 
+export function doesPartnerMatchLocationTerm(
+  partner: CargoPartner,
+  rawTerm: string
+): boolean {
+  const term = rawTerm.trim().toLowerCase();
+  if (!term || term === 'all') return true;
+
+  if (matchesLocationDirect(partner, term)) {
+    return true;
+  }
+
+  // Resolve airport/city/country shorthand or minor spelling typos (e.g. "bkk" -> "Bangkok", "Bangok" -> "Bangkok")
+  const resolved = resolveLocationEntity(term);
+  if (resolved && resolved.toLowerCase() !== term && matchesLocationDirect(partner, resolved.toLowerCase())) {
+    return true;
+  }
+
+  // Strict fuzzy fallback for misspelled countries/cities like "Thailnd" or "Myanmr"
+  if (term.length >= 5) {
+    const searchableLocations = [
+      ...(partner.serviceRegions || []).map((r) => ({ label: canonicalizeCountryToken(r.country) })),
+      ...(partner.serviceRegions || []).map((r) => ({ label: r.country })),
+      ...(partner.addresses || []).map((a) => ({ label: a.country })),
+      ...(partner.addresses || []).map((a) => ({ label: a.city })),
+    ].filter((entry) => entry.label && entry.label.length >= 4);
+
+    if (searchableLocations.length > 0) {
+      const fuse = new Fuse(searchableLocations, {
+        includeScore: true,
+        threshold: 0.25,
+        minMatchCharLength: 4,
+        keys: ['label'],
+      });
+      const hit = fuse.search(term)[0];
+      if (hit && (hit.score ?? 1) <= 0.25) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function doesPartnerMatchTextToken(partner: CargoPartner, token: string): boolean {
+  const lower = token.trim().toLowerCase();
+  if (lower.length < 3) return false;
+
+  const textMatch =
+    partner.name.toLowerCase().includes(lower) ||
+    (partner.shortName || '').toLowerCase().includes(lower) ||
+    (partner.tagline || '').toLowerCase().includes(lower) ||
+    (partner.feedText || '').toLowerCase().includes(lower);
+  if (textMatch) return true;
+
+  if (lower.length >= 4) {
+    const fuse = new Fuse(
+      [
+        {
+          name: partner.name,
+          shortName: partner.shortName || '',
+        },
+      ],
+      {
+        includeScore: true,
+        threshold: 0.25,
+        minMatchCharLength: 4,
+        keys: ['name', 'shortName'],
+      }
+    );
+    const hit = fuse.search(lower)[0];
+    if (hit && (hit.score ?? 1) <= 0.25) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function filterMatchingCargoPartners(
   partners: readonly CargoPartner[],
   filters: Pick<TripFilters, 'query' | 'departureCity' | 'arrivalCity'>
 ): CargoPartner[] {
-  const query = (filters.query || '').trim().toLowerCase();
+  const rawQuery = (filters.query || '').trim();
+  const query = rawQuery.toLowerCase();
   const depRaw = (filters.departureCity || '').trim();
   const arrRaw = (filters.arrivalCity || '').trim();
   const dep = depRaw.toLowerCase() === 'all' ? '' : depRaw;
@@ -124,6 +199,8 @@ export function filterMatchingCargoPartners(
   if (!query && !dep && !arr) {
     return [];
   }
+
+  const parsedQuery = rawQuery ? parseSmartSearchQuery(rawQuery) : null;
 
   return (partners || []).filter((partner) => {
     if (!partner || partner.isDeleted || partner.isActive === false) {
@@ -138,17 +215,28 @@ export function filterMatchingCargoPartners(
       return false;
     }
 
-    if (query) {
-      const locationMatch = doesPartnerMatchLocationTerm(partner, query);
-      if (locationMatch) return true;
+    if (rawQuery && parsedQuery) {
+      // If query specified an explicit directional route ("BKK to RGN 10kg free"), partner must serve both ends
+      if (parsedQuery.isDirectionalRoute && parsedQuery.routeFrom && parsedQuery.routeTo) {
+        return (
+          doesPartnerMatchLocationTerm(partner, parsedQuery.routeFrom) &&
+          doesPartnerMatchLocationTerm(partner, parsedQuery.routeTo)
+        );
+      }
 
-      if (query.length >= 3) {
-        const textMatch =
-          partner.name.toLowerCase().includes(query) ||
-          (partner.shortName || '').toLowerCase().includes(query) ||
-          (partner.tagline || '').toLowerCase().includes(query) ||
-          (partner.feedText || '').toLowerCase().includes(query);
-        if (textMatch) return true;
+      if (doesPartnerMatchLocationTerm(partner, query)) {
+        return true;
+      }
+
+      if (doesPartnerMatchTextToken(partner, query)) {
+        return true;
+      }
+
+      // Evaluate parsed normalized keywords (ignoring stripped modifiers like "10kg", "free", "to")
+      if (parsedQuery.keywords.length > 0) {
+        return parsedQuery.keywords.every(
+          (kw) => doesPartnerMatchLocationTerm(partner, kw) || doesPartnerMatchTextToken(partner, kw)
+        );
       }
 
       return false;
