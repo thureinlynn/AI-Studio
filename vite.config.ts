@@ -17,6 +17,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'robots.txt',
+          'googlec247b0f225e80c29.html',
         ],
         manifest: {
           id: '/',
@@ -61,7 +62,7 @@ export default defineConfig(() => {
             'assets/aistudio/Screenshot_*',
             'assets/aistudio/Gemini_Generated_Image_*',
           ],
-          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/ads\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/ads\//, /^\/google[a-z0-9]+\.html$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -221,7 +221,16 @@ async function startServer() {
     }
   });
 
-  // SEO Routes: Robots.txt & Dynamic Sitemap.xml
+  // SEO Routes: Google Search Console verification, Robots.txt & Dynamic Sitemap.xml
+  app.get('/googlec247b0f225e80c29.html', (_req, res) => {
+    const verificationPath = path.resolve(__dirname, 'public/googlec247b0f225e80c29.html');
+    if (fs.existsSync(verificationPath)) {
+      res.type('text/html').sendFile(verificationPath);
+    } else {
+      res.type('text/html').send('google-site-verification: googlec247b0f225e80c29.html');
+    }
+  });
+
   app.get('/robots.txt', (req, res) => {
     const robotsPath = path.resolve(__dirname, 'public/robots.txt');
     if (fs.existsSync(robotsPath)) {
