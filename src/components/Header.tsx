@@ -74,6 +74,14 @@ export const Header: React.FC = () => {
             <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-500" />
             {t('navSafety')}
           </button>
+          <button
+            onClick={() => handleNavClick('cargo')}
+            className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-900 dark:hover:text-white py-1 ${
+              activeTab === 'cargo' ? 'text-slate-950 dark:text-white font-semibold border-b-2 border-blue-600' : ''
+            }`}
+          >
+            {t('navCargo')}
+          </button>
           {isAuthenticated && (
             <button
               onClick={() => handleNavClick('my_trips')}
@@ -91,14 +99,6 @@ export const Header: React.FC = () => {
             }`}
           >
             {t('navSettings')}
-          </button>
-          <button
-            onClick={() => handleNavClick('cargo')}
-            className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-900 dark:hover:text-white py-1 ${
-              activeTab === 'cargo' ? 'text-slate-950 dark:text-white font-semibold border-b-2 border-blue-600' : ''
-            }`}
-          >
-            {t('navCargo')}
           </button>
           <button
             onClick={openAuthModal}

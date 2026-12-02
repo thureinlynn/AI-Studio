@@ -8,7 +8,7 @@ export const EN_TRANSLATIONS = {
   "navCargo": "Cargo",
   "navHowItWorks": "How It Works",
   "navSafety": "Safety Rules",
-  "navMyPosts": "My Posts",
+  "navMyPosts": "My Trips",
   "navPost": "Post",
   "navLogin": "Log In",
   "navAccount": "Account",
