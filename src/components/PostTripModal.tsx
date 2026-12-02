@@ -192,6 +192,7 @@ export const PostTripModal: React.FC = () => {
         arrivalCity: arrivalCity.trim(),
         lastDropOffDate,
         checkOutDate,
+        announcement: announcement.trim(),
       });
 
       if (existingDuplicate) {
@@ -452,13 +453,13 @@ export const PostTripModal: React.FC = () => {
                   <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <div className="font-bold text-sm">
-                      Duplicate Trip Detected — Only One Active Listing Allowed
+                      Duplicate Trip Detected — Matching Listing Already Active
                     </div>
                     <p className="text-amber-800 dark:text-amber-300/90 leading-relaxed">
                       You already have an active listing from{' '}
                       <strong>{duplicateTrip.departureCity}</strong> to{' '}
                       <strong>{duplicateTrip.arrivalCity}</strong> ({duplicateTrip.lastDropOffDate} to{' '}
-                      {duplicateTrip.checkOutDate}, {duplicateTrip.weightAvailableKg} kg).
+                      {duplicateTrip.checkOutDate}, {duplicateTrip.weightAvailableKg} kg) with the same trip announcement. If this is another trip on the same date, please update the announcement details so senders can tell them apart.
                     </p>
                   </div>
                 </div>
@@ -505,6 +506,7 @@ export const PostTripModal: React.FC = () => {
                     value={departureCity}
                     onChange={(city, country) => {
                       setDepartureCity(city);
+                      if (duplicateTrip) setDuplicateTrip(null);
                       if (country && !departureCountry) {
                         setDepartureCountry(country);
                       }
@@ -538,6 +540,7 @@ export const PostTripModal: React.FC = () => {
                     value={arrivalCity}
                     onChange={(city, country) => {
                       setArrivalCity(city);
+                      if (duplicateTrip) setDuplicateTrip(null);
                       if (country && !arrivalCountry) {
                         setArrivalCountry(country);
                       }
@@ -611,6 +614,7 @@ export const PostTripModal: React.FC = () => {
                     onChange={(e) => {
                       const newDropOff = e.target.value;
                       setLastDropOffDate(newDropOff);
+                      if (duplicateTrip) setDuplicateTrip(null);
                       if (checkOutDate < newDropOff) {
                         setCheckOutDate(newDropOff);
                       }
@@ -633,7 +637,10 @@ export const PostTripModal: React.FC = () => {
                     required
                     min={lastDropOffDate || tomorrowStr}
                     value={checkOutDate}
-                    onChange={(e) => setCheckOutDate(e.target.value)}
+                    onChange={(e) => {
+                      setCheckOutDate(e.target.value);
+                      if (duplicateTrip) setDuplicateTrip(null);
+                    }}
                     className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-emerald-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                   />
                   <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 block">
@@ -724,7 +731,10 @@ export const PostTripModal: React.FC = () => {
                 rows={3}
                 maxLength={2000}
                 value={announcement}
-                onChange={(e) => setAnnouncement(e.target.value)}
+                onChange={(e) => {
+                  setAnnouncement(e.target.value);
+                  if (duplicateTrip) setDuplicateTrip(null);
+                }}
                 placeholder="e.g. Flying direct on Singapore Airlines SQ 638. Have 10 kg spare checked bag space. Can take sealed local snacks, clothes, or documents. Items must be inspected before packing. Drop off before 6 PM on Nov 11 at BTS Asok..."
                 className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 leading-relaxed transition-colors"
               />

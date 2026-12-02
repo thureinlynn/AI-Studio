@@ -730,27 +730,34 @@ export function countCompletedTripsForTraveler(
   }).length;
 }
 
-function normalizeTripLocationToken(value?: string): string {
+function normalizeTripDuplicateToken(value?: string): string {
   return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 /**
- * Builds a canonical duplicate key for an owner's active trip on a specific route & dates.
- * Ensures the same user cannot accidentally post duplicate active listings for the same trip,
- * while still allowing different travelers on the same route/dates or different travel dates.
+ * Builds a canonical duplicate key for an owner's active trip on a specific route,
+ * dates, and announcement text.
+ * Ensures the same user cannot accidentally post duplicate active listings for the exact same trip,
+ * while still allowing distinct trips on the same route/dates when announcement details differ.
  */
 export function buildTripDuplicateSignature(
-  trip: Partial<Pick<TripPost, 'userId' | 'departureCity' | 'arrivalCity' | 'lastDropOffDate' | 'checkOutDate'>>
+  trip: Partial<
+    Pick<
+      TripPost,
+      'userId' | 'departureCity' | 'arrivalCity' | 'lastDropOffDate' | 'checkOutDate' | 'announcement'
+    >
+  >
 ): string {
   const userId = (trip.userId || '').trim();
-  const dep = normalizeTripLocationToken(trip.departureCity);
-  const arr = normalizeTripLocationToken(trip.arrivalCity);
+  const dep = normalizeTripDuplicateToken(trip.departureCity);
+  const arr = normalizeTripDuplicateToken(trip.arrivalCity);
   const dropOff = (trip.lastDropOffDate || '').trim();
   const checkOut = (trip.checkOutDate || '').trim();
-  if (!userId || !dep || !arr || !dropOff || !checkOut) {
+  const announcement = normalizeTripDuplicateToken(trip.announcement);
+  if (!userId || !dep || !arr || !dropOff || !checkOut || !announcement) {
     return '';
   }
-  return `${userId}|${dep}|${arr}|${dropOff}|${checkOut}`;
+  return JSON.stringify([userId, dep, arr, dropOff, checkOut, announcement]);
 }
 
 function isActiveNonExpiredTrip(trip?: TripPost | null, referenceDate?: Date): boolean {
@@ -760,11 +767,16 @@ function isActiveNonExpiredTrip(trip?: TripPost | null, referenceDate?: Date): b
 
 /**
  * Returns an existing active, non-expired trip by the same traveler with the same
- * departure city, arrival city, drop-off date, and delivery date.
+ * departure city, arrival city, drop-off date, delivery date, and announcement text.
  */
 export function findDuplicateActiveTrip(
   trips: readonly TripPost[],
-  candidate: Partial<Pick<TripPost, 'userId' | 'departureCity' | 'arrivalCity' | 'lastDropOffDate' | 'checkOutDate'>>,
+  candidate: Partial<
+    Pick<
+      TripPost,
+      'userId' | 'departureCity' | 'arrivalCity' | 'lastDropOffDate' | 'checkOutDate' | 'announcement'
+    >
+  >,
   options: { excludeTripId?: string; referenceDate?: Date } = {}
 ): TripPost | null {
   if (!Array.isArray(trips) || trips.length === 0) return null;
@@ -792,7 +804,7 @@ function getTripTimestamp(trip: TripPost): number {
 }
 
 /**
- * Collapses accidental duplicate active listings (same traveler, route, and dates)
+ * Collapses accidental duplicate active listings (same traveler, route, dates, and announcement)
  * keeping the most recently updated entry, while preserving all completed/booked/distinct trips.
  */
 export function deduplicateActiveTrips(

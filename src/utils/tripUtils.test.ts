@@ -213,7 +213,7 @@ test('areTripListsEquivalent detects matching and modified trip arrays accuratel
   assert.equal(areTripListsEquivalent([tripA], []), false);
 });
 
-test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user duplicates while preserving distinct trips', () => {
+test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user matching-announcement duplicates while preserving distinct trips on same route/date', () => {
   const refDate = new Date(2026, 10, 13);
   const baseTrip: TripPost = {
     id: 'trip-1',
@@ -242,7 +242,7 @@ test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user duplica
     weightAvailableKg: 10,
     weightCapacityKg: 10,
     serviceFeeType: 'free',
-    announcement: 'First post',
+    announcement: 'Morning flight TG403, clothes & documents only',
     acceptedItems: [],
     prohibitedItems: [],
     contacts: { whatsapp: '+66123456', viber: '', telegram: '', preferred: 'whatsapp' },
@@ -255,9 +255,16 @@ test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user duplica
     id: 'trip-2',
     departureCity: '  bangkok  ',
     arrivalCity: 'YANGON',
-    announcement: 'Accidental double post',
+    announcement: '  MORNING  flight\nTG403, clothes & documents only  ',
     createdAt: '2026-11-20T10:01:00.000Z',
     updatedAt: '2026-11-20T10:05:00.000Z',
+  };
+
+  const sameRouteDateDifferentTrip: TripPost = {
+    ...baseTrip,
+    id: 'trip-second-flight',
+    announcement: 'Evening flight 8M336, sealed snacks & electronics',
+    createdAt: '2026-11-20T10:02:00.000Z',
   };
 
   const bookedSameRoute: TripPost = {
@@ -283,20 +290,42 @@ test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user duplica
     buildTripDuplicateSignature(baseTrip),
     buildTripDuplicateSignature(duplicateLater)
   );
+  assert.notEqual(
+    buildTripDuplicateSignature(baseTrip),
+    buildTripDuplicateSignature(sameRouteDateDifferentTrip)
+  );
 
-  // Detects same-user active trip regardless of city casing/spacing
+  // Detects same-user active trip when city & announcement match regardless of casing/spacing
   const found = findDuplicateActiveTrip(
-    [baseTrip, otherUserSameRoute, sameUserDifferentDates],
+    [baseTrip, sameRouteDateDifferentTrip, otherUserSameRoute, sameUserDifferentDates],
     {
       userId: 'user-a',
       departureCity: '  bangkok ',
       arrivalCity: 'YANGON',
       lastDropOffDate: '2026-12-10',
       checkOutDate: '2026-12-12',
+      announcement: 'morning flight tg403, clothes & documents only',
     },
     { referenceDate: refDate }
   );
   assert.equal(found?.id, 'trip-1');
+
+  // Allows posting another distinct trip on the same route and dates when announcement differs
+  assert.equal(
+    findDuplicateActiveTrip(
+      [baseTrip],
+      {
+        userId: 'user-a',
+        departureCity: 'Bangkok',
+        arrivalCity: 'Yangon',
+        lastDropOffDate: '2026-12-10',
+        checkOutDate: '2026-12-12',
+        announcement: 'Evening flight 8M336, sealed snacks & electronics',
+      },
+      { referenceDate: refDate }
+    ),
+    null
+  );
 
   // Excludes own ID when editing
   assert.equal(
@@ -310,14 +339,15 @@ test('findDuplicateActiveTrip and deduplicateActiveTrips block same-user duplica
     null
   );
 
-  // Deduplication collapses user-a duplicate (keeping newest updatedAt: trip-2) and keeps distinct trips
+  // Deduplication collapses user-a matching-announcement duplicate (keeping newest updatedAt: trip-2)
+  // while keeping distinct trip on the same route & dates (trip-second-flight)
   const deduped = deduplicateActiveTrips(
-    [baseTrip, duplicateLater, bookedSameRoute, otherUserSameRoute, sameUserDifferentDates],
+    [baseTrip, duplicateLater, sameRouteDateDifferentTrip, bookedSameRoute, otherUserSameRoute, sameUserDifferentDates],
     refDate
   );
   assert.deepEqual(
     deduped.map((t) => t.id),
-    ['trip-2', 'trip-booked', 'trip-other-user', 'trip-diff-date']
+    ['trip-2', 'trip-second-flight', 'trip-booked', 'trip-other-user', 'trip-diff-date']
   );
 });
 

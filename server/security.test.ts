@@ -533,7 +533,7 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
   assert.equal(updatedWithLongUrl.partner?.logoUrl, longHttpsUrl);
 });
 
-test('findServerDuplicateActiveTrip prevents duplicate active posts by the same user on server', () => {
+test('findServerDuplicateActiveTrip prevents matching-announcement duplicates while allowing distinct trips on same route/date', () => {
   const refDate = new Date(2026, 10, 13);
   const existing = sanitizeTripInput(
     {
@@ -543,7 +543,7 @@ test('findServerDuplicateActiveTrip prevents duplicate active posts by the same 
       lastDropOffDate: '2026-12-10',
       checkOutDate: '2026-12-12',
       weightAvailableKg: 10,
-      announcement: 'Original post',
+      announcement: 'Morning flight TG403, 10 kg space',
     },
     { uid: 'user-1', email: 'u1@example.com', emailVerified: true }
   ).trip!;
@@ -556,7 +556,20 @@ test('findServerDuplicateActiveTrip prevents duplicate active posts by the same 
       lastDropOffDate: '2026-12-10',
       checkOutDate: '2026-12-12',
       weightAvailableKg: 12,
-      announcement: 'Accidental repeat post',
+      announcement: '  morning  flight\nTG403, 10 kg space ',
+    },
+    { uid: 'user-1', email: 'u1@example.com', emailVerified: true }
+  ).trip!;
+
+  const distinctSameRouteDateAttempt = sanitizeTripInput(
+    {
+      id: 'trip-server-2b',
+      departureCity: 'Bangkok',
+      arrivalCity: 'Yangon',
+      lastDropOffDate: '2026-12-10',
+      checkOutDate: '2026-12-12',
+      weightAvailableKg: 15,
+      announcement: 'Evening flight 8M336, 15 kg space for parcels',
     },
     { uid: 'user-1', email: 'u1@example.com', emailVerified: true }
   ).trip!;
@@ -569,7 +582,7 @@ test('findServerDuplicateActiveTrip prevents duplicate active posts by the same 
       lastDropOffDate: '2026-12-10',
       checkOutDate: '2026-12-12',
       weightAvailableKg: 10,
-      announcement: 'Other traveler',
+      announcement: 'Morning flight TG403, 10 kg space',
     },
     { uid: 'user-2', email: 'u2@example.com', emailVerified: true }
   ).trip!;
@@ -577,6 +590,10 @@ test('findServerDuplicateActiveTrip prevents duplicate active posts by the same 
   assert.equal(
     findServerDuplicateActiveTrip([existing], duplicateAttempt, refDate)?.id,
     'trip-server-1'
+  );
+  assert.equal(
+    findServerDuplicateActiveTrip([existing], distinctSameRouteDateAttempt, refDate),
+    null
   );
   assert.equal(
     findServerDuplicateActiveTrip([existing], differentUserAttempt, refDate),
