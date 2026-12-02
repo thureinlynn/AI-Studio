@@ -24,18 +24,41 @@ import {
 import { CARGO_PARTNERS, getCargoPartnerById } from '../data/cargoPartners';
 import { formatGoogleMapsSearchUrl, formatTelUrl } from './tripUtils';
 
-test('buildFeedWithAds returns empty array when trips list is empty', () => {
-  assert.deepEqual(buildFeedWithAds([]), []);
+test('buildFeedWithAds returns remaining cargo partner ads when trips list is empty', () => {
+  const sampleAds: CustomFeedAd[] = [
+    {
+      id: 'ad-1',
+      category: 'cargo_freight_mode',
+      logoUrl: '/ads/1.png',
+      title: 'Mode 1',
+      text: 'Text 1',
+      href: 'https://example.com/1',
+    },
+  ];
+  const result = buildFeedWithAds([], 5, 0, sampleAds);
+  assert.equal(result.length, 1);
+  assert.equal(result[0]?.type, 'ad');
+  assert.equal(result[0]?.customAd?.title, 'Mode 1');
 });
 
-test('buildFeedWithAds does not inject an ad when fewer than 5 trips exist', () => {
-  const trips = [{ id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }];
-  const result = buildFeedWithAds(trips);
-  assert.equal(result.length, 4);
-  assert.equal(
-    result.some((item) => item.type === 'ad'),
-    false
-  );
+test('buildFeedWithAds appends remaining cargo partner ads when fewer than 5 trips exist', () => {
+  const trips = [{ id: '1' }, { id: '2' }];
+  const sampleAds: CustomFeedAd[] = [
+    {
+      id: 'ad-1',
+      category: 'cargo_freight_mode',
+      logoUrl: '/ads/1.png',
+      title: 'Mode 1',
+      text: 'Text 1',
+      href: 'https://example.com/1',
+    },
+  ];
+  const result = buildFeedWithAds(trips, 5, 0, sampleAds);
+  assert.equal(result.length, 3); // 2 trips + 1 appended ad
+  assert.equal(result[0]?.type, 'trip');
+  assert.equal(result[1]?.type, 'trip');
+  assert.equal(result[2]?.type, 'ad');
+  assert.equal(result[2]?.customAd?.title, 'Mode 1');
 });
 
 test('buildFeedWithAds inserts an ad card after indices 4, 9, 14, and 19', () => {

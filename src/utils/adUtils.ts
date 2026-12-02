@@ -252,18 +252,25 @@ export function buildFeedWithAds<T>(
   rotationOffset: number = 0,
   ads: readonly CustomFeedAd[] = CUSTOM_FEED_ADS
 ): FeedItem<T>[] {
-  if (!Array.isArray(trips) || trips.length === 0) {
-    return [];
-  }
-
   const safeInterval = interval > 0 ? Math.floor(interval) : 5;
+  const rotatedAds = getRotatedCustomFeedAds(ads, rotationOffset);
   const items: FeedItem<T>[] = [];
   let adSlotIndex = 0;
+
+  if (!Array.isArray(trips) || trips.length === 0) {
+    return rotatedAds.map((ad, idx) => ({
+      type: 'ad' as const,
+      id: `remaining-ad-${idx}-${ad.id}`,
+      afterIndex: -1,
+      adSlotIndex: idx,
+      customAd: ad,
+    }));
+  }
 
   for (let i = 0; i < trips.length; i++) {
     items.push({ type: 'trip', trip: trips[i], index: i });
     if ((i + 1) % safeInterval === 0) {
-      const customAd = getCustomFeedAd(adSlotIndex, rotationOffset, ads);
+      const customAd = rotatedAds[adSlotIndex] || null;
       items.push({
         type: 'ad',
         id: customAd ? `partner-slot-${adSlotIndex}-${customAd.id}` : `adsterra-feed-after-${i}`,
@@ -273,6 +280,18 @@ export function buildFeedWithAds<T>(
       });
       adSlotIndex += 1;
     }
+  }
+
+  while (adSlotIndex < rotatedAds.length) {
+    const customAd = rotatedAds[adSlotIndex];
+    items.push({
+      type: 'ad',
+      id: `remaining-ad-${adSlotIndex}-${customAd.id}`,
+      afterIndex: trips.length - 1,
+      adSlotIndex,
+      customAd,
+    });
+    adSlotIndex += 1;
   }
 
   return items;
