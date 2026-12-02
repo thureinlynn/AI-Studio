@@ -41,7 +41,7 @@ test('buildFeedWithAds returns remaining cargo partner ads when trips list is em
   assert.equal(result[0]?.customAd?.title, 'Mode 1');
 });
 
-test('buildFeedWithAds appends remaining cargo partner ads when fewer than 5 trips exist', () => {
+test('buildFeedWithAds appends remaining cargo partner ads when fewer than 5 trips exist and scrolling ended', () => {
   const trips = [{ id: '1' }, { id: '2' }];
   const sampleAds: CustomFeedAd[] = [
     {
@@ -59,6 +59,53 @@ test('buildFeedWithAds appends remaining cargo partner ads when fewer than 5 tri
   assert.equal(result[1]?.type, 'trip');
   assert.equal(result[2]?.type, 'ad');
   assert.equal(result[2]?.customAd?.title, 'Mode 1');
+});
+
+test('buildFeedWithAds withholds remaining ads while more trips remain to scroll, then appends them after scrolling ends', () => {
+  const allTrips = Array.from({ length: 13 }, (_, idx) => ({ id: `trip-${idx}` }));
+  const sampleAds: CustomFeedAd[] = Array.from({ length: 5 }, (_, idx) => ({
+    id: `mode-${idx + 1}`,
+    category: 'cargo_freight_mode' as const,
+    logoUrl: `/ads/${idx + 1}.png`,
+    title: `Mode ${idx + 1}`,
+    text: `Schedule ${idx + 1}`,
+    href: `https://example.com/${idx + 1}`,
+  }));
+
+  // Mid-scroll (first 10 of 13 trips visible -> hasMoreTripsToLoad = true -> appendRemainingAds = false)
+  const midScrollFeed = buildFeedWithAds(allTrips.slice(0, 10), 5, 0, sampleAds, {
+    appendRemainingAds: false,
+  });
+  const midScrollAds = midScrollFeed.filter((item) => item.type === 'ad');
+  assert.equal(midScrollFeed.length, 12); // 10 trips + 2 interleaved ads (after index 4 and 9)
+  assert.deepEqual(
+    midScrollAds.map((a) => a.customAd?.id),
+    ['mode-1', 'mode-2']
+  );
+  // Last item is the interleaved slot after index 9, NOT modes 3, 4, 5 stacked prior
+  const midLast = midScrollFeed[midScrollFeed.length - 1];
+  assert.equal(midLast?.type, 'ad');
+  if (midLast?.type === 'ad') {
+    assert.equal(midLast.customAd?.id, 'mode-2');
+  }
+
+  // Scroll ended (all 13 trips visible -> hasMoreTripsToLoad = false -> appendRemainingAds = true)
+  const endScrollFeed = buildFeedWithAds(allTrips, 5, 0, sampleAds, {
+    appendRemainingAds: true,
+  });
+  const endScrollAds = endScrollFeed.filter((item) => item.type === 'ad');
+  assert.equal(endScrollFeed.length, 18); // 13 trips + all 5 ads
+  assert.deepEqual(
+    endScrollAds.map((a) => a.customAd?.id),
+    ['mode-1', 'mode-2', 'mode-3', 'mode-4', 'mode-5']
+  );
+  // Remaining modes 3, 4, 5 appear after trip 13 (the last regular trip)
+  assert.equal(endScrollFeed[14]?.type, 'trip');
+  const trailing = endScrollFeed.slice(15);
+  assert.deepEqual(
+    trailing.map((item) => (item.type === 'ad' ? item.customAd?.id : null)),
+    ['mode-3', 'mode-4', 'mode-5']
+  );
 });
 
 test('buildFeedWithAds inserts an ad card after indices 4, 9, 14, and 19', () => {

@@ -240,24 +240,35 @@ export type FeedItem<T> =
       customAd: CustomFeedAd | null;
     };
 
+export interface BuildFeedWithAdsOptions {
+  appendRemainingAds?: boolean;
+}
+
 /**
  * Interleaves an ad slot after every `interval` trip items
  * (by default after indices 4, 9, 14, 19, etc.).
  * Slots map to rotated custom ads (including Cargo Partners);
  * later slots fall back to the Adsterra feed ad.
+ * When `appendRemainingAds` is true (default, e.g. when scrolling has ended),
+ * any remaining unshown custom ads are appended at the end of the feed.
  */
 export function buildFeedWithAds<T>(
   trips: readonly T[],
   interval: number = 5,
   rotationOffset: number = 0,
-  ads: readonly CustomFeedAd[] = CUSTOM_FEED_ADS
+  ads: readonly CustomFeedAd[] = CUSTOM_FEED_ADS,
+  options: BuildFeedWithAdsOptions = {}
 ): FeedItem<T>[] {
+  const { appendRemainingAds = true } = options;
   const safeInterval = interval > 0 ? Math.floor(interval) : 5;
   const rotatedAds = getRotatedCustomFeedAds(ads, rotationOffset);
   const items: FeedItem<T>[] = [];
   let adSlotIndex = 0;
 
   if (!Array.isArray(trips) || trips.length === 0) {
+    if (!appendRemainingAds) {
+      return [];
+    }
     return rotatedAds.map((ad, idx) => ({
       type: 'ad' as const,
       id: `remaining-ad-${idx}-${ad.id}`,
@@ -282,16 +293,18 @@ export function buildFeedWithAds<T>(
     }
   }
 
-  while (adSlotIndex < rotatedAds.length) {
-    const customAd = rotatedAds[adSlotIndex];
-    items.push({
-      type: 'ad',
-      id: `remaining-ad-${adSlotIndex}-${customAd.id}`,
-      afterIndex: trips.length - 1,
-      adSlotIndex,
-      customAd,
-    });
-    adSlotIndex += 1;
+  if (appendRemainingAds) {
+    while (adSlotIndex < rotatedAds.length) {
+      const customAd = rotatedAds[adSlotIndex];
+      items.push({
+        type: 'ad',
+        id: `remaining-ad-${adSlotIndex}-${customAd.id}`,
+        afterIndex: trips.length - 1,
+        adSlotIndex,
+        customAd,
+      });
+      adSlotIndex += 1;
+    }
   }
 
   return items;
