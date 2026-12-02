@@ -9,16 +9,16 @@ import {
   buildPartnerMatchGroupKey,
   filterMatchingCargoPartners,
   getLastSearchLeadPartnerId,
+  getRelevantFreightModesForSearch,
   isContinuingSearchQuery,
   randomizeCargoPartnersAlternately,
   setLastSearchLeadPartnerId,
 } from '../utils/partnerUtils';
 import {
-  buildCustomFeedAdsWithPartners,
   buildFeedWithAds,
   buildFilteredFeedWithPartners,
-  cargoPartnerToCustomFeedAd,
-  consumeNextAdRotationOffset,
+  buildMatchedPartnerFeedAds,
+  buildShuffledFreightModeFeedAds,
 } from '../utils/adUtils';
 import { SearchX, Luggage, ArrowUpDown, Plus, Loader2, ChevronDown } from 'lucide-react';
 
@@ -26,14 +26,13 @@ export const TripList: React.FC = () => {
   const { trips: allTrips, cargoPartners, isLoadingTrips, isSearching, filters, updateFilterField, resetFilters, openPostModal } = useTrips();
   const { t } = useLanguage();
 
-  const feedPartnerAds = useMemo(
-    () => buildCustomFeedAdsWithPartners(cargoPartners),
+  const feedFreightModeAds = useMemo(
+    () => buildShuffledFreightModeFeedAds(cargoPartners),
     [cargoPartners]
   );
 
   // Client-Side Pagination & Infinite Scroll state
   const [displayedCount, setDisplayedCount] = useState<number>(10);
-  const [adRotationOffset] = useState<number>(() => consumeNextAdRotationOffset(feedPartnerAds.length));
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -65,17 +64,20 @@ export const TripList: React.FC = () => {
 
   const didYouMean = useMemo(() => {
     if (filteredTrips.length > 0 || !filters.query.trim()) return null;
-    return findDidYouMeanSuggestion(uniqueTrips, filters.query);
-  }, [filteredTrips.length, filters.query, uniqueTrips]);
+    return findDidYouMeanSuggestion(uniqueTrips, filters.query, cargoPartners);
+  }, [filteredTrips.length, filters.query, uniqueTrips, cargoPartners]);
 
-  // Match active Cargo Partners when country/city/keyword search filters are active
+  // Match active Cargo Partners that have Freight Modes & Schedules relevant to active search filters
   const matchingPartners = useMemo(() => {
     if (!hasLocationOrQueryFilter) return [];
-    return filterMatchingCargoPartners(cargoPartners, {
+    const searchScope = {
       query: filters.query,
       departureCity: filters.departureCity,
       arrivalCity: filters.arrivalCity,
-    });
+    };
+    return filterMatchingCargoPartners(cargoPartners, searchScope).filter(
+      (partner) => getRelevantFreightModesForSearch(partner, searchScope).length > 0
+    );
   }, [hasLocationOrQueryFilter, cargoPartners, filters.query, filters.departureCity, filters.arrivalCity]);
 
   const searchPartnerOrderRef = useRef<{
@@ -143,8 +145,12 @@ export const TripList: React.FC = () => {
   }, [orderedMatchingPartners]);
 
   const matchingPartnerAds = useMemo(() => {
-    return orderedMatchingPartners.map(cargoPartnerToCustomFeedAd);
-  }, [orderedMatchingPartners]);
+    return buildMatchedPartnerFeedAds(orderedMatchingPartners, {
+      query: filters.query,
+      departureCity: filters.departureCity,
+      arrivalCity: filters.arrivalCity,
+    });
+  }, [orderedMatchingPartners, filters.query, filters.departureCity, filters.arrivalCity]);
 
   // Reset displayedCount when search inputs change
   useEffect(() => {
@@ -168,13 +174,13 @@ export const TripList: React.FC = () => {
     return filteredTrips.slice(0, displayedCount);
   }, [hasActiveFilters, filteredTrips, displayedCount]);
 
-  // Interleave matching Cargo Partners on filtered views, or rotate all partner/ad slots on browse view
+  // Interleave matching Cargo Partners on filtered views, or randomly sorted Freight Mode & Schedule cards every 5 trips on browse view
   const feedItems = useMemo(() => {
     if (hasActiveFilters) {
       return buildFilteredFeedWithPartners(visibleTrips, matchingPartnerAds);
     }
-    return buildFeedWithAds(visibleTrips, 5, adRotationOffset, feedPartnerAds);
-  }, [hasActiveFilters, visibleTrips, matchingPartnerAds, adRotationOffset, feedPartnerAds]);
+    return buildFeedWithAds(visibleTrips, 5, 0, feedFreightModeAds);
+  }, [hasActiveFilters, visibleTrips, matchingPartnerAds, feedFreightModeAds]);
 
   // Load the next 10 items immediately without artificial timers
   const loadMoreItems = useCallback(() => {
@@ -228,7 +234,15 @@ export const TripList: React.FC = () => {
           <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full tabular-nums">
             {hasActiveFilters
               ? matchingPartnerAds.length > 0
-                ? `${filteredTrips.length} ${filteredTrips.length === 1 ? 'trip' : 'trips'} · ${matchingPartnerAds.length} cargo ${matchingPartnerAds.length === 1 ? 'partner' : 'partners'}`
+                ? `${filteredTrips.length} ${filteredTrips.length === 1 ? 'trip' : 'trips'} · ${matchingPartnerAds.length} ${
+                    matchingPartnerAds.some((ad) => ad.category === 'cargo_freight_mode')
+                      ? matchingPartnerAds.length === 1
+                        ? 'cargo service'
+                        : 'cargo services'
+                      : matchingPartnerAds.length === 1
+                        ? 'cargo partner'
+                        : 'cargo partners'
+                  }`
                 : `${filteredTrips.length} ${filteredTrips.length === 1 ? 'match' : 'matches'}`
               : `${visibleTrips.length} of ${filteredTrips.length} ${filteredTrips.length === 1 ? t('tripSingular') : t('tripPlural')}`}
           </span>
@@ -348,7 +362,7 @@ export const TripList: React.FC = () => {
             <div className="mb-4 px-4 py-3 rounded-2xl bg-sky-50/80 dark:bg-slate-900 border border-sky-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-slate-700 dark:text-slate-300 font-medium">
-                  {t('noMatchingTitle')} — showing Cargo Partners serving your search:
+                  {t('noMatchingTitle')} — showing matching Freight Modes & Schedules:
                 </span>
                 {didYouMean && (
                   <button

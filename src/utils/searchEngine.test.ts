@@ -132,3 +132,55 @@ test('getTripMatchSnippet highlights secondary field hits cleanly and ignores pu
   assert.equal(snippet?.match.toLowerCase(), 'cosmetics');
   assert.ok(snippet?.sourceLabel === 'Accepts' || snippet?.sourceLabel === 'Note');
 });
+
+test('parseSmartSearchQuery and search suggestions discover Freight Mode titles with emojis, hyphens, and parentheses', () => {
+  const parenParsed = parseSmartSearchQuery('Fast Air Cargo ( Malaysia )');
+  assert.deepEqual(parenParsed.keywords, ['Fast', 'Air', 'Cargo', 'Malaysia']);
+
+  const hyphenParsed = parseSmartSearchQuery('Myanmar - Japan');
+  assert.deepEqual(hyphenParsed.keywords, ['Myanmar', 'Japan']);
+
+  const emojiRoute = parseSmartSearchQuery('🇲🇲 Myanmar To Korea 🇰🇷');
+  assert.equal(emojiRoute.isDirectionalRoute, true);
+  assert.equal(emojiRoute.routeFrom, 'Myanmar');
+  assert.equal(emojiRoute.routeTo, 'South Korea');
+
+  const partners = [
+    {
+      id: 'ml-cargo',
+      name: 'ML cargo and Freight Company',
+      categoryLabel: 'Cargo Partner',
+      tagline: 'Cargo',
+      description: 'Cargo',
+      logoUrl: '/ads/1.png',
+      servicesOffered: [],
+      serviceRegions: [{ country: 'Malaysia' }, { country: 'Japan' }],
+      freightModes: [
+        {
+          mode: 'air' as const,
+          title: 'Fast Air Cargo ( Malaysia )',
+          transitTime: '1 - 2 Days',
+          cutOffSchedule: 'Daily intake',
+          rateNote: 'Actual or volumetric weight',
+          highlights: [],
+        },
+      ],
+      addresses: [],
+      businessHours: { timezone: 'MMT', summary: 'Daily', schedule: [] },
+      announcements: [],
+      contacts: { phones: [], whatsapp: [], viber: [], facebook: [] },
+      volumetricRule: '',
+      warehouseLabelingSteps: [],
+      acceptedCargo: [],
+      restrictedCargo: [],
+    },
+  ];
+
+  const suggestions = getSearchSuggestions([], 'Fast Air', [], partners);
+  assert.equal(suggestions.freightServices.length, 1);
+  assert.equal(suggestions.freightServices[0]?.modeTitle, 'Fast Air Cargo ( Malaysia )');
+
+  const didYouMean = findDidYouMeanSuggestion([], 'Fast Air Crgo Malaysia', partners);
+  assert.ok(didYouMean);
+  assert.equal(didYouMean?.suggestedQuery, 'Fast Air Cargo ( Malaysia )');
+});

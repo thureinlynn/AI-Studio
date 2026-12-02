@@ -1,5 +1,6 @@
 import Fuse from 'fuse.js';
 import type { TripPost } from '../types/trip';
+import type { CargoPartner } from '../types/partner';
 import { POPULAR_CITIES, type CityOption } from '../data/cities';
 import { COUNTRIES } from '../data/countries';
 
@@ -26,10 +27,18 @@ export interface ActiveRouteSuggestion {
   maxAvailableKg: number;
 }
 
+export interface FreightServiceSuggestion {
+  partnerId: string;
+  partnerName: string;
+  modeTitle: string;
+  transitTime: string;
+}
+
 export interface SearchSuggestionsResult {
   parsedIntent: ParsedSearchQuery | null;
   activeRoutes: ActiveRouteSuggestion[];
   cities: CityOption[];
+  freightServices: FreightServiceSuggestion[];
   recentSearches: string[];
 }
 
@@ -95,7 +104,6 @@ const CITY_SHORTHAND_ALIASES: Record<string, string> = {
   yul: 'Montreal',
   ord: 'Chicago',
   dfw: 'Dallas',
-  sea: 'Seattle',
   bos: 'Boston',
   mia: 'Miami',
   atl: 'Atlanta',
@@ -227,9 +235,16 @@ const CITY_RESOLVE_FUSE = new Fuse(POPULAR_CITIES, {
   keys: [{ name: 'city', weight: 2 }, { name: 'code', weight: 1.5 }],
 });
 
+export function stripSearchEdgeSymbols(raw: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    .trim();
+}
+
 export function resolveLocationEntity(rawToken: string): string | null {
-  const clean = (rawToken || '').trim().toLowerCase().replace(/^[,.\s]+|[,.\s]+$/g, '');
-  if (!clean || clean.length < 2) return null;
+  const clean = stripSearchEdgeSymbols(rawToken).toLowerCase();
+  if (!clean || clean.length < 2 || clean === 'sea') return null;
 
   if (CITY_SHORTHAND_ALIASES[clean]) {
     return CITY_SHORTHAND_ALIASES[clean];
@@ -250,9 +265,13 @@ export function resolveLocationEntity(rawToken: string): string | null {
     return exactCountry.name;
   }
 
-  if (clean.length >= 4) {
+  if (clean.length >= 5) {
     const fuzzyHit = CITY_RESOLVE_FUSE.search(clean)[0];
-    if (fuzzyHit && (fuzzyHit.score ?? 1) <= 0.28) {
+    if (
+      fuzzyHit &&
+      (fuzzyHit.score ?? 1) <= 0.28 &&
+      Math.abs(fuzzyHit.item.city.length - clean.length) <= 3
+    ) {
       return fuzzyHit.item.city;
     }
   }
@@ -263,6 +282,7 @@ export function resolveLocationEntity(rawToken: string): string | null {
 export function expandSearchToken(rawToken: string): string {
   const lower = rawToken.trim().toLowerCase();
   if (!lower) return '';
+  if (lower === 'sea') return rawToken.trim();
   if (CITY_SHORTHAND_ALIASES[lower]) return CITY_SHORTHAND_ALIASES[lower];
   const codeHit = CODE_BY_LOWER.get(lower);
   if (codeHit) return codeHit.city;
@@ -322,12 +342,12 @@ export function parseSmartSearchQuery(rawQuery: string): ParsedSearchQuery {
   // 3. Extract explicit directional route pattern:
   //    "from Bangkok to Yangon", "Bangkok to Yangon", "BKK -> RGN", "BKK => RGN"
   const routeMatch = working.match(
-    /(?:^|\bfrom\s+)([a-zA-Z0-9.,\s()-]{2,32}?)\s*(?:->|→|=>|\bto\b)\s*([a-zA-Z0-9.,\s()-]{2,32}?)(?=\s*$|\s+\b(?:with|for|on|in|docs?|documents?|meds?|medicines?|food|snacks?|cosmetics?|electronics?)\b)/i
+    /(?:^|\bfrom\s+)([^\s][^->→=>]{1,36}?)\s*(?:->|→|=>|\bto\b)\s*([^\s][^->→=>]{1,36}?)(?=\s*$|\s+\b(?:with|for|on|in|docs?|documents?|meds?|medicines?|food|snacks?|cosmetics?|electronics?)\b)/i
   );
 
   if (routeMatch) {
-    const leftRaw = routeMatch[1].trim();
-    const rightRaw = routeMatch[2].trim();
+    const leftRaw = stripSearchEdgeSymbols(routeMatch[1]);
+    const rightRaw = stripSearchEdgeSymbols(routeMatch[2]);
     const resolvedFrom = resolveLocationEntity(leftRaw);
     const resolvedTo = resolveLocationEntity(rightRaw);
 
@@ -343,12 +363,12 @@ export function parseSmartSearchQuery(rawQuery: string): ParsedSearchQuery {
     }
   }
 
-  // 4. Tokenize remaining keywords, filter stop-words, and expand aliases/synonyms
+  // 4. Tokenize remaining keywords, strip wrapping punctuation/emojis, filter stop-words, and expand aliases/synonyms
   const rawTokens = working
     .replace(/[→=>]/g, ' ')
-    .split(/[\s,/|]+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
+    .split(/[\s,/|()[\]{}–—-]+/)
+    .map((t) => stripSearchEdgeSymbols(t))
+    .filter((t) => Boolean(t) && /[\p{L}\p{N}]/u.test(t));
 
   const expandedList: string[] = [];
   for (const token of rawTokens) {
@@ -476,7 +496,8 @@ const routeSuggestionFuse = (routes: ActiveRouteSuggestion[]) =>
 export function getSearchSuggestions(
   activeTrips: readonly TripPost[],
   rawQuery: string,
-  recentSearches: readonly string[] = []
+  recentSearches: readonly string[] = [],
+  cargoPartners: readonly CargoPartner[] = []
 ): SearchSuggestionsResult {
   const trimmed = (rawQuery || '').trim();
   const parsedIntent = trimmed ? parseSmartSearchQuery(trimmed) : null;
@@ -524,6 +545,52 @@ export function getSearchSuggestions(
     cities = combined.slice(0, 4);
   }
 
+  // Matching Cargo Partner Freight Modes & Services
+  let freightServices: FreightServiceSuggestion[] = [];
+  if (trimmed.length >= 2 && Array.isArray(cargoPartners) && cargoPartners.length > 0) {
+    const entries: FreightServiceSuggestion[] = [];
+    for (const partner of cargoPartners) {
+      if (!partner || partner.isDeleted || partner.isActive === false) continue;
+      for (const mode of partner.freightModes || []) {
+        if (!mode?.title?.trim()) continue;
+        entries.push({
+          partnerId: partner.id,
+          partnerName: partner.name,
+          modeTitle: mode.title.trim(),
+          transitTime: mode.transitTime || mode.cutOffSchedule || '',
+        });
+      }
+    }
+    if (entries.length > 0) {
+      const qLower = trimmed.toLowerCase();
+      const directMatches = entries.filter(
+        (e) =>
+          e.modeTitle.toLowerCase().includes(qLower) ||
+          e.partnerName.toLowerCase().includes(qLower) ||
+          e.transitTime.toLowerCase().includes(qLower)
+      );
+      if (directMatches.length > 0) {
+        freightServices = directMatches.slice(0, 3);
+      } else {
+        const freightFuse = new Fuse(entries, {
+          includeScore: true,
+          threshold: 0.32,
+          ignoreLocation: true,
+          minMatchCharLength: 3,
+          keys: [
+            { name: 'modeTitle', weight: 2.5 },
+            { name: 'partnerName', weight: 1.5 },
+            { name: 'transitTime', weight: 1 },
+          ],
+        });
+        freightServices = freightFuse
+          .search(trimmed)
+          .slice(0, 3)
+          .map((r) => r.item);
+      }
+    }
+  }
+
   const filteredRecent = !trimmed
     ? recentSearches.slice(0, MAX_RECENT_SEARCHES)
     : recentSearches
@@ -535,6 +602,7 @@ export function getSearchSuggestions(
       parsedIntent && parsedIntent.interpretationBadges.length > 0 ? parsedIntent : null,
     activeRoutes,
     cities,
+    freightServices,
     recentSearches: filteredRecent,
   };
 }
@@ -544,7 +612,8 @@ export function getSearchSuggestions(
  */
 export function findDidYouMeanSuggestion(
   activeTrips: readonly TripPost[],
-  rawQuery: string
+  rawQuery: string,
+  cargoPartners: readonly CargoPartner[] = []
 ): DidYouMeanSuggestion | null {
   const trimmed = (rawQuery || '').trim();
   if (!trimmed || trimmed.length < 3) return null;
@@ -574,6 +643,15 @@ export function findDidYouMeanSuggestion(
     if (trip.traveler?.name) terms.add(trip.traveler.name);
     for (const item of trip.acceptedItems || []) {
       if (item) terms.add(item);
+    }
+  }
+  for (const partner of cargoPartners || []) {
+    if (!partner || partner.isDeleted || partner.isActive === false) continue;
+    if (partner.name) terms.add(partner.name);
+    if (partner.shortName) terms.add(partner.shortName);
+    for (const mode of partner.freightModes || []) {
+      const cleanTitle = (mode?.title || '').replace(/[\u{1F1E6}-\u{1F1FF}]/gu, '').trim();
+      if (cleanTitle) terms.add(cleanTitle);
     }
   }
 

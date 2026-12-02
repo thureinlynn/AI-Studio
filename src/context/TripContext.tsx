@@ -35,7 +35,7 @@ export interface PublicTravelerInfo {
   languages?: string[];
 }
 
-export type AppTab = 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings' | 'admin';
+export type AppTab = 'browse' | 'cargo' | 'how_it_works' | 'safety' | 'my_trips' | 'settings' | 'admin';
 
 export interface ConfirmDialogConfig {
   title: string;

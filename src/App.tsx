@@ -69,6 +69,11 @@ const EditTripModal = lazy(() =>
     default: m.EditTripModal,
   }))
 );
+const CargoPartnersView = lazy(() =>
+  import('./components/CargoPartnersView').then((m) => ({
+    default: m.CargoPartnersView,
+  }))
+);
 
 const ViewLoader: React.FC = () => (
   <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center">
@@ -102,6 +107,19 @@ const AppContent: React.FC = () => {
     if (selectedTrip || selectedPartner) {
       // Handled by TripDetail / CargoPartnerDetail component
       return null;
+    }
+
+    if (activeTab === 'cargo') {
+      return {
+        title: 'Cargo Partners Directory | LuuKyone',
+        description:
+          'Browse verified international cargo partners listed alphabetically by name with branch addresses, freight modes, and direct contacts.',
+        canonicalUrl: formatCanonicalUrl(null, 'cargo'),
+        jsonLd: generateBreadcrumbJsonLd([
+          { name: 'Home', url: '/' },
+          { name: 'Cargo Partners', url: '/?tab=cargo' },
+        ]),
+      };
     }
 
     if (activeTab === 'how_it_works') {
@@ -215,6 +233,10 @@ const AppContent: React.FC = () => {
               </button>
             </div>
           )
+        ) : activeTab === 'cargo' ? (
+          <Suspense fallback={<ViewLoader />}>
+            <CargoPartnersView />
+          </Suspense>
         ) : activeTab === 'settings' ? (
           <Suspense fallback={<ViewLoader />}>
             <SettingsView />

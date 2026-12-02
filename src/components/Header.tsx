@@ -1,9 +1,9 @@
 import React from 'react';
-import { useTrips } from '../context/TripContext';
+import { useTrips, type AppTab } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { normalizeAvatarUrl, handleAvatarImageError } from '../utils/userUtils';
-import { Plus, ShieldAlert, ShieldCheck, User, Calculator } from 'lucide-react';
+import { Plus, ShieldAlert, User, Calculator } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export const Header: React.FC = () => {
@@ -13,7 +13,7 @@ export const Header: React.FC = () => {
 
   const headerAvatar = user ? normalizeAvatarUrl(user.avatarUrl, user.id, user) : '';
 
-  const handleNavClick = (tab: 'browse' | 'how_it_works' | 'safety' | 'my_trips' | 'settings' | 'admin') => {
+  const handleNavClick = (tab: AppTab) => {
     closeTripDetail();
     closePartnerDetail();
     setActiveTab(tab);
@@ -92,19 +92,14 @@ export const Header: React.FC = () => {
           >
             {t('navSettings')}
           </button>
-          {isAdmin && (
-            <button
-              onClick={() => handleNavClick('admin')}
-              className={`flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer hover:text-indigo-700 dark:hover:text-indigo-300 py-1 ${
-                activeTab === 'admin'
-                  ? 'text-indigo-700 dark:text-indigo-300 font-bold border-b-2 border-indigo-600'
-                  : 'text-indigo-600 dark:text-indigo-400 font-semibold'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span>{t('navAdmin')}</span>
-            </button>
-          )}
+          <button
+            onClick={() => handleNavClick('cargo')}
+            className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-900 dark:hover:text-white py-1 ${
+              activeTab === 'cargo' ? 'text-slate-950 dark:text-white font-semibold border-b-2 border-blue-600' : ''
+            }`}
+          >
+            {t('navCargo')}
+          </button>
           <button
             onClick={openAuthModal}
             className="flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer hover:text-slate-900 dark:hover:text-white py-1"

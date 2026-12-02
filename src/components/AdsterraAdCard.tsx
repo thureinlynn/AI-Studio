@@ -1,5 +1,16 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { ExternalLink, ChevronRight, Truck, MapPin } from 'lucide-react';
+import React, { useEffect, useId, useRef } from 'react';
+import {
+  ExternalLink,
+  ChevronRight,
+  Truck,
+  MapPin,
+  Plane,
+  Ship,
+  Package,
+  ShoppingBag,
+  Clock,
+} from 'lucide-react';
+import type { PartnerFreightMode } from '../types/partner';
 import {
   ADSTERRA_BANNER_HEIGHT,
   ADSTERRA_BANNER_KEY,
@@ -27,6 +38,22 @@ export interface AdsterraAdCardProps {
 const IFRAME_DATA_ATTR = 'data-adsterra-banner-slot';
 const NATIVE_CONTAINER_DATA_ATTR = 'data-adsterra-native-container';
 const NATIVE_SCRIPT_DATA_ATTR = 'data-adsterra-native-script';
+
+const FREIGHT_MODE_ICON_MAP: Record<PartnerFreightMode['mode'], React.ComponentType<{ className?: string }>> = {
+  air: Plane,
+  land: Truck,
+  sea: Ship,
+  express: Package,
+  ecommerce: ShoppingBag,
+};
+
+const FREIGHT_MODE_LABEL_MAP: Record<PartnerFreightMode['mode'], string> = {
+  air: 'Air Freight',
+  land: 'Land Freight',
+  sea: 'Sea Freight',
+  express: 'Express Parcel',
+  ecommerce: 'E-Commerce',
+};
 
 export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
   variant = 'feed',
@@ -131,6 +158,122 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
     variant === 'detail'
       ? 'w-full flex items-center justify-center rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 p-2 min-h-[132px] overflow-hidden'
       : 'w-full flex-1 flex flex-col items-center justify-center gap-2 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 py-2.5 px-2 min-h-[70px] overflow-hidden';
+
+  if (customAd && variant === 'feed' && customAd.category === 'cargo_freight_mode' && customAd.partnerId && customAd.freightMode) {
+    const mode = customAd.freightMode;
+    const ModeIcon = FREIGHT_MODE_ICON_MAP[mode.mode] || Package;
+    const modeLabel = FREIGHT_MODE_LABEL_MAP[mode.mode] || 'Freight Mode';
+    const partnerDisplayName = customAd.partnerName || 'Cargo Partner';
+    const partnerInitials = partnerDisplayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('');
+    const previewCountries = (customAd.serviceCountries || []).slice(0, 4);
+    const remainingCountriesCount = Math.max(0, (customAd.serviceCountries || []).length - previewCountries.length);
+    const secondaryDetails = [
+      mode.minWeight ? `Min: ${mode.minWeight}` : '',
+      mode.rateNote || mode.highlights?.[0] || '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <aside
+        aria-label={`Freight Mode & Schedule: ${mode.title} by ${partnerDisplayName}`}
+        data-testid="adsterra-ad-card"
+        data-ad-variant="cargo_freight_mode"
+        data-partner-id={customAd.partnerId}
+        data-freight-mode={mode.mode}
+        className={`bg-[#f0f7ff] dark:bg-slate-900/90 hover:bg-[#e4f1ff] dark:hover:bg-slate-800/90 rounded-2xl border border-sky-200/80 dark:border-slate-800 hover:border-sky-400/90 dark:hover:border-sky-500/50 p-5 shadow-xs hover:shadow-md transition-all duration-300 transform active:scale-[0.98] hover:-translate-y-1 relative flex flex-col justify-between min-h-[212px] ${className}`.trim()}
+      >
+        <button
+          type="button"
+          onClick={() => openPartnerDetail(customAd.partnerId!)}
+          aria-label={`Open ${partnerDisplayName} schedule for ${mode.title}`}
+          className="group w-full h-full flex flex-col justify-between gap-3 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-xl"
+        >
+          {/* Top Mode & Service Regions Header */}
+          <div className="w-full flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300 tracking-tight truncate">
+              <ModeIcon className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span className="truncate">{modeLabel} · Schedule</span>
+            </span>
+
+            {previewCountries.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/90 dark:bg-slate-800 border border-sky-200/70 dark:border-slate-700 shrink-0"
+                title={`Service regions: ${(customAd.serviceCountries || []).join(', ')}`}
+              >
+                {previewCountries.map((country) => (
+                  <CountryFlagByName key={country} countryName={country} className="w-3.5 h-2.5" />
+                ))}
+                {remainingCountriesCount > 0 && (
+                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 pl-0.5 tabular-nums">
+                    +{remainingCountriesCount}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+
+          {/* Freight Mode & Schedule Card Body */}
+          <div className="w-full flex-1 flex flex-col justify-center gap-1.5 p-3.5 rounded-xl bg-white/85 dark:bg-slate-800/80 border border-sky-100 dark:border-slate-700 group-hover:border-blue-300 dark:group-hover:border-blue-700 transition-colors">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-snug line-clamp-1 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+              {mode.title}
+            </h3>
+
+            {mode.transitTime && (
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 line-clamp-1">
+                {mode.transitTime}
+              </p>
+            )}
+
+            {mode.cutOffSchedule && (
+              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 min-w-0">
+                <Clock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                <span className="truncate">{mode.cutOffSchedule}</span>
+              </p>
+            )}
+
+            {secondaryDetails && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate pt-0.5">
+                {secondaryDetails}
+              </p>
+            )}
+          </div>
+
+          {/* Footer Partner Attribution & Action */}
+          <div className="w-full pt-3 border-t border-sky-200/60 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-md bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-0.5">
+                <PartnerLogoImg
+                  logoUrl={customAd.logoUrl}
+                  fallbackLogoUrl={customAd.fallbackLogoUrl}
+                  alt={partnerDisplayName}
+                  className="w-full h-full object-contain rounded-sm"
+                  fallback={
+                    <span className="text-[9px] font-bold text-blue-600 dark:text-blue-400">
+                      {partnerInitials}
+                    </span>
+                  }
+                />
+              </span>
+              <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                {partnerDisplayName}
+              </span>
+            </span>
+
+            <span className="inline-flex items-center gap-1 font-semibold text-sky-600 dark:text-sky-400 group-hover:text-sky-700 dark:group-hover:text-sky-300 shrink-0 whitespace-nowrap">
+              <span>View Schedule</span>
+              <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            </span>
+          </div>
+        </button>
+      </aside>
+    );
+  }
 
   if (customAd && variant === 'feed' && customAd.category === 'cargo_partner' && customAd.partnerId) {
     const initials = customAd.title

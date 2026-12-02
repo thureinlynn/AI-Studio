@@ -5,6 +5,7 @@ export const EN_TRANSLATIONS = {
   "footerCopyright": "© 2026 LuuKyone. A free community connecting travelers with luggage space.",
   "footerMessaging": "Direct WhatsApp, Viber & Telegram contact",
   "navBrowse": "Browse Trips",
+  "navCargo": "Cargo",
   "navHowItWorks": "How It Works",
   "navSafety": "Safety Rules",
   "navMyPosts": "My Posts",

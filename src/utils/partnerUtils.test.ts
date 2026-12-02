@@ -6,9 +6,15 @@ import {
   buildPartnerMatchGroupKey,
   ensureUniquePartnerId,
   filterMatchingCargoPartners,
+  findDidYouMeanPartnerSuggestion,
+  getCargoPartnerSearchSuggestions,
+  getMatchingFreightModesForPartner,
+  getRelevantFreightModesForSearch,
   isContinuingSearchQuery,
   mergeCargoPartnerLists,
   randomizeCargoPartnersAlternately,
+  searchCargoPartnersDirectory,
+  sortCargoPartnersAlphabetically,
 } from './partnerUtils';
 
 test('mergeCargoPartnerLists preserves built-in Khint Power with all original data when Firestore only contains a newly created partner', () => {
@@ -300,5 +306,329 @@ test('buildPartnerMatchGroupKey and isContinuingSearchQuery handle key normaliza
   assert.equal(isContinuingSearchQuery('Myan', 'Myanmar'), true);
   assert.equal(isContinuingSearchQuery('Myanmar', 'Myan'), true);
   assert.equal(isContinuingSearchQuery('Myanmar', 'Singapore'), false);
+});
+
+test('sortCargoPartnersAlphabetically sorts active partners A-Z by name and excludes deleted/inactive entries', () => {
+  const zPartner = { ...CARGO_PARTNERS[0], id: 'z-express', name: 'Zebra Cargo' };
+  const aLowerPartner = { ...CARGO_PARTNERS[0], id: 'a-express', name: 'alpha Logistics' };
+  const mPartner = { ...CARGO_PARTNERS[0], id: 'm-express', name: 'Myanmar Sky Cargo' };
+  const inactivePartner = { ...CARGO_PARTNERS[0], id: 'b-inactive', name: 'Beta Inactive', isActive: false };
+  const deletedPartner = { ...CARGO_PARTNERS[0], id: 'c-deleted', name: 'Charlie Deleted', isDeleted: true };
+
+  const input = [zPartner, inactivePartner, mPartner, deletedPartner, aLowerPartner];
+  const sorted = sortCargoPartnersAlphabetically(input);
+
+  assert.deepEqual(
+    sorted.map((p) => p.name),
+    ['alpha Logistics', 'Myanmar Sky Cargo', 'Zebra Cargo']
+  );
+
+  // Original input order untouched
+  assert.deepEqual(
+    input.map((p) => p.id),
+    ['z-express', 'b-inactive', 'm-express', 'c-deleted', 'a-express']
+  );
+
+  // Optional includeInactive still excludes deleted partners
+  const withInactive = sortCargoPartnersAlphabetically(input, { includeInactive: true });
+  assert.deepEqual(
+    withInactive.map((p) => p.name),
+    ['alpha Logistics', 'Beta Inactive', 'Myanmar Sky Cargo', 'Zebra Cargo']
+  );
+});
+
+test('filterMatchingCargoPartners and getMatchingFreightModesForPartner discover Freight Mode titles, schedules, and fuzzy keywords', () => {
+  const mlCargo = {
+    ...CARGO_PARTNERS[0],
+    id: 'ml-cargo',
+    name: 'ML cargo and Freight Company',
+    serviceRegions: [{ country: 'Myanmar' }, { country: 'Malaysia' }, { country: 'Japan' }],
+    addresses: [],
+    freightModes: [
+      {
+        mode: 'air' as const,
+        title: 'Fast Air Cargo ( Malaysia )',
+        transitTime: '1 - 2 Days',
+        cutOffSchedule: 'Daily intake',
+        minWeight: '1 kg',
+        rateNote: 'Actual or volumetric weight',
+        highlights: ['Door-to-door'],
+      },
+      {
+        mode: 'air' as const,
+        title: 'Myanmar - Japan',
+        transitTime: '5 - 7 Days',
+        cutOffSchedule: 'Weekly Wed & Fri dispatch',
+        rateNote: 'Standard rate',
+        highlights: [],
+      },
+    ],
+  };
+  const helloAir = {
+    ...CARGO_PARTNERS[0],
+    id: 'hello-air-cargo',
+    name: 'Hello Air Cargo',
+    serviceRegions: [{ country: 'Myanmar' }, { country: 'South Korea' }, { country: 'Japan' }],
+    addresses: [],
+    freightModes: [
+      {
+        mode: 'air' as const,
+        title: '🇲🇲 Myanmar To Korea 🇰🇷',
+        transitTime: '3 - 4 Days',
+        cutOffSchedule: 'Every Tuesday',
+        rateNote: 'Express parcel rate',
+        highlights: [],
+      },
+    ],
+  };
+
+  const nonFastBase = {
+    ...CARGO_PARTNERS[0],
+    freightModes: [
+      {
+        mode: 'express' as const,
+        title: 'Standard Parcel Courier',
+        transitTime: '7 Days',
+        cutOffSchedule: 'Fridays',
+        rateNote: 'Standard',
+        highlights: ['Parcel tracking'],
+      },
+    ],
+  };
+
+  const partners = [nonFastBase, mlCargo, helloAir];
+
+  // Exact/partial Freight Mode title & parentheses words
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Fast Air Cargo', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['ml-cargo']
+  );
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Fast Air Cargo ( Malaysia )', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['ml-cargo']
+  );
+
+  // Freight Mode title with hyphen matches partners serving BOTH countries
+  const myanmarJapanMatched = filterMatchingCargoPartners(partners, {
+    query: 'Myanmar - Japan',
+    departureCity: '',
+    arrivalCity: '',
+  });
+  assert.ok(myanmarJapanMatched.some((p) => p.id === 'ml-cargo'));
+
+  // Emoji-wrapped directional freight mode title
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: '🇲🇲 Myanmar To Korea 🇰🇷', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['khint-power', 'hello-air-cargo']
+  );
+
+  // Schedule & typo tolerance on freight mode words
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Every Tuesday', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['hello-air-cargo']
+  );
+  assert.deepEqual(
+    filterMatchingCargoPartners(partners, { query: 'Fastt Air', departureCity: '', arrivalCity: '' }).map((p) => p.id),
+    ['ml-cargo']
+  );
+
+  // getMatchingFreightModesForPartner isolates matching mode(s) cleanly
+  const matchedModes = getMatchingFreightModesForPartner(mlCargo, 'Fast Air Cargo');
+  assert.equal(matchedModes.length, 1);
+  assert.equal(matchedModes[0]?.freightMode.title, 'Fast Air Cargo ( Malaysia )');
+
+  // getRelevantFreightModesForSearch scopes country searches to matching/global modes and rejects non-matching text
+  const malaysiaModes = getRelevantFreightModesForSearch(mlCargo, {
+    query: 'Malaysia',
+    departureCity: '',
+    arrivalCity: '',
+  });
+  assert.deepEqual(
+    malaysiaModes.map((m) => m.freightMode.title),
+    ['Fast Air Cargo ( Malaysia )']
+  );
+
+  const globalModeForMalaysia = getRelevantFreightModesForSearch(nonFastBase, {
+    query: 'Malaysia',
+    departureCity: '',
+    arrivalCity: '',
+  });
+  assert.deepEqual(
+    globalModeForMalaysia.map((m) => m.freightMode.title),
+    ['Standard Parcel Courier']
+  );
+
+  assert.deepEqual(
+    getRelevantFreightModesForSearch(helloAir, {
+      query: 'Fast Air Cargo',
+      departureCity: '',
+      arrivalCity: '',
+    }),
+    []
+  );
+
+  // Compound location + service keyword (e.g., "Myanmar express") works cleanly on unscoped modes
+  const unscopedExpress = {
+    ...CARGO_PARTNERS[0],
+    id: 'ocean-star',
+    name: 'Ocean Star Cargo',
+    serviceRegions: [{ country: 'Myanmar' }, { country: 'Singapore' }],
+    addresses: [],
+    freightModes: [
+      {
+        mode: 'sea' as const,
+        title: 'Weekly Sea Container',
+        transitTime: '14 Days',
+        cutOffSchedule: 'Mondays',
+        rateNote: 'Per CBM',
+        highlights: [],
+      },
+      {
+        mode: 'air' as const,
+        title: 'Global Air Line',
+        transitTime: '3 Days',
+        cutOffSchedule: 'Daily',
+        rateNote: 'Per kg',
+        highlights: [],
+      },
+    ],
+  };
+  assert.deepEqual(
+    getRelevantFreightModesForSearch(unscopedExpress, {
+      query: 'Myanmar sea',
+      departureCity: '',
+      arrivalCity: '',
+    }).map((m) => m.freightMode.title),
+    ['Weekly Sea Container']
+  );
+
+  // Detect changes in freightModes when comparing partner lists
+  assert.equal(
+    arePartnerListsEquivalent([unscopedExpress], [
+      {
+        ...unscopedExpress,
+        freightModes: [unscopedExpress.freightModes[0]],
+      },
+    ]),
+    false
+  );
+});
+
+test('searchCargoPartnersDirectory ranks best matches across titles, countries, subjects, aliases, and typos', () => {
+  const japanCarrierTitle = {
+    ...CARGO_PARTNERS[0],
+    id: 'japan-direct',
+    name: 'Japan Direct Cargo',
+    shortName: 'Japan Direct',
+    tagline: 'Priority Japan Air Corridor',
+    description: 'Reliable shipping to Tokyo and Osaka.',
+    servicesOffered: ['Tokyo Express'],
+    acceptedCargo: ['Documents', 'Apparel'],
+    serviceRegions: [{ country: 'Japan' }, { country: 'Myanmar' }],
+    addresses: [{ id: 'a1', country: 'Japan', city: 'Tokyo', branchName: 'Tokyo Hub', addressLine: 'Shinjuku' }],
+    freightModes: [
+      {
+        mode: 'air' as const,
+        title: 'Myanmar - Japan Express',
+        transitTime: '3 - 5 Days',
+        cutOffSchedule: 'Daily dispatch',
+        rateNote: 'Standard',
+        highlights: [],
+      },
+    ],
+  };
+
+  const regionOnlyJapan = {
+    ...CARGO_PARTNERS[0],
+    id: 'global-all',
+    name: 'Alpha Multi Freight',
+    shortName: 'Alpha',
+    tagline: 'General International Shipping',
+    description: 'Serving Asia Pacific markets.',
+    servicesOffered: ['Cosmetics & Personal Care'],
+    acceptedCargo: ['Cosmetics', 'Supplements'],
+    serviceRegions: [{ country: 'Thailand' }, { country: 'Japan' }, { country: 'United Kingdom' }],
+    addresses: [{ id: 'a2', country: 'Thailand', city: 'Bangkok', branchName: 'BKK Branch', addressLine: 'Sathorn' }],
+    freightModes: [
+      {
+        mode: 'sea' as const,
+        title: 'Regional Sea Freight',
+        transitTime: '14 Days',
+        cutOffSchedule: 'Fridays',
+        rateNote: 'Per CBM',
+        highlights: [],
+      },
+    ],
+  };
+
+  const descriptionOnlyJapan = {
+    ...CARGO_PARTNERS[0],
+    id: 'beta-general',
+    name: 'Beta Logistics',
+    shortName: 'Beta',
+    tagline: 'Regional Road & Warehouse Services',
+    description: 'Can also assist partners forwarding to Japan upon request.',
+    servicesOffered: ['Warehouse Storage'],
+    acceptedCargo: ['Dry Goods'],
+    serviceRegions: [{ country: 'Thailand' }],
+    addresses: [],
+    freightModes: [
+      {
+        mode: 'land' as const,
+        title: 'Cross-border Truck',
+        transitTime: '4 Days',
+        cutOffSchedule: 'Daily',
+        rateNote: 'Flat',
+        highlights: [],
+      },
+    ],
+  };
+
+  const catalog = [descriptionOnlyJapan, regionOnlyJapan, japanCarrierTitle];
+
+  // 1. Empty query defaults cleanly to alphabetical A–Z
+  const defaultList = searchCargoPartnersDirectory(catalog, '');
+  assert.deepEqual(
+    defaultList.map((r) => r.partner.id),
+    ['global-all', 'beta-general', 'japan-direct']
+  );
+
+  // 2. "Japan" ranks Title+Country+Branch match (#1) > ServiceRegion match (#2) > Description-only (#3)
+  const japanRanked = searchCargoPartnersDirectory(catalog, 'Japan');
+  assert.deepEqual(
+    japanRanked.map((r) => r.partner.id),
+    ['japan-direct', 'global-all', 'beta-general']
+  );
+  assert.ok(japanRanked[0].score > japanRanked[1].score);
+  assert.ok(japanRanked[1].score > japanRanked[2].score);
+  assert.ok(japanRanked[0].matchedReasons.length >= 1);
+
+  // 3. Alias & synonym resolution: "UK" matches United Kingdom, "skincare bangkok" matches Cosmetics + Bangkok branch
+  assert.deepEqual(
+    searchCargoPartnersDirectory(catalog, 'UK').map((r) => r.partner.id),
+    ['global-all']
+  );
+  assert.deepEqual(
+    searchCargoPartnersDirectory(catalog, 'skincare bangkok').map((r) => r.partner.id),
+    ['global-all']
+  );
+
+  // 4. Directional route query ("BKK to TYO") matches partners serving both Thailand & Japan
+  assert.deepEqual(
+    searchCargoPartnersDirectory(catalog, 'bkk to nrt').map((r) => r.partner.id),
+    ['global-all']
+  );
+
+  // 5. Fuzzy typo recovery on title/country names ("Jappan" or "Thailnd")
+  const typoJapan = searchCargoPartnersDirectory(catalog, 'Jappan');
+  assert.ok(typoJapan.some((r) => r.partner.id === 'japan-direct'));
+  assert.equal(findDidYouMeanPartnerSuggestion(catalog, 'Beta Logistcs'), 'Beta Logistics');
+
+  // 6. Autocomplete suggestions surface top partners, freight modes, and countries
+  const sug = getCargoPartnerSearchSuggestions(catalog, 'Japan', ['Malaysia', 'Japan Express']);
+  assert.equal(sug.topPartners[0]?.id, 'japan-direct');
+  assert.ok(sug.freightModes.some((m) => m.modeTitle === 'Myanmar - Japan Express'));
+  assert.ok(sug.countries.includes('Japan'));
+  assert.deepEqual(sug.recentSearches, ['Japan Express']);
 });
 

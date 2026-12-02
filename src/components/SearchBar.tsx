@@ -10,6 +10,7 @@ import {
   Plane,
   MapPin,
   Sparkles,
+  Truck,
 } from 'lucide-react';
 import { CitySelect } from './CitySelect';
 import {
@@ -37,11 +38,13 @@ type PopoverOption =
   | { kind: 'intent'; query: string }
   | { kind: 'route'; route: ActiveRouteSuggestion }
   | { kind: 'city'; city: string; country: string; code?: string }
+  | { kind: 'freight'; modeTitle: string; partnerId: string }
   | { kind: 'recent'; query: string };
 
 export const SearchBar: React.FC = () => {
   const {
     trips,
+    cargoPartners,
     filters,
     setFilters,
     updateFilterField,
@@ -126,8 +129,8 @@ export const SearchBar: React.FC = () => {
   );
 
   const suggestions = useMemo(
-    () => getSearchSuggestions(activeTrips, localQuery, recentSearches),
-    [activeTrips, localQuery, recentSearches]
+    () => getSearchSuggestions(activeTrips, localQuery, recentSearches, cargoPartners),
+    [activeTrips, localQuery, recentSearches, cargoPartners]
   );
 
   const parsedCommittedIntent = useMemo(() => {
@@ -147,6 +150,9 @@ export const SearchBar: React.FC = () => {
     }
     for (const c of suggestions.cities) {
       list.push({ kind: 'city', city: c.city, country: c.country, code: c.code });
+    }
+    for (const f of suggestions.freightServices) {
+      list.push({ kind: 'freight', modeTitle: f.modeTitle, partnerId: f.partnerId });
     }
     for (const r of suggestions.recentSearches) {
       list.push({ kind: 'recent', query: r });
@@ -215,7 +221,12 @@ export const SearchBar: React.FC = () => {
         handleSelectRouteSuggestion(opt.route);
         return;
       }
-      const targetQuery = opt.kind === 'city' ? opt.city : opt.query;
+      const targetQuery =
+        opt.kind === 'city'
+          ? opt.city
+          : opt.kind === 'freight'
+            ? opt.modeTitle
+            : opt.query;
       setLocalQuery(targetQuery);
       commitQuery(targetQuery, { recordHistory: true, closePopover: true });
     },
@@ -312,6 +323,7 @@ export const SearchBar: React.FC = () => {
     (Boolean(suggestions.parsedIntent) ||
       suggestions.activeRoutes.length > 0 ||
       suggestions.cities.length > 0 ||
+      suggestions.freightServices.length > 0 ||
       suggestions.recentSearches.length > 0);
 
   return (
@@ -514,6 +526,60 @@ export const SearchBar: React.FC = () => {
                               {c.code && (
                                 <span className="font-mono text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-600 dark:text-slate-300 shrink-0">
                                   {c.code}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3b. Matching Cargo Freight Modes & Schedules */}
+                  {suggestions.freightServices.length > 0 && (
+                    <div className="p-2 border-b border-slate-100 dark:border-slate-800">
+                      <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        Cargo & Freight Services
+                      </div>
+                      <div className="space-y-0.5">
+                        {suggestions.freightServices.map((f, fIdx) => {
+                          const idx = flatOptions.findIndex(
+                            (o) =>
+                              o.kind === 'freight' &&
+                              o.partnerId === f.partnerId &&
+                              o.modeTitle === f.modeTitle
+                          );
+                          const isHighlighted = idx === highlightedIndex;
+                          return (
+                            <button
+                              key={`${f.partnerId}-${f.modeTitle}-${fIdx}`}
+                              type="button"
+                              role="option"
+                              aria-selected={isHighlighted}
+                              onMouseEnter={() => setHighlightedIndex(idx)}
+                              onClick={() =>
+                                handleSelectOption({
+                                  kind: 'freight',
+                                  modeTitle: f.modeTitle,
+                                  partnerId: f.partnerId,
+                                })
+                              }
+                              className={`w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                                isHighlighted
+                                  ? 'bg-sky-50 dark:bg-slate-800 text-sky-900 dark:text-sky-200'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <Truck className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                <span className="font-medium truncate">{f.modeTitle}</span>
+                                <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                                  · {f.partnerName}
+                                </span>
+                              </span>
+                              {f.transitTime && (
+                                <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 shrink-0">
+                                  {f.transitTime}
                                 </span>
                               )}
                             </button>

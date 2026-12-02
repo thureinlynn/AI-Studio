@@ -205,7 +205,14 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       isActive,
       serviceRegions: parsedRegions,
       servicesOffered: parseLines(servicesText),
-      freightModes: freightModes.filter((m) => m.title.trim()),
+      freightModes: freightModes
+        .filter((m) => m.title.trim() || m.transitTime.trim() || m.cutOffSchedule.trim())
+        .map((m) => ({
+          ...m,
+          title:
+            m.title.trim() ||
+            `${m.mode.charAt(0).toUpperCase()}${m.mode.slice(1)} Freight`,
+        })),
       addresses: addresses.filter((a) => a.branchName.trim() || a.addressLine.trim()),
       businessHours: {
         timezone: timezone.trim() || 'MMT (UTC+6:30)',

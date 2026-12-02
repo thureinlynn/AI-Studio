@@ -8,10 +8,14 @@ import {
   ADSTERRA_NATIVE_CONTAINER_ID,
   ADSTERRA_NATIVE_SCRIPT_SRC,
   CUSTOM_FEED_ADS,
+  CustomFeedAd,
   buildAdsterraBannerSrcDoc,
   buildCustomFeedAdsWithPartners,
   buildFeedWithAds,
   buildFilteredFeedWithPartners,
+  buildMatchedPartnerFeedAds,
+  buildShuffledFreightModeFeedAds,
+  cargoPartnerFreightModeToFeedAd,
   cargoPartnerToCustomFeedAd,
   getLogoCandidateUrls,
   getRotatedCustomFeedAds,
@@ -36,7 +40,26 @@ test('buildFeedWithAds does not inject an ad when fewer than 5 trips exist', () 
 
 test('buildFeedWithAds inserts an ad card after indices 4, 9, 14, and 19', () => {
   const trips = Array.from({ length: 21 }, (_, idx) => ({ id: `trip-${idx}` }));
-  const result = buildFeedWithAds(trips, 5);
+  const sampleAds: CustomFeedAd[] = [
+    {
+      id: 'slot-ad-1',
+      category: 'partner',
+      logoUrl: '/ads/1.png',
+      title: 'Partner One',
+      text: 'Express Freight',
+      href: 'https://example.com/1',
+    },
+    {
+      id: 'slot-ad-2',
+      category: 'partner',
+      logoUrl: '/ads/2.png',
+      title: 'Partner Two',
+      text: 'Sea Freight',
+      href: 'https://example.com/2',
+    },
+    cargoPartnerToCustomFeedAd(CARGO_PARTNERS[0]),
+  ];
+  const result = buildFeedWithAds(trips, 5, 0, sampleAds);
 
   assert.equal(result.length, 25);
 
@@ -52,46 +75,59 @@ test('buildFeedWithAds inserts an ad card after indices 4, 9, 14, and 19', () =>
   ]);
 
   const adItems = result.filter((item) => item.type === 'ad');
-  assert.equal(adItems[0]?.customAd?.title, 'AstroNerd Inc.');
-  assert.equal(adItems[0]?.customAd?.text, 'Digital Products');
-  assert.equal(adItems[0]?.customAd?.href, 'https://www.astronerd.me');
-  assert.equal(adItems[1]?.customAd?.title, 'NXE Gadgets');
-  assert.equal(adItems[1]?.customAd?.text, 'Electronics Store');
-  assert.equal(
-    adItems[1]?.customAd?.href,
-    'https://web.facebook.com/nxegadgets'
-  );
+  assert.equal(adItems[0]?.customAd?.title, 'Partner One');
+  assert.equal(adItems[1]?.customAd?.title, 'Partner Two');
   assert.equal(
     adItems[2]?.customAd?.title,
     'Khint Power International Trading Co.,Ltd.'
   );
   assert.equal(adItems[2]?.customAd?.category, 'cargo_partner');
   assert.equal(adItems[2]?.customAd?.partnerId, 'khint-power');
-  assert.equal(adItems[2]?.customAd?.text, 'Cargo & E-commerence');
+  assert.equal(adItems[2]?.customAd?.text, 'Cargo & E-Commerce');
   assert.equal(
     adItems[2]?.customAd?.href,
     'https://web.facebook.com/Khintpowercargo'
   );
   assert.equal(adItems[3]?.customAd, null);
+  assert.equal(CUSTOM_FEED_ADS.length, 0);
 });
 
 test('getRotatedCustomFeedAds and buildFeedWithAds alternate partner ad card positions across rotations', () => {
   const trips = Array.from({ length: 16 }, (_, idx) => ({ id: `trip-${idx}` }));
+  const sampleAds: CustomFeedAd[] = [
+    {
+      id: 'custom-ad-one',
+      category: 'partner',
+      logoUrl: '/ads/1.png',
+      title: 'Partner One',
+      text: 'Air Cargo',
+      href: 'https://example.com/1',
+    },
+    {
+      id: 'custom-ad-two',
+      category: 'partner',
+      logoUrl: '/ads/2.png',
+      title: 'Partner Two',
+      text: 'Land Cargo',
+      href: 'https://example.com/2',
+    },
+    cargoPartnerToCustomFeedAd(CARGO_PARTNERS[0]),
+  ];
 
   // Offset 1 places Khint Power in the 2nd ad slot
-  const feedOffset1 = buildFeedWithAds(trips, 5, 1).filter((item) => item.type === 'ad');
-  assert.equal(feedOffset1[0]?.customAd?.id, 'custom-ad-nxe-gadgets');
+  const feedOffset1 = buildFeedWithAds(trips, 5, 1, sampleAds).filter((item) => item.type === 'ad');
+  assert.equal(feedOffset1[0]?.customAd?.id, 'custom-ad-two');
   assert.equal(feedOffset1[1]?.customAd?.id, 'custom-ad-khint-power');
-  assert.equal(feedOffset1[2]?.customAd?.id, 'custom-ad-astronerd');
+  assert.equal(feedOffset1[2]?.customAd?.id, 'custom-ad-one');
 
   // Offset 2 places Khint Power in the 1st ad slot
-  const feedOffset2 = buildFeedWithAds(trips, 5, 2).filter((item) => item.type === 'ad');
+  const feedOffset2 = buildFeedWithAds(trips, 5, 2, sampleAds).filter((item) => item.type === 'ad');
   assert.equal(feedOffset2[0]?.customAd?.id, 'custom-ad-khint-power');
-  assert.equal(feedOffset2[1]?.customAd?.id, 'custom-ad-astronerd');
-  assert.equal(feedOffset2[2]?.customAd?.id, 'custom-ad-nxe-gadgets');
+  assert.equal(feedOffset2[1]?.customAd?.id, 'custom-ad-one');
+  assert.equal(feedOffset2[2]?.customAd?.id, 'custom-ad-two');
 
   // Negative or wrapping offset resolves cleanly
-  const wrapped = getRotatedCustomFeedAds(CUSTOM_FEED_ADS, -1);
+  const wrapped = getRotatedCustomFeedAds(sampleAds, -1);
   assert.equal(wrapped[0]?.id, 'custom-ad-khint-power');
 });
 
@@ -175,18 +211,115 @@ test('cargoPartnerToCustomFeedAd and buildCustomFeedAdsWithPartners reflect admi
   assert.deepEqual(singleAd.serviceCountries, ['Thailand', 'Japan']);
 
   const combined = buildCustomFeedAdsWithPartners([editedPartner, hiddenPartner, secondActivePartner]);
-  // 2 base non-cargo ads (AstroNerd, NXE) + 2 active cargo partners = 4
-  assert.equal(combined.length, 4);
+  // 2 active cargo partners = 2
+  assert.equal(combined.length, 2);
   assert.equal(combined.some((a) => a.partnerId === 'hidden-cargo'), false);
-  assert.equal(combined[2]?.title, 'Khint Power Updated');
-  assert.equal(combined[3]?.title, 'Shwe Cargo Logistics');
-  assert.deepEqual(combined[3]?.freightBadges, ['Sea Freight']);
+  assert.equal(combined[0]?.title, 'Khint Power Updated');
+  assert.equal(combined[1]?.title, 'Shwe Cargo Logistics');
+  assert.deepEqual(combined[1]?.freightBadges, ['Sea Freight']);
 
-  const trips = Array.from({ length: 20 }, (_, idx) => ({ id: `t-${idx}` }));
+  const trips = Array.from({ length: 12 }, (_, idx) => ({ id: `t-${idx}` }));
   const feed = buildFeedWithAds(trips, 5, 0, combined).filter((item) => item.type === 'ad');
-  assert.equal(feed.length, 4);
-  assert.equal(feed[2]?.customAd?.title, 'Khint Power Updated');
-  assert.equal(feed[3]?.customAd?.title, 'Shwe Cargo Logistics');
+  assert.equal(feed.length, 2);
+  assert.equal(feed[0]?.customAd?.title, 'Khint Power Updated');
+  assert.equal(feed[1]?.customAd?.title, 'Shwe Cargo Logistics');
+});
+
+test('cargoPartnerFreightModeToFeedAd and buildShuffledFreightModeFeedAds extract and randomly shuffle freight mode cards across active partners', () => {
+  const basePartner = CARGO_PARTNERS[0];
+  const partnerA = {
+    ...basePartner,
+    id: 'partner-a',
+    name: 'Alpha Cargo',
+    isActive: true,
+    freightModes: [
+      {
+        mode: 'air' as const,
+        title: 'Alpha Air Express',
+        transitTime: '3-5 Days',
+        cutOffSchedule: 'Daily 4 PM Cut-Off',
+        minWeight: '1 kg',
+        rateNote: 'Per kg air rate',
+        highlights: ['Door-to-door'],
+      },
+      {
+        mode: 'sea' as const,
+        title: 'Alpha Sea LCL',
+        transitTime: '14 Days',
+        cutOffSchedule: 'Every Friday 5 PM',
+        rateNote: 'Volume CBM pricing',
+        highlights: [],
+      },
+    ],
+  };
+  const partnerB = {
+    ...basePartner,
+    id: 'partner-b',
+    name: 'Bravo Logistics',
+    isActive: true,
+    freightModes: [
+      {
+        mode: 'land' as const,
+        title: 'Bangkok - Yangon Truck',
+        transitTime: '4-6 Days',
+        cutOffSchedule: 'Mon / Wed / Sat Departure',
+        minWeight: '5 kg',
+        rateNote: 'Flat border clearance included',
+        highlights: ['Border truck fleet'],
+      },
+    ],
+  };
+  const inactivePartner = {
+    ...basePartner,
+    id: 'inactive-partner',
+    name: 'Hidden Cargo',
+    isActive: false,
+  };
+  const deletedPartner = {
+    ...basePartner,
+    id: 'deleted-partner',
+    name: 'Deleted Cargo',
+    isActive: true,
+    isDeleted: true,
+  };
+
+  const singleModeAd = cargoPartnerFreightModeToFeedAd(partnerA, partnerA.freightModes[0], 0);
+  assert.equal(singleModeAd.category, 'cargo_freight_mode');
+  assert.equal(singleModeAd.partnerId, 'partner-a');
+  assert.equal(singleModeAd.partnerName, 'Alpha Cargo');
+  assert.equal(singleModeAd.title, 'Alpha Air Express');
+  assert.equal(singleModeAd.freightMode?.cutOffSchedule, 'Daily 4 PM Cut-Off');
+
+  // Deterministic sequence of rng values exercises Fisher-Yates shuffling across partners
+  const rngSteps = [0.1, 0.85];
+  let stepIdx = 0;
+  const shuffled = buildShuffledFreightModeFeedAds(
+    [partnerA, inactivePartner, deletedPartner, partnerB],
+    {
+      rng: () => rngSteps[stepIdx++ % rngSteps.length],
+    }
+  );
+
+  assert.equal(shuffled.length, 3);
+  assert.equal(shuffled.every((ad) => ad.category === 'cargo_freight_mode'), true);
+  assert.equal(shuffled.some((ad) => ad.partnerId === 'inactive-partner'), false);
+  assert.equal(shuffled.some((ad) => ad.partnerId === 'deleted-partner'), false);
+  assert.deepEqual(
+    shuffled.map((ad) => ad.id).sort(),
+    ['freight-mode-partner-a-0', 'freight-mode-partner-a-1', 'freight-mode-partner-b-0']
+  );
+
+  // Verify shuffled freight mode cards are placed after every 5 trip cards in buildFeedWithAds
+  const trips = Array.from({ length: 16 }, (_, idx) => ({ id: `trip-${idx}` }));
+  const feed = buildFeedWithAds(trips, 5, 0, shuffled);
+  const adSlots = feed.filter((item) => item.type === 'ad');
+  assert.equal(adSlots.length, 3);
+  assert.equal(adSlots[0]?.afterIndex, 4);
+  assert.equal(adSlots[1]?.afterIndex, 9);
+  assert.equal(adSlots[2]?.afterIndex, 14);
+  assert.equal(adSlots[0]?.customAd?.category, 'cargo_freight_mode');
+  assert.equal(adSlots[1]?.customAd?.category, 'cargo_freight_mode');
+  assert.equal(adSlots[2]?.customAd?.category, 'cargo_freight_mode');
 });
 
 test('normalizeImageInputUrl and getLogoCandidateUrls handle direct URLs, Google imgres links, data URIs, and proxy fallbacks', () => {
@@ -246,4 +379,163 @@ test('buildFilteredFeedWithPartners displays matched Cargo Partner cards for 0, 
   assert.equal(sevenTrips[8]?.customAd?.partnerId, 'second-cargo');
 });
 
+test('buildMatchedPartnerFeedAds strictly returns matching Freight Mode & Schedule cards and never direct Cargo Partner overview cards', () => {
+  const mlCargo = {
+    ...CARGO_PARTNERS[0],
+    id: 'ml-cargo',
+    name: 'ML cargo and Freight Company',
+    serviceRegions: [{ country: 'Malaysia' }, { country: 'Japan' }],
+    freightModes: [
+      {
+        mode: 'air' as const,
+        title: 'Fast Air Cargo ( Malaysia )',
+        transitTime: '1 - 2 Days',
+        cutOffSchedule: 'Daily intake',
+        rateNote: 'Per kg',
+        highlights: [],
+      },
+      {
+        mode: 'air' as const,
+        title: 'Myanmar - Japan',
+        transitTime: '5 - 7 Days',
+        cutOffSchedule: 'Wed & Fri',
+        rateNote: 'Per kg',
+        highlights: [],
+      },
+    ],
+  };
 
+  const helloAir = {
+    ...CARGO_PARTNERS[0],
+    id: 'hello-air-cargo',
+    name: 'Hello Air Cargo',
+    serviceRegions: [{ country: 'Japan' }, { country: 'South Korea' }],
+    freightModes: [
+      {
+        mode: 'air' as const,
+        title: '🇲🇲 Myanmar To Japan 🇯🇵',
+        transitTime: '5 Days',
+        cutOffSchedule: 'Mon & Thu',
+        rateNote: 'Per kg',
+        highlights: [],
+      },
+      {
+        mode: 'air' as const,
+        title: '🇲🇲 Myanmar To Korea 🇰🇷',
+        transitTime: '4 Days',
+        cutOffSchedule: 'Tue & Fri',
+        rateNote: 'Per kg',
+        highlights: [],
+      },
+    ],
+  };
+
+  // Country search -> ONLY relevant Freight Mode cards for that country (interleaved across partners)
+  const japanCards = buildMatchedPartnerFeedAds([mlCargo, helloAir], 'Japan');
+  assert.equal(japanCards.length, 2);
+  assert.equal(japanCards.every((c) => c.category === 'cargo_freight_mode'), true);
+  assert.deepEqual(
+    japanCards.map((c) => c.title),
+    ['Myanmar - Japan', '🇲🇲 Myanmar To Japan 🇯🇵']
+  );
+
+  // Partner name search -> returns that partner's Freight Mode cards (not a partner overview card)
+  const partnerNameCards = buildMatchedPartnerFeedAds([mlCargo], 'ML cargo');
+  assert.equal(partnerNameCards.length, 2);
+  assert.equal(partnerNameCards.every((c) => c.category === 'cargo_freight_mode'), true);
+  assert.deepEqual(
+    partnerNameCards.map((c) => c.title),
+    ['Fast Air Cargo ( Malaysia )', 'Myanmar - Japan']
+  );
+
+  // Freight mode keyword search -> returns ONLY the matching Freight Mode & Schedule card (excludes unrelated partners)
+  const modeCards = buildMatchedPartnerFeedAds([mlCargo, helloAir], 'Fast Air Cargo');
+  assert.equal(modeCards.length, 1);
+  assert.equal(modeCards[0]?.category, 'cargo_freight_mode');
+  assert.equal(modeCards[0]?.title, 'Fast Air Cargo ( Malaysia )');
+  assert.equal(modeCards[0]?.partnerName, 'ML cargo and Freight Company');
+
+  // Departure/Arrival city filter -> filters to matching corridor/global Freight Mode cards
+  const routeCards = buildMatchedPartnerFeedAds([mlCargo, helloAir], {
+    query: '',
+    departureCity: '',
+    arrivalCity: 'Tokyo',
+  });
+  assert.deepEqual(
+    routeCards.map((c) => c.title),
+    ['Myanmar - Japan', '🇲🇲 Myanmar To Japan 🇯🇵']
+  );
+});
+
+test('newly added Cargo Partners and newly created Freight Modes & Schedules dynamically enter browse and search algorithms', () => {
+  const brandNewPartner = {
+    ...CARGO_PARTNERS[0],
+    id: 'apex-marine-express',
+    name: 'Apex Marine & Air Express',
+    shortName: 'Apex Express',
+    tagline: 'Direct Sea Container & Land Express Freight',
+    serviceRegions: [{ country: 'Myanmar' }, { country: 'Thailand' }, { country: 'Malaysia' }],
+    addresses: [
+      { id: 'b1', country: 'Myanmar', city: 'Yangon', branchName: 'Yangon Port Hub', addressLine: 'Strand Rd' },
+      { id: 'b2', country: 'Thailand', city: 'Bangkok', branchName: 'BKK Hub', addressLine: 'Bang Na' },
+    ],
+    freightModes: [
+      {
+        mode: 'sea' as const,
+        title: 'Bangkok→Yangon Sea Container',
+        transitTime: '10 - 14 Days',
+        cutOffSchedule: 'Every Wednesday Port Cut-off',
+        minWeight: '15 kg',
+        rateNote: 'Per CBM or kg',
+        highlights: ['Heavy cargo consolidated weekly'],
+      },
+      {
+        mode: 'land' as const,
+        title: 'TH - MM Daily Border Truck',
+        transitTime: '2 - 4 Days',
+        cutOffSchedule: 'Daily morning dispatch',
+        minWeight: '5 kg',
+        rateNote: 'Flat border rate',
+        highlights: [],
+      },
+    ],
+  };
+
+  // Browse feed includes every new Freight Mode & Schedule of the brand-new partner
+  const browseCards = buildShuffledFreightModeFeedAds([...CARGO_PARTNERS, brandNewPartner], {
+    rng: () => 0.5,
+  });
+  assert.ok(
+    browseCards.some(
+      (c) =>
+        c.category === 'cargo_freight_mode' &&
+        c.partnerId === 'apex-marine-express' &&
+        c.title === 'Bangkok→Yangon Sea Container'
+    )
+  );
+  assert.ok(
+    browseCards.some(
+      (c) =>
+        c.category === 'cargo_freight_mode' &&
+        c.partnerId === 'apex-marine-express' &&
+        c.title === 'TH - MM Daily Border Truck'
+    )
+  );
+
+  // Arrow/country-code queries and new schedule words dynamically match the brand-new partner's specific modes
+  const wednesdaySearch = buildMatchedPartnerFeedAds([brandNewPartner], 'Wednesday');
+  assert.deepEqual(
+    wednesdaySearch.map((c) => c.title),
+    ['Bangkok→Yangon Sea Container']
+  );
+
+  const malaysiaSearch = buildMatchedPartnerFeedAds([brandNewPartner], 'Malaysia');
+  // Thailand/Myanmar-scoped modes don't falsely claim Malaysia when titled explicitly for Thailand-Myanmar
+  assert.equal(malaysiaSearch.length, 0);
+
+  const thailandSearch = buildMatchedPartnerFeedAds([brandNewPartner], 'Thailand');
+  assert.deepEqual(
+    thailandSearch.map((c) => c.title),
+    ['Bangkok→Yangon Sea Container', 'TH - MM Daily Border Truck']
+  );
+});

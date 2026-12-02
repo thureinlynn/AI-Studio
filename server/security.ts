@@ -750,7 +750,7 @@ export function sanitizeCargoPartnerInput(
   const allowedFreightModes = new Set<PartnerFreightMode['mode']>(['air', 'sea', 'land', 'express', 'ecommerce']);
   const freightModes: PartnerFreightMode[] = Array.isArray(body.freightModes)
     ? body.freightModes
-        .slice(0, 10)
+        .slice(0, 25)
         .map((m: any) => {
           if (!m || typeof m !== 'object') return null;
           const title = sanitizeText(m.title, 80);

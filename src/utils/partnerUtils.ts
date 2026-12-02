@@ -1,9 +1,33 @@
 import Fuse from 'fuse.js';
-import type { CargoPartner } from '../types/partner';
+import type { CargoPartner, PartnerFreightMode } from '../types/partner';
 import type { TripFilters } from '../types/trip';
 import { COUNTRIES } from '../data/countries';
 import { POPULAR_CITIES } from '../data/cities';
-import { parseSmartSearchQuery, resolveLocationEntity } from './searchEngine';
+import { parseSmartSearchQuery, resolveLocationEntity, stripSearchEdgeSymbols } from './searchEngine';
+
+const FREIGHT_MODE_SEARCH_LABELS: Record<PartnerFreightMode['mode'], string> = {
+  air: 'Air Freight',
+  sea: 'Sea Freight',
+  land: 'Land Freight',
+  express: 'Express Parcel',
+  ecommerce: 'E-Commerce Ecommerce',
+};
+
+export function getPartnerFreightModeSearchText(mode: PartnerFreightMode): string {
+  if (!mode) return '';
+  return [
+    mode.title,
+    mode.mode,
+    FREIGHT_MODE_SEARCH_LABELS[mode.mode] || '',
+    mode.transitTime,
+    mode.cutOffSchedule,
+    mode.minWeight,
+    mode.rateNote,
+    ...(Array.isArray(mode.highlights) ? mode.highlights : []),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 const LOCATION_COUNTRY_ALIASES: Record<string, string> = {
   uk: 'United Kingdom',
@@ -44,7 +68,7 @@ export function canonicalizeCountryToken(raw: string): string {
   const cityMatch = POPULAR_CITIES.find(
     (c) =>
       c.city.toLowerCase() === norm ||
-      (norm.length >= 3 && Boolean(c.code) && c.code!.toLowerCase() === norm)
+      (norm !== 'sea' && norm.length >= 3 && Boolean(c.code) && c.code!.toLowerCase() === norm)
   );
   if (cityMatch) {
     return canonicalizeCountryToken(cityMatch.country);
@@ -95,10 +119,22 @@ function matchesLocationDirect(partner: CargoPartner, term: string): boolean {
   const corridors = (partner.serviceRegions || [])
     .map((r) => r.corridorLabel?.trim().toLowerCase())
     .filter(Boolean) as string[];
+  const freightModeTitles = (partner.freightModes || [])
+    .map((m) => m.title?.trim().toLowerCase())
+    .filter(Boolean) as string[];
 
   if (term.length >= 3) {
     for (const val of [...branchCities, ...corridors]) {
       if (val === term || val.includes(term) || term.includes(val)) {
+        return true;
+      }
+    }
+
+    for (const title of freightModeTitles) {
+      if (
+        title.includes(term) ||
+        (canonicalQuery.length >= 4 && canonicalQuery !== 'all' && title.includes(canonicalQuery))
+      ) {
         return true;
       }
     }
@@ -151,38 +187,346 @@ export function doesPartnerMatchLocationTerm(
 }
 
 function doesPartnerMatchTextToken(partner: CargoPartner, token: string): boolean {
-  const lower = token.trim().toLowerCase();
-  if (lower.length < 3) return false;
+  const lower = stripSearchEdgeSymbols(token).toLowerCase();
+  if (lower.length < 2) return false;
+
+  const freightTitles = (partner.freightModes || [])
+    .map((m) => m.title)
+    .filter(Boolean)
+    .join(' ');
+  const freightDetails = (partner.freightModes || [])
+    .map((m) => getPartnerFreightModeSearchText(m))
+    .filter(Boolean)
+    .join(' ');
+  const servicesText = (partner.servicesOffered || []).join(' ');
+  const acceptedText = (partner.acceptedCargo || []).join(' ');
 
   const textMatch =
     partner.name.toLowerCase().includes(lower) ||
     (partner.shortName || '').toLowerCase().includes(lower) ||
     (partner.tagline || '').toLowerCase().includes(lower) ||
-    (partner.feedText || '').toLowerCase().includes(lower);
+    (partner.feedText || '').toLowerCase().includes(lower) ||
+    (partner.categoryLabel || '').toLowerCase().includes(lower) ||
+    (partner.description || '').toLowerCase().includes(lower) ||
+    servicesText.toLowerCase().includes(lower) ||
+    acceptedText.toLowerCase().includes(lower) ||
+    freightDetails.toLowerCase().includes(lower);
   if (textMatch) return true;
 
-  if (lower.length >= 4) {
-    const fuse = new Fuse(
-      [
-        {
-          name: partner.name,
-          shortName: partner.shortName || '',
-        },
-      ],
-      {
-        includeScore: true,
-        threshold: 0.25,
-        minMatchCharLength: 4,
-        keys: ['name', 'shortName'],
+  if (lower.length >= 5) {
+    const rawValues = [
+      partner.name,
+      partner.shortName || '',
+      partner.tagline || '',
+      partner.feedText || '',
+      ...(partner.servicesOffered || []),
+      ...(partner.freightModes || []).flatMap((m) => [
+        m?.title || '',
+        m?.transitTime || '',
+        m?.cutOffSchedule || '',
+        FREIGHT_MODE_SEARCH_LABELS[m?.mode] || '',
+      ]),
+    ];
+
+    const entrySet = new Set<string>();
+    for (const raw of rawValues) {
+      const trimmed = raw.trim();
+      if (trimmed.length >= 4) entrySet.add(trimmed);
+      for (const word of trimmed.split(/[\s,/|()[\]{}–—→=>↔•:&+-]+/)) {
+        const cleanWord = stripSearchEdgeSymbols(word);
+        if (cleanWord.length >= 4) entrySet.add(cleanWord);
       }
-    );
-    const hit = fuse.search(lower)[0];
-    if (hit && (hit.score ?? 1) <= 0.25) {
-      return true;
+    }
+
+    const fuzzyEntries = Array.from(entrySet).map((value) => ({ value }));
+
+    if (fuzzyEntries.length > 0) {
+      const fuse = new Fuse(fuzzyEntries, {
+        includeScore: true,
+        threshold: 0.28,
+        ignoreLocation: true,
+        minMatchCharLength: 4,
+        keys: ['value'],
+      });
+      const hit = fuse.search(lower)[0];
+      if (hit && (hit.score ?? 1) <= 0.28) {
+        return true;
+      }
     }
   }
 
   return false;
+}
+
+const SAFE_MODE_TITLE_CORRIDOR_CODES: Record<string, string> = {
+  mm: 'Myanmar',
+  th: 'Thailand',
+  sg: 'Singapore',
+  jp: 'Japan',
+  kr: 'South Korea',
+  uk: 'United Kingdom',
+  gb: 'United Kingdom',
+  us: 'United States',
+  usa: 'United States',
+  uae: 'United Arab Emirates',
+  ae: 'United Arab Emirates',
+  cn: 'China',
+  vn: 'Vietnam',
+  tw: 'Taiwan',
+  hk: 'Hong Kong',
+  au: 'Australia',
+  ca: 'Canada',
+  de: 'Germany',
+  fr: 'France',
+  nz: 'New Zealand',
+  bkk: 'Thailand',
+  dmk: 'Thailand',
+  ygn: 'Myanmar',
+  rgn: 'Myanmar',
+  mdy: 'Myanmar',
+  sin: 'Singapore',
+  kul: 'Malaysia',
+  nrt: 'Japan',
+  hnd: 'Japan',
+  tyo: 'Japan',
+  kix: 'Japan',
+  icn: 'South Korea',
+  sel: 'South Korea',
+  dxb: 'United Arab Emirates',
+  auh: 'United Arab Emirates',
+  doh: 'Qatar',
+  lhr: 'United Kingdom',
+  jfk: 'United States',
+  lax: 'United States',
+  syd: 'Australia',
+  mel: 'Australia',
+};
+
+const MODE_WORD_SPLIT_REGEX = /[\s,/|()[\]{}–—→=>↔•:&+-]+/;
+
+function extractMentionedCountriesFromModeTitle(title: string): string[] {
+  const words = (title || '')
+    .split(MODE_WORD_SPLIT_REGEX)
+    .map((w) => stripSearchEdgeSymbols(w).toLowerCase())
+    .filter(Boolean);
+
+  if (words.length === 0) return [];
+
+  const found = new Set<string>();
+  const tryPhrase = (phrase: string) => {
+    if (!phrase || phrase.length < 2) return;
+    if (SAFE_MODE_TITLE_CORRIDOR_CODES[phrase]) {
+      found.add(SAFE_MODE_TITLE_CORRIDOR_CODES[phrase].toLowerCase());
+      return;
+    }
+    if (phrase.length >= 3 && LOCATION_COUNTRY_ALIASES[phrase]) {
+      found.add(LOCATION_COUNTRY_ALIASES[phrase].toLowerCase());
+      return;
+    }
+    const exactCountry = COUNTRIES.find((c) => c.name.toLowerCase() === phrase);
+    if (exactCountry) {
+      found.add(exactCountry.name.toLowerCase());
+      return;
+    }
+    const exactCity = POPULAR_CITIES.find((c) => c.city.toLowerCase() === phrase);
+    if (exactCity) {
+      found.add(canonicalizeCountryToken(exactCity.country));
+    }
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    tryPhrase(words[i]);
+    if (i + 1 < words.length) tryPhrase(`${words[i]} ${words[i + 1]}`);
+    if (i + 2 < words.length) tryPhrase(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
+  }
+
+  return Array.from(found);
+}
+
+export function getMatchingFreightModesForPartner(
+  partner: CargoPartner,
+  rawQuery?: string
+): Array<{ freightMode: PartnerFreightMode; index: number }> {
+  const trimmed = (rawQuery || '').trim();
+  if (!trimmed || !Array.isArray(partner.freightModes) || partner.freightModes.length === 0) {
+    return [];
+  }
+
+  const parsed = parseSmartSearchQuery(trimmed);
+  const cleanPhrase = stripSearchEdgeSymbols(trimmed).toLowerCase();
+  const routeTokens = [parsed.routeFrom, parsed.routeTo].filter((v): v is string => Boolean(v));
+  const searchTokens = Array.from(
+    new Set(
+      [...routeTokens, ...parsed.keywords]
+        .map((t) => stripSearchEdgeSymbols(t).toLowerCase())
+        .filter((t) => t.length >= 2)
+    )
+  );
+
+  const matches: Array<{ freightMode: PartnerFreightMode; index: number }> = [];
+
+  partner.freightModes.forEach((mode, index) => {
+    if (!mode) return;
+    const text = getPartnerFreightModeSearchText(mode);
+    const textLower = text.toLowerCase();
+    if (!textLower) return;
+
+    if (cleanPhrase.length >= 3 && textLower.includes(cleanPhrase)) {
+      matches.push({ freightMode: mode, index });
+      return;
+    }
+
+    if (searchTokens.length === 0) return;
+
+    const titleMentionedCountries = extractMentionedCountriesFromModeTitle(mode.title || '');
+    const modeWords = text
+      .split(MODE_WORD_SPLIT_REGEX)
+      .map((w) => stripSearchEdgeSymbols(w))
+      .filter((w) => w.length >= 4)
+      .map((w) => ({ word: w }));
+
+    const allTokensMatch = searchTokens.every((token) => {
+      if (textLower.includes(token)) return true;
+      const canonical = canonicalizeCountryToken(token);
+      if (
+        canonical &&
+        canonical.length >= 3 &&
+        (textLower.includes(canonical) || titleMentionedCountries.includes(canonical))
+      ) {
+        return true;
+      }
+      const isLocationTok =
+        Boolean(resolveLocationEntity(token)) ||
+        COUNTRIES.some((c) => c.name.toLowerCase() === token) ||
+        Boolean(LOCATION_COUNTRY_ALIASES[token]);
+      if (
+        isLocationTok &&
+        titleMentionedCountries.length === 0 &&
+        doesPartnerMatchLocationTerm(partner, token)
+      ) {
+        return true;
+      }
+      if (token.length >= 5 && modeWords.length > 0) {
+        const fuse = new Fuse(modeWords, {
+          includeScore: true,
+          threshold: 0.28,
+          ignoreLocation: true,
+          minMatchCharLength: 4,
+          keys: ['word'],
+        });
+        const hit = fuse.search(token)[0];
+        if (hit && (hit.score ?? 1) <= 0.28) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    if (allTokensMatch) {
+      matches.push({ freightMode: mode, index });
+    }
+  });
+
+  return matches;
+}
+
+export function getRelevantFreightModesForSearch(
+  partner: CargoPartner,
+  filters: Pick<TripFilters, 'query' | 'departureCity' | 'arrivalCity'>
+): Array<{ freightMode: PartnerFreightMode; index: number }> {
+  if (!partner || partner.isDeleted || partner.isActive === false) return [];
+  if (!Array.isArray(partner.freightModes) || partner.freightModes.length === 0) return [];
+
+  const rawQuery = (filters.query || '').trim();
+  const depRaw = (filters.departureCity || '').trim();
+  const arrRaw = (filters.arrivalCity || '').trim();
+  const dep = depRaw.toLowerCase() === 'all' ? '' : depRaw;
+  const arr = arrRaw.toLowerCase() === 'all' ? '' : arrRaw;
+
+  if (!rawQuery && !dep && !arr) return [];
+  if (dep && !doesPartnerMatchLocationTerm(partner, dep)) return [];
+  if (arr && !doesPartnerMatchLocationTerm(partner, arr)) return [];
+
+  const parsed = rawQuery ? parseSmartSearchQuery(rawQuery) : null;
+  const targetCountries = new Set<string>();
+  const addTargetCountry = (val?: string) => {
+    const clean = stripSearchEdgeSymbols(val || '').toLowerCase();
+    if (!clean) return;
+    const resolved = resolveLocationEntity(clean);
+    if (resolved) {
+      targetCountries.add(canonicalizeCountryToken(resolved));
+    } else if (
+      COUNTRIES.some((c) => c.name.toLowerCase() === clean) ||
+      LOCATION_COUNTRY_ALIASES[clean]
+    ) {
+      targetCountries.add(canonicalizeCountryToken(clean));
+    }
+  };
+
+  if (dep) addTargetCountry(dep);
+  if (arr) addTargetCountry(arr);
+  if (parsed) {
+    if (parsed.routeFrom) addTargetCountry(parsed.routeFrom);
+    if (parsed.routeTo) addTargetCountry(parsed.routeTo);
+    for (const kw of parsed.keywords) {
+      addTargetCountry(kw);
+    }
+  }
+
+  const modeMatchesLocationScope = (mode: PartnerFreightMode): boolean => {
+    const mentioned = extractMentionedCountriesFromModeTitle(mode.title || '');
+    if (mentioned.length === 0) return true;
+    if (targetCountries.size === 0) return true;
+    return Array.from(targetCountries).some((tc) => mentioned.includes(tc));
+  };
+
+  const allValidModes = partner.freightModes
+    .map((freightMode, index) => ({ freightMode, index }))
+    .filter(({ freightMode }) =>
+      Boolean(
+        freightMode &&
+          (freightMode.title?.trim() ||
+            freightMode.transitTime?.trim() ||
+            freightMode.cutOffSchedule?.trim())
+      )
+    );
+
+  if (allValidModes.length === 0) return [];
+
+  if (rawQuery && parsed) {
+    const matchedByQuery = getMatchingFreightModesForPartner(partner, rawQuery).filter(
+      ({ freightMode }) => modeMatchesLocationScope(freightMode)
+    );
+    if (matchedByQuery.length > 0) {
+      return matchedByQuery;
+    }
+
+    const cleanWhole = stripSearchEdgeSymbols(rawQuery).toLowerCase();
+    const isPartnerNameQuery =
+      cleanWhole.length >= 3 &&
+      (partner.name.toLowerCase().includes(cleanWhole) ||
+        Boolean(partner.shortName && partner.shortName.toLowerCase().includes(cleanWhole)));
+
+    if (isPartnerNameQuery) {
+      return allValidModes.filter(({ freightMode }) => modeMatchesLocationScope(freightMode));
+    }
+
+    const everyKeywordIsLocation =
+      parsed.keywords.length > 0 &&
+      parsed.keywords.every((kw) => Boolean(resolveLocationEntity(kw)));
+    const isPureLocationQuery =
+      Boolean(parsed.isDirectionalRoute && parsed.keywords.length === 0) ||
+      Boolean(resolveLocationEntity(cleanWhole)) ||
+      everyKeywordIsLocation;
+
+    if (!isPureLocationQuery) {
+      return [];
+    }
+
+    return allValidModes.filter(({ freightMode }) => modeMatchesLocationScope(freightMode));
+  }
+
+  return allValidModes.filter(({ freightMode }) => modeMatchesLocationScope(freightMode));
 }
 
 export function filterMatchingCargoPartners(
@@ -224,7 +568,11 @@ export function filterMatchingCargoPartners(
         );
       }
 
-      if (doesPartnerMatchLocationTerm(partner, query)) {
+      const cleanWholeQuery = stripSearchEdgeSymbols(query).toLowerCase();
+      const isSingleLocationOrWholePhrase =
+        parsedQuery.keywords.length <= 1 || Boolean(resolveLocationEntity(cleanWholeQuery));
+
+      if (isSingleLocationOrWholePhrase && doesPartnerMatchLocationTerm(partner, query)) {
         return true;
       }
 
@@ -418,7 +766,10 @@ export function arePartnerListsEquivalent(
       a[i].name !== b[i].name ||
       a[i].isActive !== b[i].isActive ||
       a[i].logoUrl !== b[i].logoUrl ||
-      a[i].fallbackLogoUrl !== b[i].fallbackLogoUrl
+      a[i].fallbackLogoUrl !== b[i].fallbackLogoUrl ||
+      (a[i].freightModes?.length || 0) !== (b[i].freightModes?.length || 0) ||
+      (a[i].serviceRegions?.length || 0) !== (b[i].serviceRegions?.length || 0) ||
+      JSON.stringify(a[i].freightModes || []) !== JSON.stringify(b[i].freightModes || [])
     ) {
       return false;
     }
@@ -543,5 +894,650 @@ export function randomizeCargoPartnersAlternately<T extends Pick<CargoPartner, '
   }
 
   return shuffled;
+}
+
+/**
+ * Returns active, non-deleted Cargo Partners sorted alphabetically (A-Z) by business name.
+ */
+export function sortCargoPartnersAlphabetically(
+  partners: readonly CargoPartner[],
+  options: { includeInactive?: boolean } = {}
+): CargoPartner[] {
+  const includeInactive = Boolean(options.includeInactive);
+  return (partners || [])
+    .filter((partner) => {
+      if (!partner || partner.isDeleted) return false;
+      if (!includeInactive && partner.isActive === false) return false;
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      const nameA = (a.name || '').trim();
+      const nameB = (b.name || '').trim();
+      const cmp = nameA.localeCompare(nameB, undefined, { sensitivity: 'base', numeric: true });
+      if (cmp !== 0) return cmp;
+      return (a.id || '').localeCompare(b.id || '');
+    });
+}
+
+export interface PartnerSearchMatchReason {
+  kind: 'title' | 'country' | 'subject' | 'schedule' | 'branch';
+  label: string;
+}
+
+export interface PartnerDirectorySearchResult {
+  partner: CargoPartner;
+  score: number;
+  matchedReasons: PartnerSearchMatchReason[];
+  matchedModeTitles: string[];
+}
+
+export interface PartnerDirectorySearchSuggestions {
+  parsedIntent: ReturnType<typeof parseSmartSearchQuery> | null;
+  topPartners: Array<{ id: string; name: string; tagline: string }>;
+  freightModes: Array<{ partnerId: string; partnerName: string; modeTitle: string; transitTime: string }>;
+  countries: string[];
+  recentSearches: string[];
+}
+
+const PARTNER_RECENT_SEARCHES_KEY = 'luukyone_partner_recent_searches_v1';
+const MAX_PARTNER_RECENT_SEARCHES = 5;
+
+export function loadRecentPartnerSearches(): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(PARTNER_RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((s) => String(s || '').trim())
+      .filter(Boolean)
+      .slice(0, MAX_PARTNER_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentPartnerSearch(query: string): string[] {
+  const clean = (query || '').trim();
+  if (!clean || clean.length < 2) return loadRecentPartnerSearches();
+  const current = loadRecentPartnerSearches().filter(
+    (item) => item.toLowerCase() !== clean.toLowerCase()
+  );
+  const next = [clean, ...current].slice(0, MAX_PARTNER_RECENT_SEARCHES);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PARTNER_RECENT_SEARCHES_KEY, JSON.stringify(next));
+    }
+  } catch {}
+  return next;
+}
+
+export function removeRecentPartnerSearch(query: string): string[] {
+  const target = (query || '').trim().toLowerCase();
+  const next = loadRecentPartnerSearches().filter((item) => item.toLowerCase() !== target);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PARTNER_RECENT_SEARCHES_KEY, JSON.stringify(next));
+    }
+  } catch {}
+  return next;
+}
+
+function addPartnerReason(
+  reasons: PartnerSearchMatchReason[],
+  kind: PartnerSearchMatchReason['kind'],
+  label: string
+) {
+  const trimmed = (label || '').trim();
+  if (!trimmed) return;
+  if (!reasons.some((r) => r.kind === kind && r.label.toLowerCase() === trimmed.toLowerCase())) {
+    reasons.push({ kind, label: trimmed });
+  }
+}
+
+function evaluateTokenAgainstPartner(
+  partner: CargoPartner,
+  rawToken: string,
+  reasons: PartnerSearchMatchReason[],
+  matchedModeTitleSet: Set<string>
+): number {
+  const clean = stripSearchEdgeSymbols(rawToken).toLowerCase();
+  if (clean.length < 2) return 0;
+
+  let tokenScore = 0;
+  const canonicalCountry = canonicalizeCountryToken(clean);
+  const resolvedLocation = resolveLocationEntity(clean);
+  const resolvedCanonical = resolvedLocation ? canonicalizeCountryToken(resolvedLocation) : canonicalCountry;
+  const isLocationIntent =
+    Boolean(resolvedLocation) ||
+    COUNTRIES.some((c) => c.name.toLowerCase() === clean) ||
+    Boolean(LOCATION_COUNTRY_ALIASES[clean]);
+
+  // Tier 1: Important Titles (Business name, Short name, Freight Mode titles)
+  const nameLower = (partner.name || '').toLowerCase();
+  const shortLower = (partner.shortName || '').toLowerCase();
+  if (nameLower === clean || shortLower === clean) {
+    tokenScore += 130;
+    addPartnerReason(reasons, 'title', partner.name);
+  } else if (nameLower.startsWith(clean) || shortLower.startsWith(clean)) {
+    tokenScore += 95;
+    addPartnerReason(reasons, 'title', partner.name);
+  } else if (nameLower.includes(clean) || shortLower.includes(clean)) {
+    tokenScore += 76;
+    addPartnerReason(reasons, 'title', partner.name);
+  }
+
+  for (const mode of partner.freightModes || []) {
+    if (!mode) continue;
+    const modeTitle = (mode.title || '').trim();
+    const modeTitleLower = modeTitle.toLowerCase();
+    const titleCountries = extractMentionedCountriesFromModeTitle(modeTitle);
+    const matchesModeTitle =
+      modeTitleLower.includes(clean) ||
+      (canonicalCountry.length >= 3 && modeTitleLower.includes(canonicalCountry)) ||
+      (resolvedCanonical.length >= 3 && titleCountries.includes(resolvedCanonical));
+
+    if (matchesModeTitle) {
+      tokenScore += modeTitleLower === clean ? 110 : 68;
+      if (modeTitle) {
+        matchedModeTitleSet.add(modeTitle);
+        addPartnerReason(reasons, 'title', modeTitle);
+      }
+    }
+  }
+
+  // Tier 2: Countries, Corridors & Branch Cities
+  for (const region of partner.serviceRegions || []) {
+    if (!region?.country) continue;
+    const cLower = region.country.trim().toLowerCase();
+    const cCanonical = canonicalizeCountryToken(region.country);
+    const corridorLower = (region.corridorLabel || '').toLowerCase();
+
+    if (
+      cLower === clean ||
+      cCanonical === canonicalCountry ||
+      (isLocationIntent && cCanonical === resolvedCanonical)
+    ) {
+      tokenScore += 70;
+      addPartnerReason(reasons, 'country', region.country);
+    } else if (
+      clean.length >= 3 &&
+      (cLower.includes(clean) || cCanonical.includes(clean) || corridorLower.includes(clean))
+    ) {
+      tokenScore += 52;
+      addPartnerReason(reasons, 'country', region.country);
+    }
+  }
+
+  for (const addr of partner.addresses || []) {
+    if (!addr) continue;
+    const cityLower = (addr.city || '').toLowerCase();
+    const countryLower = (addr.country || '').toLowerCase();
+    const countryCanonical = canonicalizeCountryToken(addr.country || '');
+    const branchLower = (addr.branchName || '').toLowerCase();
+    const resolvedCityLower = resolvedLocation ? resolvedLocation.toLowerCase() : '';
+
+    if (
+      cityLower === clean ||
+      (resolvedCityLower && cityLower === resolvedCityLower) ||
+      (clean.length >= 3 && cityLower.includes(clean))
+    ) {
+      tokenScore += 66;
+      addPartnerReason(reasons, 'branch', `${addr.city}${addr.country ? ` (${addr.country})` : ''}`);
+    } else if (
+      countryLower === clean ||
+      countryCanonical === canonicalCountry ||
+      (isLocationIntent && countryCanonical === resolvedCanonical)
+    ) {
+      tokenScore += 62;
+      addPartnerReason(reasons, 'country', addr.country);
+    } else if (clean.length >= 3 && branchLower.includes(clean)) {
+      tokenScore += 50;
+      addPartnerReason(reasons, 'branch', addr.branchName);
+    } else if (clean.length >= 3 && (addr.addressLine || '').toLowerCase().includes(clean)) {
+      tokenScore += 28;
+      addPartnerReason(reasons, 'branch', addr.city || addr.branchName);
+    }
+  }
+
+  // Tier 3: Subjects, Services, Cargo Types, Tagline & Freight Schedules
+  const taglineLower = (partner.tagline || '').toLowerCase();
+  const categoryLower = (partner.categoryLabel || '').toLowerCase();
+  const feedLower = (partner.feedText || '').toLowerCase();
+  if (taglineLower.includes(clean)) {
+    tokenScore += 52;
+    addPartnerReason(reasons, 'subject', partner.tagline);
+  }
+  if (categoryLower.includes(clean) || feedLower.includes(clean)) {
+    tokenScore += 42;
+    addPartnerReason(reasons, 'subject', partner.feedText || partner.categoryLabel);
+  }
+
+  for (const service of partner.servicesOffered || []) {
+    if (service && service.toLowerCase().includes(clean)) {
+      tokenScore += 50;
+      addPartnerReason(reasons, 'subject', service);
+    }
+  }
+
+  for (const cargo of partner.acceptedCargo || []) {
+    if (cargo && cargo.toLowerCase().includes(clean)) {
+      tokenScore += 48;
+      addPartnerReason(reasons, 'subject', cargo);
+    }
+  }
+
+  for (const mode of partner.freightModes || []) {
+    if (!mode) continue;
+    const modeTypeLabel = FREIGHT_MODE_SEARCH_LABELS[mode.mode] || mode.mode;
+    const scheduleMatch = (mode.cutOffSchedule || '').toLowerCase().includes(clean);
+    const transitMatch = (mode.transitTime || '').toLowerCase().includes(clean);
+    const modeLabelMatch =
+      mode.mode.toLowerCase() === clean || modeTypeLabel.toLowerCase().includes(clean);
+    const highlightHit = (mode.highlights || []).find((h) => h.toLowerCase().includes(clean));
+    const rateOrWeightHit =
+      (mode.rateNote || '').toLowerCase().includes(clean) ||
+      (mode.minWeight || '').toLowerCase().includes(clean);
+
+    if (modeLabelMatch || scheduleMatch || transitMatch) {
+      tokenScore += 46;
+      if (mode.title) matchedModeTitleSet.add(mode.title);
+      addPartnerReason(
+        reasons,
+        'schedule',
+        mode.title ? `${mode.title} · ${mode.cutOffSchedule || mode.transitTime}` : modeTypeLabel
+      );
+    } else if (highlightHit) {
+      tokenScore += 36;
+      if (mode.title) matchedModeTitleSet.add(mode.title);
+      addPartnerReason(reasons, 'subject', highlightHit);
+    } else if (rateOrWeightHit) {
+      tokenScore += 22;
+      if (mode.title) matchedModeTitleSet.add(mode.title);
+    }
+  }
+
+  // Tier 4: Supporting Announcements & Description
+  for (const ann of partner.announcements || []) {
+    if (!ann) continue;
+    if ((ann.title || '').toLowerCase().includes(clean)) {
+      tokenScore += 34;
+      addPartnerReason(reasons, 'subject', ann.title);
+    } else if ((ann.content || '').toLowerCase().includes(clean)) {
+      tokenScore += 20;
+      addPartnerReason(reasons, 'subject', ann.title || 'Announcement');
+    }
+  }
+
+  if ((partner.description || '').toLowerCase().includes(clean)) {
+    tokenScore += 24;
+  }
+
+  // Fuzzy Typo Fallback for tokens >= 4 characters if direct/alias scoring is 0
+  if (tokenScore === 0 && clean.length >= 4) {
+    const fuzzyPool: Array<{
+      value: string;
+      kind: PartnerSearchMatchReason['kind'];
+      weight: number;
+      display: string;
+      modeTitle?: string;
+    }> = [];
+
+    const pushWords = (
+      raw: string | undefined,
+      kind: PartnerSearchMatchReason['kind'],
+      weight: number,
+      display: string,
+      modeTitle?: string
+    ) => {
+      if (!raw) return;
+      const trimmed = raw.trim();
+      if (trimmed.length >= 4) {
+        fuzzyPool.push({ value: trimmed, kind, weight, display, modeTitle });
+      }
+      for (const word of trimmed.split(MODE_WORD_SPLIT_REGEX)) {
+        const cleanWord = stripSearchEdgeSymbols(word);
+        if (cleanWord.length >= 4) {
+          fuzzyPool.push({ value: cleanWord, kind, weight, display, modeTitle });
+        }
+      }
+    };
+
+    pushWords(partner.name, 'title', 42, partner.name);
+    pushWords(partner.shortName, 'title', 38, partner.shortName || partner.name);
+    for (const mode of partner.freightModes || []) {
+      pushWords(mode?.title, 'title', 38, mode?.title || partner.name, mode?.title);
+      pushWords(mode?.cutOffSchedule, 'schedule', 28, mode?.cutOffSchedule || '', mode?.title);
+      pushWords(mode?.transitTime, 'schedule', 26, mode?.transitTime || '', mode?.title);
+    }
+    for (const r of partner.serviceRegions || []) {
+      pushWords(r?.country, 'country', 36, r?.country || '');
+      const can = r?.country ? canonicalizeCountryToken(r.country) : '';
+      if (can && can !== (r?.country || '').toLowerCase()) {
+        pushWords(can, 'country', 36, r?.country || can);
+      }
+    }
+    for (const a of partner.addresses || []) {
+      pushWords(a?.city, 'branch', 34, `${a.city} (${a.country})`);
+      pushWords(a?.country, 'country', 34, a.country);
+      pushWords(a?.branchName, 'branch', 28, a.branchName);
+    }
+    for (const s of partner.servicesOffered || []) {
+      pushWords(s, 'subject', 28, s);
+    }
+    for (const c of partner.acceptedCargo || []) {
+      pushWords(c, 'subject', 26, c);
+    }
+    pushWords(partner.tagline, 'subject', 26, partner.tagline);
+
+    if (fuzzyPool.length > 0) {
+      const fuse = new Fuse(fuzzyPool, {
+        includeScore: true,
+        threshold: 0.28,
+        ignoreLocation: true,
+        minMatchCharLength: 4,
+        keys: ['value'],
+      });
+      const hit = fuse.search(clean)[0];
+      if (hit && (hit.score ?? 1) <= 0.28) {
+        const qualityFactor = 1 - (hit.score ?? 0);
+        tokenScore = Math.max(12, Math.round(hit.item.weight * qualityFactor));
+        addPartnerReason(reasons, hit.item.kind, hit.item.display);
+        if (hit.item.modeTitle) {
+          matchedModeTitleSet.add(hit.item.modeTitle);
+        }
+      }
+    }
+  }
+
+  return tokenScore;
+}
+
+/**
+ * Sophisticated multi-field search and relevance-ranking engine for the Cargo Partners directory.
+ * Scores matches across Important Titles > Countries/Corridors/Branches > Subjects/Schedules > Descriptions,
+ * with NLP intent parsing, country/city/cargo synonym expansion, and fuzzy typo tolerance.
+ */
+export function searchCargoPartnersDirectory(
+  partners: readonly CargoPartner[],
+  rawQuery?: string
+): PartnerDirectorySearchResult[] {
+  const activeSorted = sortCargoPartnersAlphabetically(partners);
+  const trimmed = (rawQuery || '').trim();
+  if (!trimmed) {
+    return activeSorted.map((partner) => ({
+      partner,
+      score: 0,
+      matchedReasons: [],
+      matchedModeTitles: [],
+    }));
+  }
+
+  const parsed = parseSmartSearchQuery(trimmed);
+  const cleanPhrase = stripSearchEdgeSymbols(trimmed).toLowerCase();
+  const routeTokens = [parsed.routeFrom, parsed.routeTo].filter((v): v is string => Boolean(v));
+  const intentTokens = Array.from(
+    new Set(
+      [...routeTokens, ...parsed.keywords]
+        .map((t) => stripSearchEdgeSymbols(t).toLowerCase())
+        .filter((t) => t.length >= 2)
+    )
+  );
+
+  // If stop-word stripping removed everything, fall back to raw cleaned words >= 2 chars
+  const fallbackWords = cleanPhrase
+    .split(MODE_WORD_SPLIT_REGEX)
+    .map((w) => stripSearchEdgeSymbols(w).toLowerCase())
+    .filter((w) => w.length >= 2);
+
+  const effectiveTokens = intentTokens.length > 0 ? intentTokens : fallbackWords;
+  if (effectiveTokens.length === 0) {
+    return activeSorted.map((partner) => ({
+      partner,
+      score: 0,
+      matchedReasons: [],
+      matchedModeTitles: [],
+    }));
+  }
+
+  const results: PartnerDirectorySearchResult[] = [];
+
+  for (const partner of activeSorted) {
+    const reasons: PartnerSearchMatchReason[] = [];
+    const matchedModeTitleSet = new Set<string>();
+    let totalScore = 0;
+
+    // 1. Directional route intent check ("BKK to Tokyo", "Myanmar -> Japan")
+    if (parsed.isDirectionalRoute && parsed.routeFrom && parsed.routeTo) {
+      const servesBothEnds =
+        doesPartnerMatchLocationTerm(partner, parsed.routeFrom) &&
+        doesPartnerMatchLocationTerm(partner, parsed.routeTo);
+      if (!servesBothEnds) {
+        continue;
+      }
+      totalScore += 120;
+      addPartnerReason(reasons, 'country', `${parsed.routeFrom} → ${parsed.routeTo}`);
+    }
+
+    // 2. Full-phrase bonus on important titles & subjects
+    if (cleanPhrase.length >= 3) {
+      const nameL = (partner.name || '').toLowerCase();
+      const shortL = (partner.shortName || '').toLowerCase();
+      if (nameL === cleanPhrase || shortL === cleanPhrase) {
+        totalScore += 180;
+        addPartnerReason(reasons, 'title', partner.name);
+      } else if (nameL.startsWith(cleanPhrase) || shortL.startsWith(cleanPhrase)) {
+        totalScore += 130;
+        addPartnerReason(reasons, 'title', partner.name);
+      } else if (nameL.includes(cleanPhrase) || shortL.includes(cleanPhrase)) {
+        totalScore += 95;
+        addPartnerReason(reasons, 'title', partner.name);
+      }
+
+      for (const mode of partner.freightModes || []) {
+        const mTitle = (mode?.title || '').trim();
+        const mTitleL = mTitle.toLowerCase();
+        if (mTitleL === cleanPhrase) {
+          totalScore += 160;
+          matchedModeTitleSet.add(mTitle);
+          addPartnerReason(reasons, 'title', mTitle);
+        } else if (mTitleL.includes(cleanPhrase)) {
+          totalScore += 105;
+          matchedModeTitleSet.add(mTitle);
+          addPartnerReason(reasons, 'title', mTitle);
+        }
+      }
+
+      if ((partner.tagline || '').toLowerCase().includes(cleanPhrase)) {
+        totalScore += 55;
+        addPartnerReason(reasons, 'subject', partner.tagline);
+      }
+    }
+
+    // 3. Per-token evaluation across weighted fields (strict ALL-token conjunction for clean precision)
+    let matchedCount = 0;
+    for (const token of effectiveTokens) {
+      const tokenScore = evaluateTokenAgainstPartner(
+        partner,
+        token,
+        reasons,
+        matchedModeTitleSet
+      );
+      if (tokenScore > 0) {
+        matchedCount += 1;
+        totalScore += tokenScore;
+      }
+    }
+
+    if (matchedCount < effectiveTokens.length) {
+      continue;
+    }
+
+    // Bonus for high field importance / multi-signal confirmation
+    if (reasons.some((r) => r.kind === 'title') && reasons.some((r) => r.kind === 'country')) {
+      totalScore += 25;
+    }
+
+    results.push({
+      partner,
+      score: totalScore,
+      matchedReasons: reasons.slice(0, 3),
+      matchedModeTitles: Array.from(matchedModeTitleSet),
+    });
+  }
+
+  return results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.partner.name.localeCompare(b.partner.name, undefined, {
+      sensitivity: 'base',
+      numeric: true,
+    });
+  });
+}
+
+export function getCargoPartnerSearchSuggestions(
+  partners: readonly CargoPartner[],
+  rawQuery: string,
+  recentSearches: readonly string[] = []
+): PartnerDirectorySearchSuggestions {
+  const activePartners = sortCargoPartnersAlphabetically(partners);
+  const trimmed = (rawQuery || '').trim();
+  const parsedIntent = trimmed ? parseSmartSearchQuery(trimmed) : null;
+
+  if (!trimmed) {
+    const popularCountries = Array.from(
+      new Set(
+        activePartners.flatMap((p) => (p.serviceRegions || []).map((r) => r.country).filter(Boolean))
+      )
+    ).slice(0, 4);
+    const popularModes = activePartners
+      .flatMap((p) =>
+        (p.freightModes || [])
+          .filter((m) => m?.title?.trim())
+          .map((m) => ({
+            partnerId: p.id,
+            partnerName: p.shortName || p.name,
+            modeTitle: m.title.trim(),
+            transitTime: m.transitTime || m.cutOffSchedule || '',
+          }))
+      )
+      .slice(0, 3);
+
+    return {
+      parsedIntent: null,
+      topPartners: [],
+      freightModes: popularModes,
+      countries: popularCountries,
+      recentSearches: recentSearches.slice(0, 4),
+    };
+  }
+
+  const ranked = searchCargoPartnersDirectory(activePartners, trimmed);
+  const topPartners = ranked.slice(0, 3).map((r) => ({
+    id: r.partner.id,
+    name: r.partner.name,
+    tagline: r.partner.tagline || r.partner.feedText || 'Cargo Partner',
+  }));
+
+  const modeCandidates: Array<{
+    partnerId: string;
+    partnerName: string;
+    modeTitle: string;
+    transitTime: string;
+  }> = [];
+  for (const partner of activePartners) {
+    const matches = getRelevantFreightModesForSearch(partner, {
+      query: trimmed,
+      departureCity: '',
+      arrivalCity: '',
+    });
+    for (const m of matches) {
+      if (!m.freightMode.title?.trim()) continue;
+      modeCandidates.push({
+        partnerId: partner.id,
+        partnerName: partner.shortName || partner.name,
+        modeTitle: m.freightMode.title.trim(),
+        transitTime: m.freightMode.transitTime || m.freightMode.cutOffSchedule || '',
+      });
+    }
+  }
+
+  const qLower = trimmed.toLowerCase();
+  const allCountries = Array.from(
+    new Set(
+      activePartners.flatMap((p) => (p.serviceRegions || []).map((r) => r.country).filter(Boolean))
+    )
+  );
+  const canonicalQ = canonicalizeCountryToken(trimmed);
+  const matchingCountries = allCountries
+    .filter(
+      (c) =>
+        c.toLowerCase().includes(qLower) ||
+        canonicalizeCountryToken(c) === canonicalQ ||
+        (canonicalQ.length >= 3 && canonicalizeCountryToken(c).includes(canonicalQ))
+    )
+    .slice(0, 3);
+
+  const filteredRecent = recentSearches
+    .filter((item) => item.toLowerCase().includes(qLower))
+    .slice(0, 3);
+
+  return {
+    parsedIntent:
+      parsedIntent && parsedIntent.interpretationBadges.length > 0 ? parsedIntent : null,
+    topPartners,
+    freightModes: modeCandidates.slice(0, 3),
+    countries: matchingCountries,
+    recentSearches: filteredRecent,
+  };
+}
+
+export function findDidYouMeanPartnerSuggestion(
+  partners: readonly CargoPartner[],
+  rawQuery: string
+): string | null {
+  const trimmed = (rawQuery || '').trim();
+  if (!trimmed || trimmed.length < 3) return null;
+
+  const active = sortCargoPartnersAlphabetically(partners);
+  const terms = new Set<string>();
+  for (const p of active) {
+    if (p.name) terms.add(p.name);
+    if (p.shortName) terms.add(p.shortName);
+    for (const r of p.serviceRegions || []) {
+      if (r?.country) terms.add(r.country);
+    }
+    for (const a of p.addresses || []) {
+      if (a?.city) terms.add(a.city);
+    }
+    for (const m of p.freightModes || []) {
+      const cleanTitle = (m?.title || '').replace(/[\u{1F1E6}-\u{1F1FF}]/gu, '').trim();
+      if (cleanTitle) terms.add(cleanTitle);
+    }
+    for (const s of p.servicesOffered || []) {
+      if (s) terms.add(s);
+    }
+    for (const c of p.acceptedCargo || []) {
+      if (c) terms.add(c);
+    }
+  }
+
+  const dict = Array.from(terms).map((term) => ({ term }));
+  if (dict.length === 0) return null;
+
+  const fuse = new Fuse(dict, {
+    includeScore: true,
+    threshold: 0.45,
+    ignoreLocation: true,
+    minMatchCharLength: 2,
+    keys: ['term'],
+  });
+  const best = fuse.search(trimmed)[0];
+  if (best && best.item.term.toLowerCase() !== trimmed.toLowerCase()) {
+    return best.item.term;
+  }
+  return null;
 }
 

@@ -1,4 +1,6 @@
-import type { CargoPartner } from '../types/partner';
+import type { CargoPartner, PartnerFreightMode } from '../types/partner';
+import type { TripFilters } from '../types/trip';
+import { getRelevantFreightModesForSearch } from './partnerUtils';
 
 // Feed placement: 320x50 iframe banner
 export const ADSTERRA_BANNER_KEY = 'd13f09e326ea9306377915a20333ddd5';
@@ -13,12 +15,13 @@ export const ADSTERRA_NATIVE_CONTAINER_ID =
 export const ADSTERRA_NATIVE_SCRIPT_SRC =
   'https://bicea.org/21/a0dcee3020828a955c6cd6883aaf9256';
 
-export type FeedAdCategory = 'partner' | 'cargo_partner';
+export type FeedAdCategory = 'partner' | 'cargo_partner' | 'cargo_freight_mode';
 
 export interface CustomFeedAd {
   id: string;
   category: FeedAdCategory;
   partnerId?: string;
+  partnerName?: string;
   logoUrl: string;
   fallbackLogoUrl?: string;
   title: string;
@@ -26,6 +29,7 @@ export interface CustomFeedAd {
   href: string;
   serviceCountries?: string[];
   freightBadges?: string[];
+  freightMode?: PartnerFreightMode;
 }
 
 export const CUSTOM_FEED_ADS: readonly CustomFeedAd[] = [];
@@ -97,13 +101,121 @@ export function cargoPartnerToCustomFeedAd(partner: CargoPartner): CustomFeedAd 
   };
 }
 
+export function cargoPartnerFreightModeToFeedAd(
+  partner: CargoPartner,
+  freightMode: PartnerFreightMode,
+  modeIndex: number
+): CustomFeedAd {
+  const firstFb = partner.contacts?.facebook?.[0]?.url;
+  const href = firstFb || partner.websiteUrl || `/?partner=${encodeURIComponent(partner.id)}`;
+  const countries = (partner.serviceRegions || [])
+    .map((r) => r.country)
+    .filter(Boolean);
+
+  return {
+    id: `freight-mode-${partner.id}-${modeIndex}`,
+    category: 'cargo_freight_mode',
+    partnerId: partner.id,
+    partnerName: partner.name,
+    logoUrl: partner.logoUrl || partner.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
+    fallbackLogoUrl: partner.fallbackLogoUrl || partner.logoUrl,
+    title: freightMode.title || partner.name,
+    text: [freightMode.transitTime, freightMode.cutOffSchedule].filter(Boolean).join(' · ') || partner.tagline || 'Freight & Schedule',
+    href,
+    serviceCountries: countries,
+    freightMode,
+  };
+}
+
+export function buildShuffledFreightModeFeedAds(
+  partners: readonly CargoPartner[],
+  options?: { rng?: () => number }
+): CustomFeedAd[] {
+  const activePartners = (partners || []).filter(
+    (p) => p && !p.isDeleted && p.isActive !== false
+  );
+  const modeAds: CustomFeedAd[] = [];
+
+  for (const partner of activePartners) {
+    const modes = Array.isArray(partner.freightModes) ? partner.freightModes : [];
+    modes.forEach((mode, idx) => {
+      if (!mode) return;
+      const hasContent = Boolean(
+        mode.title?.trim() || mode.transitTime?.trim() || mode.cutOffSchedule?.trim()
+      );
+      if (!hasContent) return;
+      modeAds.push(cargoPartnerFreightModeToFeedAd(partner, mode, idx));
+    });
+  }
+
+  const rng = options?.rng ?? Math.random;
+  for (let i = modeAds.length - 1; i > 0; i--) {
+    const raw = rng();
+    const bounded = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999999999) : 0;
+    const j = Math.floor(bounded * (i + 1));
+    [modeAds[i], modeAds[j]] = [modeAds[j], modeAds[i]];
+  }
+
+  return modeAds;
+}
+
 export function buildCustomFeedAdsWithPartners(
   partners: readonly CargoPartner[]
 ): CustomFeedAd[] {
   const baseAds = CUSTOM_FEED_ADS.filter((ad) => ad.category !== 'cargo_partner');
-  const activePartners = (partners || []).filter((p) => p && p.isActive !== false);
+  const activePartners = (partners || []).filter((p) => p && !p.isDeleted && p.isActive !== false);
   const partnerAds = activePartners.map(cargoPartnerToCustomFeedAd);
   return [...baseAds, ...partnerAds];
+}
+
+/**
+ * Builds search-result feed cards strictly from Freight Modes & Schedules
+ * matching the user's search query and location filters (never direct Cargo Partner overview cards),
+ * interleaved round-robin across matched partners so every partner gets fair visibility.
+ */
+export function buildMatchedPartnerFeedAds(
+  partners: readonly CargoPartner[],
+  filtersOrQuery?: string | Pick<TripFilters, 'query' | 'departureCity' | 'arrivalCity'>
+): CustomFeedAd[] {
+  const safePartners = (partners || []).filter(
+    (p) => p && !p.isDeleted && p.isActive !== false
+  );
+  if (safePartners.length === 0) return [];
+
+  const filters: Pick<TripFilters, 'query' | 'departureCity' | 'arrivalCity'> =
+    typeof filtersOrQuery === 'string'
+      ? { query: filtersOrQuery, departureCity: '', arrivalCity: '' }
+      : {
+          query: filtersOrQuery?.query || '',
+          departureCity: filtersOrQuery?.departureCity || '',
+          arrivalCity: filtersOrQuery?.arrivalCity || '',
+        };
+
+  const perPartnerBuckets = safePartners
+    .map((partner) =>
+      getRelevantFreightModesForSearch(partner, filters).map((match) =>
+        cargoPartnerFreightModeToFeedAd(partner, match.freightMode, match.index)
+      )
+    )
+    .filter((bucket) => bucket.length > 0);
+
+  if (perPartnerBuckets.length === 0) return [];
+
+  const interleaved: CustomFeedAd[] = [];
+  let round = 0;
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const bucket of perPartnerBuckets) {
+      if (round < bucket.length) {
+        interleaved.push(bucket[round]);
+        remaining = true;
+      }
+    }
+    round += 1;
+  }
+
+  return interleaved;
 }
 
 export function getCustomFeedAd(

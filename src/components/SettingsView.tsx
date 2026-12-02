@@ -40,6 +40,8 @@ export const SettingsView: React.FC = () => {
     openConfirmDialog,
     removeUserTripsLocally,
     setActiveTab,
+    closeTripDetail,
+    closePartnerDetail,
   } = useTrips();
   const { isInstallable, isInstalled, isIOS } = usePWAInstall();
   const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar, deleteAccount, isAdmin } = useAuth();
@@ -294,6 +296,39 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
             </div>
+          </section>
+        )}
+
+        {/* Card: Admin Console Button (Admin Only, directly after profile picture upload) */}
+        {isAdmin && isAuthenticated && user && (
+          <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-indigo-200/80 dark:border-indigo-900/60 shadow-xs md:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 border border-indigo-100 dark:border-indigo-900/50">
+                <ShieldCheck className="w-4.5 h-4.5" />
+              </div>
+              <div className="space-y-0.5">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {t('adminConsoleTitle')}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-xl">
+                  {t('adminConsoleSubtitle')}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="settings-admin-console-btn"
+              onClick={() => {
+                closeTripDetail();
+                closePartnerDetail();
+                setActiveTab('admin');
+              }}
+              className="shrink-0 inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{t('navAdmin')}</span>
+            </button>
           </section>
         )}
 

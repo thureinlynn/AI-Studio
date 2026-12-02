@@ -1,14 +1,15 @@
 import React from 'react';
-import { useTrips } from '../context/TripContext';
+import { useTrips, type AppTab } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ShieldAlert } from 'lucide-react';
 
 export const Footer: React.FC = () => {
-  const { openSafetyModal, setActiveTab, closeTripDetail } = useTrips();
+  const { openSafetyModal, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
   const { t } = useLanguage();
 
-  const handleTab = (tab: 'browse' | 'how_it_works' | 'safety' | 'my_trips') => {
+  const handleTab = (tab: AppTab) => {
     closeTripDetail();
+    closePartnerDetail();
     setActiveTab(tab);
   };
 
@@ -36,6 +37,12 @@ export const Footer: React.FC = () => {
               className="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
             >
               {t('navBrowse')}
+            </button>
+            <button
+              onClick={() => handleTab('cargo')}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+            >
+              {t('navCargo')}
             </button>
             <button
               onClick={() => handleTab('how_it_works')}
