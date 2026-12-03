@@ -1177,7 +1177,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         type="button"
                         onClick={() => setScheduleRows((prev) => prev.filter((_, i) => i !== idx))}
                         aria-label={`Remove schedule row ${idx + 1}`}
-                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1239,7 +1239,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         type="button"
                         onClick={() => setPhones((prev) => prev.filter((_, i) => i !== idx))}
                         aria-label={`Remove phone ${idx + 1}`}
-                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1454,7 +1454,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         <button
                           type="button"
                           onClick={() => setAnnouncements((prev) => prev.filter((_, i) => i !== idx))}
-                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                          className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

@@ -12,13 +12,13 @@ export const HowItWorksView: React.FC = () => {
       
       {/* Title */}
       <div className="text-center max-w-2xl mx-auto">
-        <span className="text-xs font-bold text-amber-700 bg-amber-50 px-3 py-1 rounded-full uppercase tracking-wider border border-amber-200">
+        <span className="text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-3 py-1 rounded-full uppercase tracking-wider border border-amber-200 dark:border-amber-800/60">
           {t('howBadge')}
         </span>
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 mt-3 tracking-tight">
+        <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white mt-3 tracking-tight">
           {t('howTitle')}
         </h2>
-        <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+        <p className="text-sm text-slate-600 dark:text-slate-400 mt-2 leading-relaxed">
           {t('howSubtitle')}
         </p>
       </div>
@@ -27,38 +27,38 @@ export const HowItWorksView: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
         
         {/* For Senders */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
+        <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs space-y-6 transition-colors">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 flex items-center justify-center font-bold border border-amber-200/70 dark:border-amber-800/50">
               1
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">{t('howForSenders')}</h3>
-              <p className="text-xs text-slate-500">{t('howForSendersDesc')}</p>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">{t('howForSenders')}</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{t('howForSendersDesc')}</p>
             </div>
           </div>
 
-          <div className="space-y-4 text-xs text-slate-600 leading-relaxed">
+          <div className="space-y-4 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <div className="flex items-start gap-3">
-              <Search className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <Search className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <strong className="text-slate-900 block font-semibold">{t('howSenderStep1Title')}</strong>
+                <strong className="text-slate-900 dark:text-white block font-semibold">{t('howSenderStep1Title')}</strong>
                 {t('howSenderStep1Desc')}
               </div>
             </div>
 
             <div className="flex items-start gap-3">
-              <MessageSquare className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <MessageSquare className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <strong className="text-slate-900 block font-semibold">{t('howSenderStep2Title')}</strong>
+                <strong className="text-slate-900 dark:text-white block font-semibold">{t('howSenderStep2Title')}</strong>
                 {t('howSenderStep2Desc')}
               </div>
             </div>
 
             <div className="flex items-start gap-3">
-              <Handshake className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <Handshake className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <strong className="text-slate-900 block font-semibold">{t('howSenderStep3Title')}</strong>
+                <strong className="text-slate-900 dark:text-white block font-semibold">{t('howSenderStep3Title')}</strong>
                 {t('howSenderStep3Desc')}
               </div>
             </div>
@@ -66,38 +66,38 @@ export const HowItWorksView: React.FC = () => {
         </div>
 
         {/* For Travelers */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
+        <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs space-y-6 transition-colors">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-slate-900 text-amber-400 flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-2xl bg-slate-900 dark:bg-slate-800 text-amber-400 flex items-center justify-center font-bold border border-slate-800 dark:border-slate-700">
               2
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">{t('howForTravelers')}</h3>
-              <p className="text-xs text-slate-500">{t('howForTravelersDesc')}</p>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">{t('howForTravelers')}</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{t('howForTravelersDesc')}</p>
             </div>
           </div>
 
-          <div className="space-y-4 text-xs text-slate-600 leading-relaxed">
+          <div className="space-y-4 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <div className="flex items-start gap-3">
-              <Plane className="w-4 h-4 text-slate-900 shrink-0 mt-0.5" />
+              <Plane className="w-4 h-4 text-slate-900 dark:text-blue-400 shrink-0 mt-0.5" />
               <div>
-                <strong className="text-slate-900 block font-semibold">{t('howTravelerStep1Title')}</strong>
+                <strong className="text-slate-900 dark:text-white block font-semibold">{t('howTravelerStep1Title')}</strong>
                 {t('howTravelerStep1Desc')}
               </div>
             </div>
 
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="w-4 h-4 text-slate-900 shrink-0 mt-0.5" />
+              <CheckCircle2 className="w-4 h-4 text-slate-900 dark:text-blue-400 shrink-0 mt-0.5" />
               <div>
-                <strong className="text-slate-900 block font-semibold">{t('howTravelerStep2Title')}</strong>
+                <strong className="text-slate-900 dark:text-white block font-semibold">{t('howTravelerStep2Title')}</strong>
                 {t('howTravelerStep2Desc')}
               </div>
             </div>
 
             <div className="flex items-start gap-3">
-              <ShieldCheck className="w-4 h-4 text-slate-900 shrink-0 mt-0.5" />
+              <ShieldCheck className="w-4 h-4 text-slate-900 dark:text-blue-400 shrink-0 mt-0.5" />
               <div>
-                <strong className="text-slate-900 block font-semibold">{t('howTravelerStep3Title')}</strong>
+                <strong className="text-slate-900 dark:text-white block font-semibold">{t('howTravelerStep3Title')}</strong>
                 {t('howTravelerStep3Desc')}
               </div>
             </div>

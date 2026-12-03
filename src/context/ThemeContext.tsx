@@ -56,6 +56,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         root.classList.add('light');
         root.style.colorScheme = 'light';
       }
+
+      const themeColorMetas = document.querySelectorAll('meta[name="theme-color"]');
+      themeColorMetas.forEach((meta) => {
+        meta.setAttribute('content', activeIsDark ? '#020617' : '#f8fafc');
+      });
     };
 
     applyTheme();
