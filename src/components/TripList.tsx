@@ -49,6 +49,7 @@ export const TripList: React.FC = () => {
     filters.maxWeight !== undefined ||
     filters.dateFrom ||
     filters.dateTo ||
+    filters.exactDate ||
     (filters.serviceFeeType && filters.serviceFeeType !== 'all')
   );
 
@@ -163,6 +164,7 @@ export const TripList: React.FC = () => {
     filters.maxWeight,
     filters.dateFrom,
     filters.dateTo,
+    filters.exactDate,
     filters.serviceFeeType,
   ]);
 

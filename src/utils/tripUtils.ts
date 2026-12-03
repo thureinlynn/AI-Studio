@@ -469,6 +469,36 @@ export function fuzzyMatchAndRankTrips(
   return ranked;
 }
 
+function normalizeIsoDateOnly(value?: string): string {
+  if (!value || typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  const isoPrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoPrefix) return isoPrefix[1];
+  const parsed = new Date(trimmed);
+  if (isNaN(parsed.getTime())) return '';
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const day = String(parsed.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function matchesExactTripDate(
+  trip: Pick<TripPost, 'lastDropOffDate' | 'departureDate' | 'checkOutDate' | 'arrivalDate'>,
+  exactDate?: string
+): boolean {
+  const target = normalizeIsoDateOnly(exactDate);
+  if (!target) return true;
+  const tripDates = [
+    trip.lastDropOffDate,
+    trip.departureDate,
+    trip.checkOutDate,
+    trip.arrivalDate,
+  ]
+    .map(normalizeIsoDateOnly)
+    .filter(Boolean);
+  return tripDates.includes(target);
+}
+
 /**
  * Filters and sorts trip posts according to search parameters.
  * Uses Fuse.js fuzzy search for text queries and excludes expired / fully booked trips by default.
@@ -511,6 +541,11 @@ export function filterAndSortTrips(
       return false;
     }
     if (filters.maxWeight !== undefined && trip.weightAvailableKg > filters.maxWeight) {
+      return false;
+    }
+
+    // Exact date filter
+    if (filters.exactDate && !matchesExactTripDate(trip, filters.exactDate)) {
       return false;
     }
 

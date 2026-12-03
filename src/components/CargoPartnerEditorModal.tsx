@@ -24,6 +24,11 @@ import {
   parseCommaSeparatedCountries,
   removeCountryFromRegionsText,
 } from '../data/countries';
+import {
+  appendServicesFromInput,
+  normalizeServiceItemsList,
+  removeServiceItemAt,
+} from '../utils/partnerUtils';
 
 interface CargoPartnerEditorModalProps {
   partner: CargoPartner | null; // null = Create New Cargo Partner
@@ -271,7 +276,21 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
     }
   };
 
-  const [servicesText, setServicesText] = useState((initial.servicesOffered || []).join('\n'));
+  const [servicesList, setServicesList] = useState<string[]>(() =>
+    normalizeServiceItemsList(initial.servicesOffered || [])
+  );
+  const [serviceDraft, setServiceDraft] = useState('');
+  const serviceInputRef = useRef<HTMLInputElement>(null);
+
+  const handleCommitServiceDraft = () => {
+    if (!serviceDraft.trim()) return;
+    setServicesList((prev) => appendServicesFromInput(prev, serviceDraft));
+    setServiceDraft('');
+    requestAnimationFrame(() => {
+      serviceInputRef.current?.focus();
+    });
+  };
+
   const [freightModes, setFreightModes] = useState<PartnerFreightMode[]>(initial.freightModes || []);
   const [volumetricRule, setVolumetricRule] = useState(initial.volumetricRule || '');
 
@@ -312,6 +331,8 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
         .map((s) => s.trim())
         .filter(Boolean);
 
+    const finalServices = appendServicesFromInput(servicesList, serviceDraft);
+
     const payload: Partial<CargoPartner> = {
       ...(id.trim() ? { id: id.trim().toLowerCase() } : {}),
       name: name.trim(),
@@ -327,7 +348,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       establishedYear: establishedYear.trim(),
       isActive,
       serviceRegions: parsedRegions,
-      servicesOffered: parseLines(servicesText),
+      servicesOffered: finalServices,
       freightModes: freightModes
         .filter((m) => m.title.trim() || m.transitTime.trim() || m.cutOffSchedule.trim())
         .map((m) => ({
@@ -752,16 +773,77 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Services Offered (one per line)
-                </label>
-                <textarea
-                  rows={3}
-                  value={servicesText}
-                  onChange={(e) => setServicesText(e.target.value)}
-                  placeholder="Air Cargo Express&#10;Door-to-Door Delivery"
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
-                />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="partner-services-input"
+                    className="block font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Services Offered
+                  </label>
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                    Type service and press Enter or click Add
+                  </span>
+                </div>
+
+                <div className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus-within:ring-2 focus-within:ring-sky-500/30 focus-within:border-sky-500 transition-colors space-y-2.5">
+                  {servicesList.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5" aria-label="Added services offered">
+                      {servicesList.map((service, idx) => (
+                        <span
+                          key={`${service}-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-semibold shadow-2xs"
+                        >
+                          <span>{service}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove service ${service}`}
+                            onClick={() => setServicesList((prev) => removeServiceItemAt(prev, idx))}
+                            className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={serviceInputRef}
+                      id="partner-services-input"
+                      type="text"
+                      value={serviceDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val.includes('\n')) {
+                          setServicesList((prev) => appendServicesFromInput(prev, val));
+                          setServiceDraft('');
+                        } else {
+                          setServiceDraft(val);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleCommitServiceDraft();
+                        } else if (e.key === 'Backspace' && !serviceDraft && servicesList.length > 0) {
+                          setServicesList((prev) => removeServiceItemAt(prev, prev.length - 1));
+                        }
+                      }}
+                      placeholder="Type a service (e.g. Air Cargo Express) and finish to add..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCommitServiceDraft}
+                      disabled={!serviceDraft.trim()}
+                      className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 disabled:bg-slate-200 dark:disabled:bg-slate-700 disabled:text-slate-400 dark:disabled:text-slate-500 text-white rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="space-y-2">

@@ -1541,3 +1541,48 @@ export function findDidYouMeanPartnerSuggestion(
   return null;
 }
 
+export function normalizeServiceItemsList(items: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of items || []) {
+    const clean = typeof item === 'string' ? item.trim() : '';
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+  }
+  return result;
+}
+
+export function appendServicesFromInput(
+  existing: readonly string[],
+  rawInput: string
+): string[] {
+  const base = normalizeServiceItemsList(existing);
+  const trimmedRaw = typeof rawInput === 'string' ? rawInput.trim() : '';
+  if (!trimmedRaw) return base;
+
+  const candidates = trimmedRaw
+    .split(/\r?\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const seen = new Set(base.map((item) => item.toLowerCase()));
+  const next = [...base];
+  for (const candidate of candidates) {
+    const key = candidate.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      next.push(candidate);
+    }
+  }
+  return next;
+}
+
+export function removeServiceItemAt(existing: readonly string[], index: number): string[] {
+  if (!Array.isArray(existing)) return [];
+  return existing.filter((_, idx) => idx !== index);
+}
+
+

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CARGO_PARTNERS } from '../data/cargoPartners';
 import {
+  appendServicesFromInput,
   arePartnerListsEquivalent,
   buildPartnerMatchGroupKey,
   ensureUniquePartnerId,
@@ -12,7 +13,9 @@ import {
   getRelevantFreightModesForSearch,
   isContinuingSearchQuery,
   mergeCargoPartnerLists,
+  normalizeServiceItemsList,
   randomizeCargoPartnersAlternately,
+  removeServiceItemAt,
   searchCargoPartnersDirectory,
   sortCargoPartnersAlphabetically,
 } from './partnerUtils';
@@ -631,4 +634,45 @@ test('searchCargoPartnersDirectory ranks best matches across titles, countries, 
   assert.ok(sug.countries.includes('Japan'));
   assert.deepEqual(sug.recentSearches, ['Japan Express']);
 });
+
+test('normalizeServiceItemsList, appendServicesFromInput, and removeServiceItemAt manage service chips cleanly', () => {
+  const initial = normalizeServiceItemsList([
+    ' Air Cargo Express ',
+    '',
+    'air cargo express',
+    'Door-to-Door Delivery Service',
+  ]);
+  assert.deepEqual(initial, ['Air Cargo Express', 'Door-to-Door Delivery Service']);
+
+  const afterSingle = appendServicesFromInput(initial, '  Customs Clearance  ');
+  assert.deepEqual(afterSingle, [
+    'Air Cargo Express',
+    'Door-to-Door Delivery Service',
+    'Customs Clearance',
+  ]);
+
+  const afterDup = appendServicesFromInput(afterSingle, 'customs clearance');
+  assert.deepEqual(afterDup, afterSingle);
+
+  const afterMultilinePaste = appendServicesFromInput(
+    afterDup,
+    'Sea Freight (LCL / FCL)\nExpress Courier\nAir Cargo Express'
+  );
+  assert.deepEqual(afterMultilinePaste, [
+    'Air Cargo Express',
+    'Door-to-Door Delivery Service',
+    'Customs Clearance',
+    'Sea Freight (LCL / FCL)',
+    'Express Courier',
+  ]);
+
+  const afterRemove = removeServiceItemAt(afterMultilinePaste, 1);
+  assert.deepEqual(afterRemove, [
+    'Air Cargo Express',
+    'Customs Clearance',
+    'Sea Freight (LCL / FCL)',
+    'Express Courier',
+  ]);
+});
+
 

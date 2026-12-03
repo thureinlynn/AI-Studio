@@ -17,6 +17,7 @@ import {
   buildTripDuplicateSignature,
   findDuplicateActiveTrip,
   deduplicateActiveTrips,
+  matchesExactTripDate,
 } from './tripUtils';
 import { safeJsonLdStringify, escapeXml } from './seoUtils';
 import type { TripPost } from '../types/trip';
@@ -512,6 +513,100 @@ test('fuzzyMatchAndRankTrips and filterAndSortTrips handle typos, multi-word que
     filteredStructured.map((t) => t.id),
     ['smart-paid', 'smart-heavy']
   );
+});
+
+test('matchesExactTripDate and filterAndSortTrips match exact trip dates accurately', () => {
+  const refDate = new Date(2026, 11, 1); // Dec 1, 2026
+  const baseTrip = (id: string, overrides: Partial<TripPost>): TripPost => ({
+    id,
+    userId: 'u1',
+    departureCity: 'Bangkok',
+    departureCountry: 'Thailand',
+    arrivalCity: 'Yangon',
+    arrivalCountry: 'Myanmar',
+    lastDropOffDate: '2026-12-09',
+    checkOutDate: '2026-12-11',
+    weightCapacityKg: 10,
+    weightAvailableKg: 10,
+    serviceFeeType: 'free',
+    announcement: 'Trip announcement',
+    dropOffLocationNote: 'Siam',
+    pickUpLocationNote: 'Downtown',
+    acceptedItems: ['Documents'],
+    prohibitedItems: [],
+    contacts: { whatsapp: '+66812345678', viber: '', telegram: '' },
+    traveler: {
+      name: 'Traveler',
+      avatarUrl: '',
+      rating: 5,
+      reviewCount: 1,
+      tripsCompleted: 1,
+      isVerified: true,
+      memberSince: '2026',
+      bio: '',
+      languages: ['English'],
+    },
+    createdAt: '2026-12-01T00:00:00.000Z',
+    status: 'active',
+    ...overrides,
+  });
+
+  const tripA = baseTrip('a', {
+    lastDropOffDate: '2026-12-05',
+    departureDate: '2026-12-06',
+    checkOutDate: '2026-12-07',
+  });
+  const tripB = baseTrip('b', {
+    lastDropOffDate: '2026-12-10T10:00:00.000Z',
+    checkOutDate: '2026-12-12',
+    arrivalDate: '2026-12-12',
+  });
+
+  assert.equal(matchesExactTripDate(tripA, '2026-12-05'), true);
+  assert.equal(matchesExactTripDate(tripA, '2026-12-06'), true);
+  assert.equal(matchesExactTripDate(tripA, '2026-12-07'), true);
+  assert.equal(matchesExactTripDate(tripA, '2026-12-08'), false);
+  assert.equal(matchesExactTripDate(tripB, '2026-12-10'), true);
+  assert.equal(matchesExactTripDate(tripB, '2026-12-11'), false);
+
+  const exactDropOffResults = filterAndSortTrips(
+    [tripA, tripB],
+    {
+      query: '',
+      departureCity: '',
+      arrivalCity: '',
+      exactDate: '2026-12-05',
+      sortBy: 'date_asc',
+    },
+    { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
+  );
+  assert.deepEqual(exactDropOffResults.map((t) => t.id), ['a']);
+
+  const exactDeliveryResults = filterAndSortTrips(
+    [tripA, tripB],
+    {
+      query: '',
+      departureCity: '',
+      arrivalCity: '',
+      exactDate: '2026-12-12',
+      sortBy: 'date_asc',
+    },
+    { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
+  );
+  assert.deepEqual(exactDeliveryResults.map((t) => t.id), ['b']);
+
+  const noMatchResults = filterAndSortTrips(
+    [tripA, tripB],
+    {
+      query: '',
+      departureCity: '',
+      arrivalCity: '',
+      exactDate: '2026-12-11',
+      sortBy: 'date_asc',
+    },
+    { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
+  );
+  assert.deepEqual(noMatchResults, []);
 });
 
 

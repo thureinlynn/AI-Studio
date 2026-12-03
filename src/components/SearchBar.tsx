@@ -300,7 +300,7 @@ export const SearchBar: React.FC = () => {
 
   const advancedFilterCount =
     (filters.minWeight !== undefined ? 1 : 0) +
-    (filters.serviceFeeType && filters.serviceFeeType !== 'all' ? 1 : 0) +
+    (filters.exactDate ? 1 : 0) +
     (filters.dateTo ? 1 : 0);
 
   const hasStructuredFilters = Boolean(
@@ -310,11 +310,13 @@ export const SearchBar: React.FC = () => {
       filters.maxWeight !== undefined ||
       filters.dateFrom ||
       filters.dateTo ||
-      (filters.serviceFeeType && filters.serviceFeeType !== 'all')
+      filters.exactDate
   );
 
   const hasActiveFilters = Boolean(localQuery || filters.query || hasStructuredFilters);
 
+  const datePresetToday = getIsoDateDaysFromToday(0);
+  const datePresetTomorrow = getIsoDateDaysFromToday(1);
   const datePreset7 = getIsoDateDaysFromToday(7);
   const datePreset14 = getIsoDateDaysFromToday(14);
 
@@ -744,37 +746,56 @@ export const SearchBar: React.FC = () => {
                 </div>
               </div>
 
-              {/* Fee Arrangement */}
+              {/* Pick an Exact Date */}
               <div>
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
-                  Carry Arrangement
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { label: 'Any fee', value: 'all' as const },
-                    { label: 'Free carry', value: 'free' as const },
-                    { label: 'Voluntary tip', value: 'voluntary_tip' as const },
-                    { label: 'Shared cost', value: 'shared_cost' as const },
-                  ].map((opt) => {
-                    const currentFee = filters.serviceFeeType || 'all';
-                    const active = currentFee === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() =>
-                          updateFilterField('serviceFeeType', opt.value === 'all' ? undefined : opt.value)
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-blue-600 border-blue-600 text-white'
-                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                <label
+                  htmlFor="filter-exact-date"
+                  className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5"
+                >
+                  Pick an Exact Date
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateFilterField('exactDate', undefined)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                      !filters.exactDate
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                    }`}
+                  >
+                    Any
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateFilterField('exactDate', datePresetToday)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                      filters.exactDate === datePresetToday
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateFilterField('exactDate', datePresetTomorrow)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                      filters.exactDate === datePresetTomorrow
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-300'
+                    }`}
+                  >
+                    Tomorrow
+                  </button>
+                  <input
+                    id="filter-exact-date"
+                    type="date"
+                    aria-label="Pick an exact date"
+                    value={filters.exactDate || ''}
+                    onChange={(e) => updateFilterField('exactDate', e.target.value || undefined)}
+                    className="px-2 py-1 rounded-lg text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+                  />
                 </div>
               </div>
 
@@ -889,19 +910,13 @@ export const SearchBar: React.FC = () => {
                 </button>
               )}
 
-              {filters.serviceFeeType && filters.serviceFeeType !== 'all' && (
+              {filters.exactDate && (
                 <button
                   type="button"
-                  onClick={() => updateFilterField('serviceFeeType', undefined)}
+                  onClick={() => updateFilterField('exactDate', undefined)}
                   className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300 text-[11px] font-medium cursor-pointer"
                 >
-                  <span>
-                    {filters.serviceFeeType === 'free'
-                      ? 'Free carry'
-                      : filters.serviceFeeType === 'voluntary_tip'
-                        ? 'Voluntary tip'
-                        : 'Shared cost'}
-                  </span>
+                  <span>Date: {formatDateDisplay(filters.exactDate)}</span>
                   <X className="w-3 h-3 text-slate-400" />
                 </button>
               )}
