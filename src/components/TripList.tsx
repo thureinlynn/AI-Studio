@@ -281,7 +281,6 @@ export const TripList: React.FC = () => {
                 <option value="relevance">Best Match (Relevance)</option>
               )}
               <option value="date_asc">{t('sortDateAsc')}</option>
-              <option value="weight_desc">Most Weight Available</option>
               <option value="newest">{t('sortNewest')}</option>
             </select>
           </div>

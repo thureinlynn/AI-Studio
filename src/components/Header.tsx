@@ -139,7 +139,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={openCalculatorModal}
             title="Calculate Volumetric Weight & CBM"
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl border border-slate-200 dark:border-slate-700 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-sky-100/40 dark:bg-sky-950/30 backdrop-blur-xl border border-sky-200/80 dark:border-sky-800/60 shadow-xs hover:bg-sky-100/70 dark:hover:bg-sky-900/40 rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             <Calculator className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <span className="hidden sm:inline">Calculator</span>

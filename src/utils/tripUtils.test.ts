@@ -496,7 +496,6 @@ test('fuzzyMatchAndRankTrips and filterAndSortTrips handle typos, multi-word que
     ['smart-heavy']
   );
 
-  // 5. dateTo, serviceFeeType, and weight_desc structured filters
   const filteredStructured = filterAndSortTrips(
     smartPool,
     {
@@ -505,7 +504,7 @@ test('fuzzyMatchAndRankTrips and filterAndSortTrips handle typos, multi-word que
       arrivalCity: '',
       dateTo: '2026-12-10',
       serviceFeeType: 'all',
-      sortBy: 'weight_desc',
+      sortBy: 'date_asc',
     },
     { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
   );

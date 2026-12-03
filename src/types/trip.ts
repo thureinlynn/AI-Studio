@@ -76,5 +76,5 @@ export interface TripFilters {
   dateTo?: string;
   exactDate?: string;
   serviceFeeType?: 'all' | 'free' | 'voluntary_tip' | 'shared_cost';
-  sortBy: 'date_asc' | 'weight_desc' | 'newest' | 'relevance';
+  sortBy: 'date_asc' | 'newest' | 'relevance';
 }

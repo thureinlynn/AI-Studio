@@ -592,9 +592,6 @@ export function filterAndSortTrips(
   }
 
   return [...filtered].sort((a, b) => {
-    if (filters.sortBy === 'weight_desc') {
-      return b.weightAvailableKg - a.weightAvailableKg;
-    }
     if (filters.sortBy === 'newest') {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     }
