@@ -20,9 +20,9 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-white/60 dark:border-slate-800/80 shadow-xs transition-colors relative overflow-hidden">
+    <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-sky-100/70 dark:bg-sky-950/40 backdrop-blur-xl backdrop-saturate-150 border-b border-sky-200/80 dark:border-sky-800/50 shadow-sm shadow-sky-950/5 transition-colors relative overflow-hidden">
       {/* Subtle top liquid glass reflection gloss */}
-      <div className="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/90 dark:via-white/25 to-transparent pointer-events-none" />
+      <div className="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/90 dark:via-sky-200/35 to-transparent pointer-events-none" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4 sm:gap-8">
         {/* Zone 1: Brand Wordmark */}
         <button

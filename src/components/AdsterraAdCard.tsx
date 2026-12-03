@@ -186,7 +186,7 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
         data-ad-variant="cargo_freight_mode"
         data-partner-id={customAd.partnerId}
         data-freight-mode={mode.mode}
-        className={`bg-[#f2fcf5] dark:bg-slate-900/90 hover:bg-[#e9faef] dark:hover:bg-slate-800/90 rounded-2xl border border-emerald-200/80 dark:border-slate-800 hover:border-emerald-400/90 dark:hover:border-emerald-500/50 p-5 shadow-xs hover:shadow-md transition-all duration-300 transform active:scale-[0.98] hover:-translate-y-1 relative flex flex-col justify-between min-h-[212px] ${className}`.trim()}
+        className={`bg-[#f2fcf5] dark:bg-emerald-950/25 hover:bg-[#e9faef] dark:hover:bg-emerald-900/30 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/50 hover:border-emerald-400/90 dark:hover:border-emerald-600/70 p-5 shadow-xs hover:shadow-md transition-all duration-300 transform active:scale-[0.98] hover:-translate-y-1 relative flex flex-col justify-between min-h-[212px] ${className}`.trim()}
       >
         <button
           type="button"

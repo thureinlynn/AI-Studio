@@ -204,47 +204,477 @@ export const COUNTRIES: CountryOption[] = [
 ];
 
 const COUNTRY_ALIASES: Record<string, string> = {
+  // UK & territories
   uk: 'United Kingdom',
+  gb: 'United Kingdom',
+  gbr: 'United Kingdom',
   'united kingdom': 'United Kingdom',
+  'great britain': 'United Kingdom',
   britain: 'United Kingdom',
   england: 'United Kingdom',
+  scotland: 'United Kingdom',
+  wales: 'United Kingdom',
+  'northern ireland': 'United Kingdom',
+  // US
   us: 'United States',
   usa: 'United States',
+  america: 'United States',
   'united states': 'United States',
+  'united states of america': 'United States',
+  // UAE
+  ae: 'United Arab Emirates',
   uae: 'United Arab Emirates',
+  emirates: 'United Arab Emirates',
   'united arab emirates': 'United Arab Emirates',
   dubai: 'United Arab Emirates',
+  'abu dhabi': 'United Arab Emirates',
+  sharjah: 'United Arab Emirates',
+  // Asia-Pacific common names & shorthands
+  mm: 'Myanmar',
+  mmr: 'Myanmar',
+  burma: 'Myanmar',
+  'myanmar burma': 'Myanmar',
+  th: 'Thailand',
+  tha: 'Thailand',
+  thai: 'Thailand',
+  siam: 'Thailand',
+  sg: 'Singapore',
+  sgp: 'Singapore',
+  singapura: 'Singapore',
+  my: 'Malaysia',
+  mys: 'Malaysia',
+  malay: 'Malaysia',
+  jp: 'Japan',
+  jpn: 'Japan',
+  nippon: 'Japan',
+  kr: 'South Korea',
+  kor: 'South Korea',
   korea: 'South Korea',
+  's korea': 'South Korea',
   'south korea': 'South Korea',
+  'republic of korea': 'South Korea',
+  rok: 'South Korea',
+  kp: 'North Korea',
+  dprk: 'North Korea',
+  'n korea': 'North Korea',
+  cn: 'China',
+  chn: 'China',
+  prc: 'China',
+  'mainland china': 'China',
+  hk: 'Hong Kong',
+  hkg: 'Hong Kong',
+  hongkong: 'Hong Kong',
+  'hong kong sar': 'Hong Kong',
+  mo: 'Macau',
+  macao: 'Macau',
+  'macau sar': 'Macau',
+  tw: 'Taiwan',
+  twn: 'Taiwan',
+  taipei: 'Taiwan',
+  'chinese taipei': 'Taiwan',
+  roc: 'Taiwan',
+  vn: 'Vietnam',
+  vnm: 'Vietnam',
+  'viet nam': 'Vietnam',
+  la: 'Laos',
+  lao: 'Laos',
+  'lao pdr': 'Laos',
+  kh: 'Cambodia',
+  khm: 'Cambodia',
+  kampuchea: 'Cambodia',
+  id: 'Indonesia',
+  idn: 'Indonesia',
+  indo: 'Indonesia',
+  ph: 'Philippines',
+  phl: 'Philippines',
+  philippine: 'Philippines',
+  pilipinas: 'Philippines',
+  bn: 'Brunei',
+  'brunei darussalam': 'Brunei',
+  in: 'India',
+  ind: 'India',
+  bharat: 'India',
+  au: 'Australia',
+  aus: 'Australia',
+  nz: 'New Zealand',
+  nzl: 'New Zealand',
+  // Europe & Middle East common aliases
+  nl: 'Netherlands',
+  holland: 'Netherlands',
+  'the netherlands': 'Netherlands',
+  cz: 'Czechia',
+  'czech republic': 'Czechia',
+  czech: 'Czechia',
+  de: 'Germany',
+  deu: 'Germany',
+  deutschland: 'Germany',
+  fr: 'France',
+  fra: 'France',
+  ch: 'Switzerland',
+  che: 'Switzerland',
+  swiss: 'Switzerland',
+  ru: 'Russia',
+  rus: 'Russia',
+  'russian federation': 'Russia',
+  tr: 'Turkey',
+  tur: 'Turkey',
+  turkiye: 'Turkey',
+  sa: 'Saudi Arabia',
+  ksa: 'Saudi Arabia',
+  saudi: 'Saudi Arabia',
+  qa: 'Qatar',
+  qat: 'Qatar',
+  doha: 'Qatar',
+  tl: 'Timor-Leste',
+  'east timor': 'Timor-Leste',
+  cv: 'Cabo Verde',
+  'cape verde': 'Cabo Verde',
+  sz: 'Eswatini',
+  swaziland: 'Eswatini',
+  mk: 'North Macedonia',
+  macedonia: 'North Macedonia',
+  va: 'Vatican City',
+  'holy see': 'Vatican City',
+  ps: 'Palestine',
 };
+
+const POPULAR_CARGO_COUNTRY_CODES = [
+  'MM', 'TH', 'SG', 'MY', 'JP', 'KR', 'CN', 'VN', 'TW', 'HK',
+  'US', 'GB', 'AE', 'AU', 'DE', 'IN', 'CA', 'FR', 'QA', 'ID',
+  'PH', 'KH', 'LA', 'BN', 'NZ', 'NL', 'CH', 'IT', 'ES', 'SA',
+];
+
+const POPULAR_PRIORITY_MAP = new Map<string, number>(
+  POPULAR_CARGO_COUNTRY_CODES.map((code, idx) => [code, POPULAR_CARGO_COUNTRY_CODES.length - idx])
+);
+
+const COUNTRY_BY_NAME_LOWER = new Map<string, CountryOption>(
+  COUNTRIES.map((c) => [c.name.toLowerCase(), c])
+);
+
+const COUNTRY_BY_CODE_LOWER = new Map<string, CountryOption>(
+  COUNTRIES.map((c) => [c.code.toLowerCase(), c])
+);
+
+const ALIAS_ENTRIES_BY_COUNTRY_CODE: Map<string, string[]> = (() => {
+  const map = new Map<string, string[]>();
+  for (const [alias, canonical] of Object.entries(COUNTRY_ALIASES)) {
+    const country = COUNTRY_BY_NAME_LOWER.get(canonical.toLowerCase());
+    if (!country) continue;
+    const list = map.get(country.code) || [];
+    list.push(alias);
+    map.set(country.code, list);
+  }
+  return map;
+})();
 
 import { POPULAR_CITIES } from './cities';
 
-export function findCountryByName(name: string): CountryOption | undefined {
-  const normalized = name.trim().toLowerCase();
-  if (!normalized) return undefined;
-  const resolvedName = COUNTRY_ALIASES[normalized] || normalized;
-  let found = COUNTRIES.find(
-    (c) => c.name.toLowerCase() === resolvedName || c.code.toLowerCase() === normalized
-  );
-  if (found) return found;
+/**
+ * Normalizes a country query/label by stripping emoji flags, variation selectors,
+ * diacritics, dots inside abbreviations (e.g. "U.S.A." -> "usa"), and extra spaces.
+ */
+export function normalizeCountryLookupText(raw: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\u{1F1E6}-\u{1F1FF}\uFE0F]/gu, ' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\./g, '')
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-  const cityMatch = POPULAR_CITIES.find(
-    (c) => c.city.toLowerCase() === normalized || (c.code && c.code.toLowerCase() === normalized)
-  );
-  if (cityMatch) {
-    return findCountryByName(cityMatch.country);
+function editDistanceBounded(a: string, b: string, maxDist: number): number {
+  if (a === b) return 0;
+  const al = a.length;
+  const bl = b.length;
+  if (Math.abs(al - bl) > maxDist) return maxDist + 1;
+  if (al === 0) return bl;
+  if (bl === 0) return al;
+
+  let prev = new Array<number>(bl + 1);
+  let curr = new Array<number>(bl + 1);
+  for (let j = 0; j <= bl; j++) prev[j] = j;
+
+  for (let i = 1; i <= al; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= bl; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (curr[j] < rowMin) rowMin = curr[j];
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    [prev, curr] = [curr, prev];
+  }
+  return prev[bl];
+}
+
+function buildLookupCandidates(raw: string): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (val: string) => {
+    const clean = normalizeCountryLookupText(val);
+    if (clean && !candidates.includes(clean)) {
+      candidates.push(clean);
+    }
+  };
+
+  pushUnique(raw);
+  // Handle forms like "Myanmar (Burma)" or "United States (US)"
+  const withoutParens = raw.replace(/\([^)]*\)/g, ' ');
+  pushUnique(withoutParens);
+
+  const parenMatches = raw.match(/\(([^)]+)\)/g);
+  if (parenMatches) {
+    for (const match of parenMatches) {
+      pushUnique(match.slice(1, -1));
+    }
   }
 
-  return COUNTRIES.find((c) => c.name.toLowerCase().includes(normalized));
+  return candidates;
+}
+
+function resolveCountryScore(country: CountryOption, cleanQuery: string): number {
+  const nameLower = normalizeCountryLookupText(country.name);
+  const codeLower = country.code.toLowerCase();
+  const aliases = ALIAS_ENTRIES_BY_COUNTRY_CODE.get(country.code) || [];
+
+  if (nameLower === cleanQuery) return 1000;
+  if (COUNTRY_ALIASES[cleanQuery]?.toLowerCase() === nameLower) return 960;
+  if (codeLower === cleanQuery) return 930;
+
+  if (nameLower.startsWith(cleanQuery)) return 820 - (nameLower.length - cleanQuery.length) * 0.2;
+
+  const words = nameLower.split(/\s+/);
+  if (words.some((w) => w.startsWith(cleanQuery))) return 760;
+
+  for (const alias of aliases) {
+    if (alias === cleanQuery) return 960;
+    if (cleanQuery.length >= 2 && alias.startsWith(cleanQuery)) return 720;
+    if (cleanQuery.length >= 3 && alias.includes(cleanQuery)) return 640;
+  }
+
+  if (cleanQuery.length >= 3 && nameLower.includes(cleanQuery)) {
+    return 600;
+  }
+
+  // City / IATA lookup score
+  const cityHit = POPULAR_CITIES.some((c) => {
+    const cityNorm = normalizeCountryLookupText(c.city);
+    const iataNorm = (c.code || '').toLowerCase();
+    const mappedCountry = COUNTRY_BY_NAME_LOWER.get(
+      (COUNTRY_ALIASES[c.country.toLowerCase()] || c.country).toLowerCase()
+    );
+    if (mappedCountry?.code !== country.code) return false;
+    if (cityNorm === cleanQuery || (cleanQuery.length === 3 && iataNorm === cleanQuery)) return true;
+    return cleanQuery.length >= 3 && cityNorm.startsWith(cleanQuery);
+  });
+  if (cityHit) return 680;
+
+  // Typo tolerance for queries >= 4 characters
+  if (cleanQuery.length >= 4) {
+    const maxDist = cleanQuery.length >= 7 ? 2 : 1;
+    const dist = editDistanceBounded(cleanQuery, nameLower, maxDist);
+    if (dist <= maxDist) {
+      return 480 - dist * 60;
+    }
+    for (const w of words) {
+      if (w.length >= 4 && editDistanceBounded(cleanQuery, w, 1) <= 1) {
+        return 420;
+      }
+    }
+    for (const alias of aliases) {
+      if (alias.length >= 4 && editDistanceBounded(cleanQuery, alias, 1) <= 1) {
+        return 410;
+      }
+    }
+  }
+
+  return 0;
+}
+
+export function findCountryByName(name: string): CountryOption | undefined {
+  const candidates = buildLookupCandidates(name);
+  if (candidates.length === 0) return undefined;
+
+  for (const clean of candidates) {
+    const exact = COUNTRY_BY_NAME_LOWER.get(clean);
+    if (exact) return exact;
+
+    const aliasTarget = COUNTRY_ALIASES[clean];
+    if (aliasTarget) {
+      const aliased = COUNTRY_BY_NAME_LOWER.get(aliasTarget.toLowerCase());
+      if (aliased) return aliased;
+    }
+
+    const byCode = COUNTRY_BY_CODE_LOWER.get(clean);
+    if (byCode) return byCode;
+
+    const cityMatch = POPULAR_CITIES.find(
+      (c) =>
+        normalizeCountryLookupText(c.city) === clean ||
+        (c.code && c.code.toLowerCase() === clean)
+    );
+    if (cityMatch) {
+      const cityCountry = findCountryByName(cityMatch.country);
+      if (cityCountry) return cityCountry;
+    }
+  }
+
+  const primary = candidates[0];
+  if (primary.length < 3) return undefined;
+
+  let bestCountry: CountryOption | undefined;
+  let bestScore = 0;
+  let bestPriority = -1;
+
+  for (const country of COUNTRIES) {
+    const score = resolveCountryScore(country, primary);
+    if (score >= 400) {
+      const priority = POPULAR_PRIORITY_MAP.get(country.code) || 0;
+      if (score > bestScore || (score === bestScore && priority > bestPriority)) {
+        bestScore = score;
+        bestPriority = priority;
+        bestCountry = country;
+      }
+    }
+  }
+
+  return bestCountry;
 }
 
 export function filterCountries(query: string): CountryOption[] {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return COUNTRIES;
-  return COUNTRIES.filter(
-    (c) =>
-      c.name.toLowerCase().includes(normalized) ||
-      c.code.toLowerCase() === normalized
-  );
+  const clean = normalizeCountryLookupText(query);
+  if (!clean) return COUNTRIES;
+
+  const scored: { country: CountryOption; score: number; priority: number }[] = [];
+  for (const country of COUNTRIES) {
+    const score = resolveCountryScore(country, clean);
+    if (score > 0) {
+      scored.push({
+        country,
+        score,
+        priority: POPULAR_PRIORITY_MAP.get(country.code) || 0,
+      });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    return a.country.name.localeCompare(b.country.name);
+  });
+
+  return scored.map((s) => s.country);
 }
+
+/**
+ * Returns preloaded country options for quick-tap selection:
+ * - When `query` is empty, prioritizes popular cargo hubs first, followed alphabetically.
+ * - When `query` is typed, returns relevance-ranked matches (including aliases, cities, and typos).
+ */
+export function getPreloadedCountryOptions(query: string, limit: number = 12): CountryOption[] {
+  const clean = normalizeCountryLookupText(query);
+  if (!clean) {
+    const ordered = [...COUNTRIES].sort((a, b) => {
+      const pa = POPULAR_PRIORITY_MAP.get(a.code) || 0;
+      const pb = POPULAR_PRIORITY_MAP.get(b.code) || 0;
+      if (pb !== pa) return pb - pa;
+      return a.name.localeCompare(b.name);
+    });
+    return ordered.slice(0, limit);
+  }
+  return filterCountries(clean).slice(0, limit);
+}
+
+export function parseCommaSeparatedCountries(raw: string): string[] {
+  return (raw || '')
+    .split(/[,\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export interface ActiveCountrySegment {
+  query: string;
+  segmentStart: number;
+  segmentEnd: number;
+}
+
+export function getActiveCountrySegment(text: string, cursorPos?: number | null): ActiveCountrySegment {
+  const safeText = text || '';
+  const pos =
+    typeof cursorPos === 'number' && cursorPos >= 0 && cursorPos <= safeText.length
+      ? cursorPos
+      : safeText.length;
+
+  let start = pos;
+  while (start > 0 && safeText[start - 1] !== ',' && safeText[start - 1] !== '\n') {
+    start--;
+  }
+  let end = pos;
+  while (end < safeText.length && safeText[end] !== ',' && safeText[end] !== '\n') {
+    end++;
+  }
+
+  return {
+    query: safeText.slice(start, end).trim(),
+    segmentStart: start,
+    segmentEnd: end,
+  };
+}
+
+export function insertCountryIntoRegionsText(
+  text: string,
+  countryName: string,
+  cursorPos?: number | null
+): { nextText: string; nextCursorPos: number } {
+  const safeText = text || '';
+  const { segmentStart, segmentEnd } = getActiveCountrySegment(safeText, cursorPos);
+
+  const beforeTokens = parseCommaSeparatedCountries(safeText.slice(0, segmentStart));
+  const afterTokens = parseCommaSeparatedCountries(safeText.slice(segmentEnd));
+  const canonicalTarget = findCountryByName(countryName)?.name || countryName.trim();
+  const targetNorm = canonicalTarget.toLowerCase();
+
+  const seen = new Set<string>();
+  const dedupedBefore: string[] = [];
+  for (const token of beforeTokens) {
+    const resolved = (findCountryByName(token)?.name || token).toLowerCase();
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      dedupedBefore.push(token);
+    }
+  }
+
+  const dedupedAfter: string[] = [];
+  for (const token of afterTokens) {
+    const resolved = (findCountryByName(token)?.name || token).toLowerCase();
+    if (resolved !== targetNorm && !seen.has(resolved)) {
+      seen.add(resolved);
+      dedupedAfter.push(token);
+    }
+  }
+
+  const merged = seen.has(targetNorm)
+    ? [...dedupedBefore, ...dedupedAfter]
+    : [...dedupedBefore, canonicalTarget, ...dedupedAfter];
+
+  if (dedupedAfter.length === 0) {
+    const nextText = merged.length > 0 ? `${merged.join(', ')}, ` : '';
+    return { nextText, nextCursorPos: nextText.length };
+  }
+
+  const nextText = merged.join(', ');
+  const prefixText = [...dedupedBefore, canonicalTarget].join(', ');
+  return { nextText, nextCursorPos: prefixText.length };
+}
+
+export function removeCountryFromRegionsText(text: string, indexToRemove: number): string {
+  const tokens = parseCommaSeparatedCountries(text);
+  const remaining = tokens.filter((_, idx) => idx !== indexToRemove);
+  return remaining.join(', ');
+}
+

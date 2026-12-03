@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   CargoPartner,
   PartnerAnnouncement,
@@ -15,6 +15,15 @@ import {
   uploadCargoPartnerAvatar,
 } from '../utils/supabaseStorage';
 import { PartnerLogoImg } from './PartnerLogoImg';
+import { CountryFlag, CountryFlagByName } from './CountrySelect';
+import {
+  findCountryByName,
+  getActiveCountrySegment,
+  getPreloadedCountryOptions,
+  insertCountryIntoRegionsText,
+  parseCommaSeparatedCountries,
+  removeCountryFromRegionsText,
+} from '../data/countries';
 
 interface CargoPartnerEditorModalProps {
   partner: CargoPartner | null; // null = Create New Cargo Partner
@@ -144,6 +153,124 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
   const [regionsText, setRegionsText] = useState(
     (initial.serviceRegions || []).map((r) => r.country).join(', ')
   );
+  const [regionsCursorPos, setRegionsCursorPos] = useState<number>(
+    ((initial.serviceRegions || []).map((r) => r.country).join(', ')).length
+  );
+  const [isRegionsDropdownOpen, setIsRegionsDropdownOpen] = useState(false);
+  const [highlightedRegionIndex, setHighlightedRegionIndex] = useState(0);
+  const regionsContainerRef = useRef<HTMLDivElement>(null);
+  const regionsTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const parsedRegionsPreview = useMemo(
+    () => parseCommaSeparatedCountries(regionsText),
+    [regionsText]
+  );
+  const selectedCountryCodes = useMemo(
+    () =>
+      new Set(
+        parsedRegionsPreview
+          .map((countryName) => findCountryByName(countryName)?.code)
+          .filter((code): code is string => Boolean(code))
+      ),
+    [parsedRegionsPreview]
+  );
+  const activeCountrySegment = useMemo(
+    () => getActiveCountrySegment(regionsText, regionsCursorPos),
+    [regionsText, regionsCursorPos]
+  );
+  const preloadedCountryOptions = useMemo(
+    () => getPreloadedCountryOptions(activeCountrySegment.query, 12),
+    [activeCountrySegment.query]
+  );
+
+  useEffect(() => {
+    setHighlightedRegionIndex(0);
+  }, [activeCountrySegment.query]);
+
+  useEffect(() => {
+    if (!isRegionsDropdownOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (regionsContainerRef.current && !regionsContainerRef.current.contains(e.target as Node)) {
+        setIsRegionsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isRegionsDropdownOpen]);
+
+  const handlePickCountryOption = (countryName: string) => {
+    const targetOption = findCountryByName(countryName);
+    const isTogglingOff =
+      Boolean(targetOption) &&
+      !activeCountrySegment.query.trim() &&
+      selectedCountryCodes.has(targetOption!.code);
+
+    if (isTogglingOff && targetOption) {
+      const idxToRemove = parsedRegionsPreview.findIndex(
+        (token) => findCountryByName(token)?.code === targetOption.code
+      );
+      if (idxToRemove !== -1) {
+        const nextText = removeCountryFromRegionsText(regionsText, idxToRemove);
+        const formatted = nextText ? `${nextText}, ` : '';
+        setRegionsText(formatted);
+        setRegionsCursorPos(formatted.length);
+        requestAnimationFrame(() => {
+          const el = regionsTextareaRef.current;
+          if (el) {
+            el.focus();
+            el.setSelectionRange(formatted.length, formatted.length);
+          }
+        });
+        return;
+      }
+    }
+
+    const { nextText, nextCursorPos } = insertCountryIntoRegionsText(
+      regionsText,
+      countryName,
+      regionsCursorPos
+    );
+    setRegionsText(nextText);
+    setRegionsCursorPos(nextCursorPos);
+    setHighlightedRegionIndex(0);
+    requestAnimationFrame(() => {
+      const el = regionsTextareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursorPos, nextCursorPos);
+      }
+    });
+  };
+
+  const handleRemoveCountryChip = (idx: number) => {
+    const nextText = removeCountryFromRegionsText(regionsText, idx);
+    setRegionsText(nextText);
+    setRegionsCursorPos(nextText.length);
+  };
+
+  const handleRegionsKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!isRegionsDropdownOpen || preloadedCountryOptions.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedRegionIndex((prev) => (prev + 1) % preloadedCountryOptions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedRegionIndex((prev) =>
+        (prev - 1 + preloadedCountryOptions.length) % preloadedCountryOptions.length
+      );
+    } else if (e.key === 'Enter') {
+      const chosen = preloadedCountryOptions[highlightedRegionIndex];
+      if (chosen) {
+        e.preventDefault();
+        handlePickCountryOption(chosen.name);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsRegionsDropdownOpen(false);
+    }
+  };
+
   const [servicesText, setServicesText] = useState((initial.servicesOffered || []).join('\n'));
   const [freightModes, setFreightModes] = useState<PartnerFreightMode[]>(initial.freightModes || []);
   const [volumetricRule, setVolumetricRule] = useState(initial.volumetricRule || '');
@@ -177,11 +304,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       return;
     }
 
-    const parsedRegions = regionsText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((country) => ({ country }));
+    const parsedRegions = parseCommaSeparatedCountries(regionsText).map((country) => ({ country }));
 
     const parseLines = (raw: string) =>
       raw
@@ -493,17 +616,139 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
 
           {tab === 'regions' && (
             <div className="space-y-4">
-              <div>
+              <div ref={regionsContainerRef} className="relative">
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Served Countries / Regions (comma-separated)
                 </label>
                 <textarea
+                  ref={regionsTextareaRef}
                   rows={2}
                   value={regionsText}
-                  onChange={(e) => setRegionsText(e.target.value)}
-                  placeholder="Myanmar, Thailand, Singapore, Malaysia, Japan, South Korea, US, UK, UAE"
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  onFocus={(e) => {
+                    setRegionsCursorPos(e.currentTarget.selectionStart ?? regionsText.length);
+                    setIsRegionsDropdownOpen(true);
+                  }}
+                  onClick={(e) => {
+                    setRegionsCursorPos(e.currentTarget.selectionStart ?? regionsText.length);
+                    setIsRegionsDropdownOpen(true);
+                  }}
+                  onKeyUp={(e) => {
+                    setRegionsCursorPos(e.currentTarget.selectionStart ?? regionsText.length);
+                  }}
+                  onKeyDown={handleRegionsKeyDown}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setRegionsText(nextVal);
+                    setRegionsCursorPos(e.target.selectionStart ?? nextVal.length);
+                    setIsRegionsDropdownOpen(true);
+                    setHighlightedRegionIndex(0);
+                  }}
+                  placeholder="Type a country name (e.g. Myanmar, Thailand, UK, Japan) and tap to select..."
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
                 />
+
+                {isRegionsDropdownOpen && preloadedCountryOptions.length > 0 && (
+                  <div
+                    role="listbox"
+                    aria-label="Preloaded country options"
+                    className="mt-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg overflow-hidden"
+                  >
+                    <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>
+                        {activeCountrySegment.query
+                          ? `Matching countries for "${activeCountrySegment.query}" (tap to select)`
+                          : 'Popular countries (tap to add)'}
+                      </span>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setIsRegionsDropdownOpen(false);
+                        }}
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-semibold cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto p-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                      {preloadedCountryOptions.map((country, idx) => {
+                        const isAdded = selectedCountryCodes.has(country.code);
+                        const isHighlighted = idx === highlightedRegionIndex;
+                        return (
+                          <button
+                            key={country.code}
+                            type="button"
+                            role="option"
+                            aria-selected={isAdded}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handlePickCountryOption(country.name);
+                            }}
+                            onMouseEnter={() => setHighlightedRegionIndex(idx)}
+                            className={`w-full px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                              isHighlighted
+                                ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200 ring-1 ring-sky-200 dark:ring-sky-800'
+                                : isAdded
+                                  ? 'bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <CountryFlag country={country} className="w-5 h-3.5" />
+                              <span className="font-medium truncate">{country.name}</span>
+                            </span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                                {country.code}
+                              </span>
+                              {isAdded && (
+                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {parsedRegionsPreview.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Selected countries flag preview">
+                    {parsedRegionsPreview.map((regionName, idx) => {
+                      const matched = findCountryByName(regionName);
+                      return (
+                        <span
+                          key={`${regionName}-${idx}`}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                            matched
+                              ? 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200'
+                              : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                          }`}
+                          title={
+                            matched
+                              ? `Matched flag: ${matched.name} (${matched.code})`
+                              : 'Unrecognized country name — tap a preloaded option to match flag'
+                          }
+                        >
+                          <CountryFlagByName countryName={regionName} className="w-4 h-3" />
+                          <span>
+                            {matched && matched.name.toLowerCase() !== regionName.toLowerCase()
+                              ? `${regionName} (${matched.code})`
+                              : regionName}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${regionName}`}
+                            onClick={() => handleRemoveCountryChip(idx)}
+                            className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>
