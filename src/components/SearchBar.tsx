@@ -417,15 +417,15 @@ export const SearchBar: React.FC = () => {
                               : 'hover:bg-blue-100/70 dark:hover:bg-blue-900/40'
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-wrap">
                             <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                            <span className="font-semibold text-blue-900 dark:text-blue-100 shrink-0">
+                            <span className="font-semibold text-blue-900 dark:text-blue-100 shrink-0 text-[11px] sm:text-xs">
                               Smart search:
                             </span>
                             {suggestions.parsedIntent.interpretationBadges.map((b, i) => (
                               <span
                                 key={`${b.kind}-${i}`}
-                                className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-medium text-[11px]"
+                                className="px-1.5 sm:px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-medium text-[10px] sm:text-[11px]"
                               >
                                 {b.label}
                               </span>

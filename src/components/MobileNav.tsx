@@ -19,7 +19,7 @@ export const MobileNav: React.FC = () => {
     <div className="md:hidden fixed bottom-4 left-4 right-4 z-40 pb-[env(safe-area-inset-bottom)] flex justify-center pointer-events-none">
       <nav
         aria-label="Mobile Navigation"
-        className="pointer-events-auto w-full max-w-md bg-sky-100/20 dark:bg-sky-950/20 backdrop-blur-xl backdrop-saturate-150 border border-white/65 border-b-slate-400/40 dark:border-sky-300/25 dark:border-b-slate-950/75 shadow-[inset_0_1.5px_0_rgba(255,255,255,0.85),inset_0_-1.5px_0_rgba(15,23,42,0.12),0_10px_28px_-6px_rgba(15,23,42,0.18)] dark:shadow-[inset_0_1.5px_0_rgba(186,230,253,0.35),inset_0_-1.5px_0_rgba(2,6,23,0.65),0_14px_32px_-6px_rgba(0,0,0,0.6)] rounded-full px-4 py-1.5 transition-all"
+        className="pointer-events-auto w-full max-w-md bg-sky-100/35 dark:bg-sky-950/35 backdrop-blur-2xl backdrop-saturate-150 border border-sky-200/60 dark:border-sky-800/40 shadow-[0_8px_32px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] rounded-full px-4 py-1.5 transition-all"
       >
         <div className="grid grid-cols-5 items-center h-14">
           {/* Home */}

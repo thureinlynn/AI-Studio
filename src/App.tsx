@@ -182,7 +182,7 @@ const AppContent: React.FC = () => {
   }, [selectedTrip, selectedPartner, activeTab]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-100 dark:selection:bg-blue-900/40 selection:text-blue-900 dark:selection:text-blue-200 transition-colors duration-150">
+    <div className="min-h-screen flex flex-col bg-slate-50/70 dark:bg-slate-950/70 backdrop-blur-2xl text-slate-900 dark:text-slate-100 selection:bg-blue-100 dark:selection:bg-blue-900/40 selection:text-blue-900 dark:selection:text-blue-200 transition-colors duration-150">
       {pageSeo && <SEO {...pageSeo} />}
       {/* Sticky Top Header */}
       <Header />
