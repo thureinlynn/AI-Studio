@@ -1438,7 +1438,7 @@ export function getCargoPartnerSearchSuggestions(
   const topPartners = ranked.slice(0, 3).map((r) => ({
     id: r.partner.id,
     name: r.partner.name,
-    tagline: r.partner.tagline || r.partner.feedText || 'Cargo Partner',
+    tagline: r.partner.tagline || r.partner.feedText || 'Cargo Service',
   }));
 
   const modeCandidates: Array<{

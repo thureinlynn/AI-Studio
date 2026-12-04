@@ -186,6 +186,7 @@ export const TripList: React.FC = () => {
     }
     return buildFeedWithAds(visibleTrips, 5, 0, feedFreightModeAds, {
       appendRemainingAds: !hasMoreTripsToLoad,
+      includeFallbackAds: false,
     });
   }, [hasActiveFilters, visibleTrips, matchingPartnerAds, feedFreightModeAds, hasMoreTripsToLoad]);
 
@@ -247,8 +248,8 @@ export const TripList: React.FC = () => {
                         ? 'cargo service'
                         : 'cargo services'
                       : matchingPartnerAds.length === 1
-                        ? 'cargo partner'
-                        : 'cargo partners'
+                        ? 'cargo service'
+                        : 'cargo services'
                   }`
                 : `${filteredTrips.length} ${filteredTrips.length === 1 ? 'match' : 'matches'}`
               : `${visibleTrips.length} of ${filteredTrips.length} ${filteredTrips.length === 1 ? t('tripSingular') : t('tripPlural')}`}
@@ -394,7 +395,7 @@ export const TripList: React.FC = () => {
           {filteredTrips.length === 0 && !hasActiveFilters && feedItems.length > 0 && (
             <div className="mb-4 px-4 py-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <span className="text-slate-700 dark:text-slate-200 font-medium">
-                {t('noTripsTitle')} — showing Cargo Partner Freight Modes & Schedules:
+                {t('noTripsTitle')} — showing Cargo Service Freight Modes &amp; Schedules:
               </span>
               <button
                 type="button"
@@ -415,14 +416,14 @@ export const TripList: React.FC = () => {
             {feedItems.map((item) =>
               item.type === 'trip' ? (
                 <TripCard key={item.trip.id} trip={item.trip} matchQuery={filters.query} />
-              ) : (
+              ) : item.customAd?.category === 'cargo_freight_mode' ? (
                 <AdsterraAdCard
                   key={item.id}
                   variant="feed"
                   slotKey={item.id}
                   customAd={item.customAd}
                 />
-              )
+              ) : null
             )}
           </div>
 

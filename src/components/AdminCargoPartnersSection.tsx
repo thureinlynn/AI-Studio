@@ -58,8 +58,8 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
     onFeedback({
       type: 'success',
       message: isNew
-        ? `Created cargo partner "${saved.name}".`
-        : `Updated cargo partner "${saved.name}".`,
+        ? `Created cargo service "${saved.name}".`
+        : `Updated cargo service "${saved.name}".`,
     });
   };
 
@@ -70,12 +70,12 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
       setConfirmDeleteId(null);
       onFeedback({
         type: 'success',
-        message: `Removed cargo partner "${partner.name}".`,
+        message: `Removed cargo service "${partner.name}".`,
       });
     } catch (err: any) {
       onFeedback({
         type: 'error',
-        message: err?.message || 'Failed to delete cargo partner.',
+        message: err?.message || 'Failed to delete cargo service.',
       });
     }
   };
@@ -90,7 +90,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search cargo partners by name, slug ID, or country..."
+            placeholder="Search cargo services by name, slug ID, or country..."
             className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500/20"
           />
         </div>
@@ -101,14 +101,14 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
           className="px-4 py-2.5 bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-700 hover:to-blue-700 text-white font-bold text-xs rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm shrink-0 self-start sm:self-auto"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Add Cargo Partner</span>
+          <span>Add Cargo Service</span>
         </button>
       </div>
 
       {filteredPartners.length === 0 ? (
         <div className="p-10 bg-white dark:bg-slate-900 rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2 text-xs text-slate-500">
           <Truck className="w-7 h-7 mx-auto text-slate-400" />
-          <p>No cargo partners match your search.</p>
+          <p>No cargo services match your search.</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -196,7 +196,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                     className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit Partner</span>
+                    <span>Edit Service</span>
                   </button>
 
                   <button
@@ -231,7 +231,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                       type="button"
                       onClick={() => setConfirmDeleteId(partner.id)}
                       className="p-2 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 rounded-xl border border-rose-200/70 dark:border-rose-900/60 transition-colors cursor-pointer"
-                      title="Delete Cargo Partner"
+                      title="Delete Cargo Service"
                       aria-label={`Delete ${partner.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />

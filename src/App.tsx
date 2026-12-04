@@ -111,13 +111,13 @@ const AppContent: React.FC = () => {
 
     if (activeTab === 'cargo') {
       return {
-        title: 'Cargo Partners Directory | LuuKyone',
+        title: 'Cargo Services Directory | LuuKyone',
         description:
-          'Browse verified international cargo partners listed alphabetically by name with branch addresses, freight modes, and direct contacts.',
+          'Browse verified international cargo services listed alphabetically by name with branch addresses, freight modes, and direct contacts.',
         canonicalUrl: formatCanonicalUrl(null, 'cargo'),
         jsonLd: generateBreadcrumbJsonLd([
           { name: 'Home', url: '/' },
-          { name: 'Cargo Partners', url: '/?tab=cargo' },
+          { name: 'Cargo Services', url: '/?tab=cargo' },
         ]),
       };
     }
@@ -196,9 +196,9 @@ const AppContent: React.FC = () => {
           </Suspense>
         ) : selectedPartnerId ? (
           <div className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">Cargo partner not found</h2>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">Cargo service not found</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              This cargo partner business page may have moved or is unavailable.
+              This cargo service page may have moved or is unavailable.
             </p>
             <button
               type="button"

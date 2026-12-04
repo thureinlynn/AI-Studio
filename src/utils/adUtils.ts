@@ -94,10 +94,14 @@ export function cargoPartnerToCustomFeedAd(partner: CargoPartner): CustomFeedAd 
     logoUrl: partner.logoUrl || partner.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
     fallbackLogoUrl: partner.fallbackLogoUrl || partner.logoUrl,
     title: partner.name,
-    text: partner.feedText || partner.tagline || partner.categoryLabel || 'Cargo Partner',
+    text:
+      partner.feedText ||
+      partner.tagline ||
+      (partner.categoryLabel === 'Cargo Partner' ? 'Cargo Service' : partner.categoryLabel) ||
+      'Cargo Service',
     href,
     serviceCountries: countries,
-    freightBadges: freightBadges.length > 0 ? freightBadges : ['Cargo Partner'],
+    freightBadges: freightBadges.length > 0 ? freightBadges : ['Cargo Service'],
   };
 }
 
@@ -242,13 +246,14 @@ export type FeedItem<T> =
 
 export interface BuildFeedWithAdsOptions {
   appendRemainingAds?: boolean;
+  includeFallbackAds?: boolean;
 }
 
 /**
  * Interleaves an ad slot after every `interval` trip items
  * (by default after indices 4, 9, 14, 19, etc.).
- * Slots map to rotated custom ads (including Cargo Partners);
- * later slots fall back to the Adsterra feed ad.
+ * Slots map to rotated custom ads (including Cargo Services);
+ * later slots optionally fall back to the Adsterra feed ad when `includeFallbackAds` is true.
  * When `appendRemainingAds` is true (default, e.g. when scrolling has ended),
  * any remaining unshown custom ads are appended at the end of the feed.
  */
@@ -259,7 +264,7 @@ export function buildFeedWithAds<T>(
   ads: readonly CustomFeedAd[] = CUSTOM_FEED_ADS,
   options: BuildFeedWithAdsOptions = {}
 ): FeedItem<T>[] {
-  const { appendRemainingAds = true } = options;
+  const { appendRemainingAds = true, includeFallbackAds = true } = options;
   const safeInterval = interval > 0 ? Math.floor(interval) : 5;
   const rotatedAds = getRotatedCustomFeedAds(ads, rotationOffset);
   const items: FeedItem<T>[] = [];
@@ -282,13 +287,15 @@ export function buildFeedWithAds<T>(
     items.push({ type: 'trip', trip: trips[i], index: i });
     if ((i + 1) % safeInterval === 0) {
       const customAd = rotatedAds[adSlotIndex] || null;
-      items.push({
-        type: 'ad',
-        id: customAd ? `partner-slot-${adSlotIndex}-${customAd.id}` : `adsterra-feed-after-${i}`,
-        afterIndex: i,
-        adSlotIndex,
-        customAd,
-      });
+      if (customAd || includeFallbackAds) {
+        items.push({
+          type: 'ad',
+          id: customAd ? `partner-slot-${adSlotIndex}-${customAd.id}` : `adsterra-feed-after-${i}`,
+          afterIndex: i,
+          adSlotIndex,
+          customAd,
+        });
+      }
       adSlotIndex += 1;
     }
   }

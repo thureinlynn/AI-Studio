@@ -403,11 +403,11 @@ export const AdminDashboardView: React.FC = () => {
               Admin Console
             </span>
             <h2 className="text-2xl font-extrabold text-slate-950 dark:text-white">
-              Manage All Trips, Users &amp; Partners
+              Manage All Trips, Users &amp; Cargo Services
             </h2>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Edit any trip listing, traveler profile, or cargo partner business page on LuuKyone.
+            Edit any trip listing, traveler profile, or cargo service page on LuuKyone.
           </p>
         </div>
 
@@ -447,7 +447,7 @@ export const AdminDashboardView: React.FC = () => {
             }`}
           >
             <Truck className="w-3.5 h-3.5" />
-            <span>Cargo Partners ({cargoPartners.length})</span>
+            <span>Cargo Services ({cargoPartners.length})</span>
           </button>
         </div>
       </div>

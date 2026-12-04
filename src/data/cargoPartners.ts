@@ -5,7 +5,7 @@ export const CARGO_PARTNERS: readonly CargoPartner[] = [
     id: 'khint-power',
     name: 'Khint Power International Trading Co.,Ltd.',
     shortName: 'Khint Power Cargo',
-    categoryLabel: 'Cargo Partner',
+    categoryLabel: 'Cargo Service',
     tagline: 'International Air Cargo & E-Commerce Forwarding',
     feedText: 'Cargo & E-Commerce',
     description:

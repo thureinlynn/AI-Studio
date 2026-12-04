@@ -67,7 +67,7 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
   const resolvedSlotKey = slotKey || instanceId;
 
   useEffect(() => {
-    if (customAd) return;
+    if (customAd || variant !== 'detail') return;
     const hostEl = hostRef.current;
     if (!hostEl) return;
 
@@ -163,7 +163,7 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
     const mode = customAd.freightMode;
     const ModeIcon = FREIGHT_MODE_ICON_MAP[mode.mode] || Package;
     const modeLabel = FREIGHT_MODE_LABEL_MAP[mode.mode] || 'Freight Mode';
-    const partnerDisplayName = customAd.partnerName || 'Cargo Partner';
+    const partnerDisplayName = customAd.partnerName || 'Cargo Service';
     const partnerInitials = partnerDisplayName
       .split(/\s+/)
       .filter(Boolean)
@@ -287,7 +287,7 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
 
     return (
       <aside
-        aria-label={`Cargo Partner: ${customAd.title}`}
+        aria-label={`Cargo Service: ${customAd.title}`}
         data-testid="adsterra-ad-card"
         data-ad-variant="cargo_partner"
         data-partner-id={customAd.partnerId}
@@ -296,14 +296,14 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
         <button
           type="button"
           onClick={() => openPartnerDetail(customAd.partnerId!)}
-          aria-label={`Open Cargo Partner business page for ${customAd.title}`}
+          aria-label={`Open Cargo Service page for ${customAd.title}`}
           className="group w-full h-full flex flex-col justify-between gap-3 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-xl"
         >
           {/* Top Category Header & Served Country Flags */}
           <div className="w-full flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300 tracking-tight">
               <Truck className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
-              <span>Cargo Partner</span>
+              <span>Cargo Service</span>
             </span>
 
             {previewCountries.length > 0 && (
@@ -445,6 +445,10 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
     );
   }
 
+  if (variant === 'feed') {
+    return null;
+  }
+
   return (
     <aside
       aria-label="Sponsored advertisement"
@@ -464,11 +468,6 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
 
       {/* Dynamic Adsterra Container / Iframe Host */}
       <div className={hostWrapperClasses}>
-        {variant === 'feed' && (
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 tracking-wide text-center">
-            Advertise here
-          </p>
-        )}
         <div
           ref={hostRef}
           className="w-full flex items-center justify-center overflow-hidden"

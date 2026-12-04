@@ -162,6 +162,50 @@ test('buildFeedWithAds inserts an ad card after indices 4, 9, 14, and 19', () =>
   assert.equal(CUSTOM_FEED_ADS.length, 0);
 });
 
+test('buildFeedWithAds omits fallback ad-space slots when includeFallbackAds is false and keeps only Freight Mode & Schedule cards', () => {
+  const trips = Array.from({ length: 26 }, (_, idx) => ({ id: `trip-${idx}` }));
+  const freightModeAds: CustomFeedAd[] = [
+    {
+      id: 'freight-mode-1',
+      category: 'cargo_freight_mode',
+      partnerId: 'khint-power',
+      partnerName: 'Khint Power',
+      logoUrl: '/ads/khint-power-logo.jpg',
+      title: 'Air Cargo Express',
+      text: 'Daily intake',
+      href: 'https://example.com/1',
+    },
+    {
+      id: 'freight-mode-2',
+      category: 'cargo_freight_mode',
+      partnerId: 'alpha-cargo',
+      partnerName: 'Alpha Cargo',
+      logoUrl: '/ads/alpha.jpg',
+      title: 'Sea Freight LCL',
+      text: 'Weekly Friday',
+      href: 'https://example.com/2',
+    },
+  ];
+
+  const feed = buildFeedWithAds(trips, 5, 0, freightModeAds, {
+    appendRemainingAds: true,
+    includeFallbackAds: false,
+  });
+
+  assert.equal(feed.length, 28); // 26 trips + only 2 freight mode cards, zero null fallback cards
+  const adItems = feed.filter((item) => item.type === 'ad');
+  assert.equal(adItems.length, 2);
+  assert.equal(adItems.every((item) => item.customAd?.category === 'cargo_freight_mode'), true);
+  assert.equal(adItems.some((item) => item.customAd === null), false);
+
+  const emptyModesFeed = buildFeedWithAds(trips, 5, 0, [], {
+    appendRemainingAds: true,
+    includeFallbackAds: false,
+  });
+  assert.equal(emptyModesFeed.length, 26);
+  assert.equal(emptyModesFeed.some((item) => item.type === 'ad'), false);
+});
+
 test('getRotatedCustomFeedAds and buildFeedWithAds alternate partner ad card positions across rotations', () => {
   const trips = Array.from({ length: 16 }, (_, idx) => ({ id: `trip-${idx}` }));
   const sampleAds: CustomFeedAd[] = [

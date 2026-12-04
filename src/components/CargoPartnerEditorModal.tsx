@@ -44,7 +44,7 @@ const createEmptyPartnerDraft = (): CargoPartner => ({
   id: '',
   name: '',
   shortName: '',
-  categoryLabel: 'Cargo Partner',
+  categoryLabel: 'Cargo Service',
   tagline: 'International Air Cargo & Logistics',
   feedText: 'Cargo & Logistics',
   description: '',
@@ -147,7 +147,9 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
   const [id, setId] = useState(initial.id);
   const [name, setName] = useState(initial.name);
   const [shortName, setShortName] = useState(initial.shortName || '');
-  const [categoryLabel, setCategoryLabel] = useState(initial.categoryLabel || 'Cargo Partner');
+  const [categoryLabel, setCategoryLabel] = useState(
+    initial.categoryLabel === 'Cargo Partner' ? 'Cargo Service' : initial.categoryLabel || 'Cargo Service'
+  );
   const [tagline, setTagline] = useState(initial.tagline || '');
   const [feedText, setFeedText] = useState(initial.feedText || initial.tagline || '');
   const [description, setDescription] = useState(initial.description || '');
@@ -382,7 +384,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       ...(id.trim() ? { id: id.trim().toLowerCase() } : {}),
       name: name.trim(),
       shortName: shortName.trim() || name.trim(),
-      categoryLabel: categoryLabel.trim() || 'Cargo Partner',
+      categoryLabel: categoryLabel.trim() || 'Cargo Service',
       tagline: tagline.trim() || 'International Air Cargo & Logistics',
       feedText: feedText.trim() || tagline.trim() || 'Cargo & Logistics',
       description: description.trim(),
@@ -433,7 +435,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       await onSave(payload, isNew);
       onClose();
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to save cargo partner.');
+      setErrorMsg(err?.message || 'Failed to save cargo service.');
     } finally {
       setIsSaving(false);
     }
@@ -450,17 +452,17 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {isNew ? 'Create New Cargo Partner' : `Edit Cargo Partner: ${partner?.shortName || partner?.name}`}
+                {isNew ? 'Create New Cargo Service' : `Edit Cargo Service: ${partner?.shortName || partner?.name}`}
               </h3>
               <p className="text-[11px] text-slate-500">
-                Changes update the home feed card and partner business page immediately.
+                Changes update the home feed card and cargo service page immediately.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close cargo partner editor"
+            aria-label="Close cargo service editor"
             className="w-8 h-8 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-400 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -612,7 +614,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                   maxLength={2000}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Describe the cargo partner's core shipping services and routes..."
+                  placeholder="Describe the cargo service's core shipping offerings and routes..."
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
@@ -681,7 +683,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                   checked={isActive}
                   onChange={(e) => setIsActive(e.target.checked)}
                 />
-                <span className="font-semibold">Show this Cargo Partner card in the public feed</span>
+                <span className="font-semibold">Show this Cargo Service card in the public feed</span>
               </label>
             </div>
           )}
@@ -1634,7 +1636,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
               className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
             >
               {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              <span>{isNew ? 'Create Cargo Partner' : 'Save Cargo Partner'}</span>
+              <span>{isNew ? 'Create Cargo Service' : 'Save Cargo Service'}</span>
             </button>
           </div>
         </form>

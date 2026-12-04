@@ -157,7 +157,7 @@ export const EN_TRANSLATIONS = {
   "acceptedCargo": "Accepted Cargo",
   "restrictedCargo": "Restricted / Prohibited Cargo",
   "backToListings": "Back to listings",
-  "sharePartnerPage": "Share Partner Page",
+  "sharePartnerPage": "Share Service Page",
   "volumetricCalculatorTitle": "Volumetric Weight & CBM Calculator",
   "volumetricFormula": "Formula: Length × Width × Height ÷ 6,000",
   "lengthCm": "Length (cm)",

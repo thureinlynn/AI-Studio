@@ -223,7 +223,7 @@ export const CargoPartnersView: React.FC = () => {
           <div>
             <div className="flex items-baseline gap-2.5 flex-wrap">
               <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                Cargo Partners
+                Cargo Services
               </h1>
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                 {searchResults.length}{' '}
@@ -232,8 +232,8 @@ export const CargoPartnersView: React.FC = () => {
                     ? 'match · Best match'
                     : 'matches · Best match'
                   : searchResults.length === 1
-                    ? 'partner · A–Z'
-                    : 'partners · A–Z'}
+                    ? 'service · A–Z'
+                    : 'services · A–Z'}
               </span>
               {isSearching && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 animate-pulse">
@@ -243,7 +243,7 @@ export const CargoPartnersView: React.FC = () => {
               )}
             </div>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 max-w-2xl">
-              Browse verified cargo partners sorted A–Z, or search by partner title, freight service, schedule, subject, or destination country.
+              Browse verified cargo services sorted A–Z, or search by service name, freight mode, schedule, subject, or destination country.
             </p>
           </div>
         </div>
@@ -262,14 +262,14 @@ export const CargoPartnersView: React.FC = () => {
             onFocus={() => setIsPopoverOpen(true)}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
-            placeholder="Search partner, freight mode, subject, or country..."
-            aria-label="Filter cargo partners"
+            placeholder="Search cargo service, freight mode, subject, or country..."
+            aria-label="Filter cargo services"
             className="w-full pl-10 pr-9 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
           />
           {isSearching ? (
             <div
               className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-blue-600 dark:text-blue-400 pointer-events-none"
-              aria-label="Searching cargo partners"
+              aria-label="Searching cargo services"
             >
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             </div>
@@ -278,7 +278,7 @@ export const CargoPartnersView: React.FC = () => {
               <button
                 type="button"
                 onClick={clearSearch}
-                aria-label="Clear partner filter"
+                aria-label="Clear cargo service filter"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
@@ -290,7 +290,7 @@ export const CargoPartnersView: React.FC = () => {
             <div
               id="cargo-partner-search-listbox"
               role="listbox"
-              aria-label="Cargo partner smart search suggestions"
+              aria-label="Cargo service smart search suggestions"
               className="absolute left-0 right-0 mt-1.5 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl overflow-hidden animate-fadeIn max-h-96 overflow-y-auto"
             >
               {suggestions.parsedIntent && inputQuery.trim() && (() => {
@@ -337,7 +337,7 @@ export const CargoPartnersView: React.FC = () => {
               {suggestions.topPartners.length > 0 && (
                 <div className="p-2 border-b border-slate-100 dark:border-slate-800">
                   <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    Best Matching Partners
+                    Best Matching Services
                   </div>
                   <div className="space-y-0.5">
                     {suggestions.topPartners.map((p) => {
@@ -519,13 +519,13 @@ export const CargoPartnersView: React.FC = () => {
           <div className="space-y-1.5">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               {sortedPartners.length === 0
-                ? 'No cargo partners available yet'
-                : 'No matching cargo partners'}
+                ? 'No cargo services available yet'
+                : 'No matching cargo services'}
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               {sortedPartners.length === 0
-                ? 'Verified logistics and cargo partners will appear here once published.'
-                : 'Try searching by partner title, freight mode, service subject, or country.'}
+                ? 'Verified logistics and cargo services will appear here once published.'
+                : 'Try searching by cargo service name, freight mode, service subject, or country.'}
             </p>
             {didYouMean && (
               <div className="pt-2 flex items-center justify-center">
@@ -549,7 +549,7 @@ export const CargoPartnersView: React.FC = () => {
               onClick={clearSearch}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
             >
-              Show All Partners
+              Show All Services
             </button>
           )}
         </div>
@@ -611,7 +611,7 @@ export const CargoPartnersView: React.FC = () => {
 
                     <div className="flex-1 min-w-0">
                       <p className="text-[11px] font-medium text-sky-700 dark:text-sky-400 truncate">
-                        {partner.categoryLabel || 'Cargo Partner'}
+                        {(partner.categoryLabel === 'Cargo Partner' ? 'Cargo Service' : partner.categoryLabel) || 'Cargo Service'}
                       </p>
                       <h2 className="text-base font-bold text-slate-900 dark:text-white leading-snug line-clamp-2 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors mt-0.5">
                         {partner.name}

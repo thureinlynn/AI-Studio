@@ -123,14 +123,14 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
     }
   };
 
-  const prefilledInquiry = `Hello ${partner.shortName || partner.name}, I found your Cargo Partner profile on LuuKyone and would like to inquire about shipping rates and warehouse drop-off.`;
+  const prefilledInquiry = `Hello ${partner.shortName || partner.name}, I found your Cargo Service profile on LuuKyone and would like to inquire about shipping rates and warehouse drop-off.`;
   const canonicalUrl = formatCanonicalUrl(null, null, partner.id);
   const partnerJsonLd = generatePartnerJsonLd(partner);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-10 animate-scaleIn">
       <SEO
-        title={`${partner.name} | Cargo Partner — LuuKyone`}
+        title={`${partner.name} | Cargo Service — LuuKyone`}
         description={partner.description}
         canonicalUrl={canonicalUrl}
         ogType="article"
@@ -175,7 +175,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
                 setLogoModalNote(null);
                 setIsEditingLogo(true);
               }}
-              aria-label="Edit partner logo"
+              aria-label="Edit service logo"
               title="Click to change logo (URL or upload image)"
               className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2 relative group cursor-pointer hover:border-sky-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
@@ -215,7 +215,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5 font-bold text-amber-700 dark:text-amber-300">
                 <Truck className="w-3.5 h-3.5" />
-                <span>{partner.categoryLabel}</span>
+                <span>{(partner.categoryLabel === 'Cargo Partner' ? 'Cargo Service' : partner.categoryLabel) || 'Cargo Service'}</span>
               </span>
               <span aria-hidden="true">·</span>
               <span>{partner.tagline}</span>
@@ -830,7 +830,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
         <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Change Partner Logo
+              Change Service Logo
             </h3>
             <p className="text-xs text-slate-500">
               Enter an image URL address or upload an image file (&lt; 5MB) to store in Supabase (<span className="font-mono">cargo-partner-avatars</span>).
@@ -953,7 +953,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
                     );
                     setIsEditingLogo(false);
                   } catch (err: any) {
-                    setLogoModalError(err?.message || 'Failed to update partner logo.');
+                    setLogoModalError(err?.message || 'Failed to update logo.');
                   } finally {
                     setIsSavingLogo(false);
                   }
