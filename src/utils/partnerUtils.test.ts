@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CARGO_PARTNERS } from '../data/cargoPartners';
 import {
   appendServicesFromInput,
+  applySanitizedDialPaste,
   arePartnerListsEquivalent,
   buildPartnerMatchGroupKey,
   ensureUniquePartnerId,
@@ -684,7 +685,36 @@ test('sanitizePhoneDialInput strips spaces and non-digit characters while keepin
   assert.equal(sanitizePhoneDialInput('09 123 456 789'), '09123456789');
   assert.equal(sanitizePhoneDialInput('Tel: +49 176 6240 4435 ext.9'), '+49176624044359');
   assert.equal(sanitizePhoneDialInput('+959893525826'), '+959893525826');
+  // Normalizes Myanmar, Thai, and fullwidth numerals cleanly
+  assert.equal(sanitizePhoneDialInput('+၉၅ ၉ ၈၉၃ ၅၂၅ ၈၂၆'), '+959893525826');
+  assert.equal(sanitizePhoneDialInput('＋６６ ８１－２３４－５６７８'), '+66812345678');
 });
+
+test('applySanitizedDialPaste inserts sanitized numbers and + at cursor or selection range', () => {
+  assert.deepEqual(applySanitizedDialPaste('', '  +95 9 893 525 826  ', 0, 0), {
+    nextValue: '+959893525826',
+    nextCaretPos: 13,
+  });
+
+  // Replace entire selection
+  assert.deepEqual(applySanitizedDialPaste('+959893525826', '09 123-456', 0, 13), {
+    nextValue: '09123456',
+    nextCaretPos: 8,
+  });
+
+  // Insert in middle replacing partial selection
+  assert.deepEqual(applySanitizedDialPaste('+959123456', ' 888 ', 4, 7), {
+    nextValue: '+959888456',
+    nextCaretPos: 7,
+  });
+
+  // Non-numeric paste does not overwrite existing characters when inserted at caret
+  assert.deepEqual(applySanitizedDialPaste('+959', 'abc   ', 4, 4), {
+    nextValue: '+959',
+    nextCaretPos: 4,
+  });
+});
+
 
 
 

@@ -26,6 +26,7 @@ import {
 } from '../data/countries';
 import {
   appendServicesFromInput,
+  applySanitizedDialPaste,
   normalizeServiceItemsList,
   removeServiceItemAt,
   sanitizePhoneDialInput,
@@ -321,9 +322,32 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
     }))
   );
   const handleDialNumberKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === ' ' || e.code === 'Space') {
+    if ((e.key === ' ' || e.code === 'Space') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
     }
+  };
+  const handleDialNumberPaste = (
+    e: React.ClipboardEvent<HTMLInputElement>,
+    currentValue: string,
+    onUpdate: (nextValue: string) => void
+  ) => {
+    const pasted =
+      e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
+    if (!pasted) return;
+    e.preventDefault();
+    const inputEl = e.currentTarget;
+    const { nextValue, nextCaretPos } = applySanitizedDialPaste(
+      currentValue,
+      pasted,
+      inputEl.selectionStart,
+      inputEl.selectionEnd
+    );
+    onUpdate(nextValue);
+    requestAnimationFrame(() => {
+      try {
+        inputEl.setSelectionRange(nextCaretPos, nextCaretPos);
+      } catch {}
+    });
   };
   const [facebookList, setFacebookList] = useState<{ label: string; url: string }[]>(
     initial.contacts?.facebook || []
@@ -1254,10 +1278,15 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                     />
                     <div className="flex gap-1.5">
                       <input
-                        type="tel"
+                        type="text"
                         inputMode="tel"
                         value={ph.number}
                         onKeyDown={handleDialNumberKeyDown}
+                        onPaste={(e) =>
+                          handleDialNumberPaste(e, ph.number, (clean) =>
+                            setPhones((prev) => prev.map((p, i) => (i === idx ? { ...p, number: clean } : p)))
+                          )
+                        }
                         onChange={(e) => {
                           const clean = sanitizePhoneDialInput(e.target.value);
                           setPhones((prev) => prev.map((p, i) => (i === idx ? { ...p, number: clean } : p)));
@@ -1305,10 +1334,15 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
                       />
                       <input
-                        type="tel"
+                        type="text"
                         inputMode="tel"
                         value={wa.value}
                         onKeyDown={handleDialNumberKeyDown}
+                        onPaste={(e) =>
+                          handleDialNumberPaste(e, wa.value, (clean) =>
+                            setWhatsappList((prev) => prev.map((w, i) => (i === idx ? { ...w, value: clean } : w)))
+                          )
+                        }
                         onChange={(e) => {
                           const clean = sanitizePhoneDialInput(e.target.value);
                           setWhatsappList((prev) => prev.map((w, i) => (i === idx ? { ...w, value: clean } : w)));
@@ -1352,10 +1386,15 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
                       />
                       <input
-                        type="tel"
+                        type="text"
                         inputMode="tel"
                         value={vb.value}
                         onKeyDown={handleDialNumberKeyDown}
+                        onPaste={(e) =>
+                          handleDialNumberPaste(e, vb.value, (clean) =>
+                            setViberList((prev) => prev.map((v, i) => (i === idx ? { ...v, value: clean } : v)))
+                          )
+                        }
                         onChange={(e) => {
                           const clean = sanitizePhoneDialInput(e.target.value);
                           setViberList((prev) => prev.map((v, i) => (i === idx ? { ...v, value: clean } : v)));

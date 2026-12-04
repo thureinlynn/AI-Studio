@@ -1586,12 +1586,47 @@ export function removeServiceItemAt(existing: readonly string[], index: number):
 }
 
 /**
- * Sanitizes dial number input fields (Phone, WhatsApp, Viber) so only ASCII digits (0-9) and '+' are accepted,
+ * Sanitizes dial number input fields (Phone, WhatsApp, Viber) so only digits (0-9, including normalized Myanmar/Thai/fullwidth digits) and '+' are accepted,
  * stripping all whitespace and non-numeric symbols when typing or pasting.
  */
 export function sanitizePhoneDialInput(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
-  return raw.replace(/[^0-9+]/g, '');
+  const normalized = raw
+    .replace(/\uFF0B/g, '+')
+    .replace(/[\u1040-\u1049]/g, (ch) => String(ch.charCodeAt(0) - 0x1040))
+    .replace(/[\u1090-\u1099]/g, (ch) => String(ch.charCodeAt(0) - 0x1090))
+    .replace(/[\u0E50-\u0E59]/g, (ch) => String(ch.charCodeAt(0) - 0x0e50))
+    .replace(/[\uFF10-\uFF19]/g, (ch) => String(ch.charCodeAt(0) - 0xff10))
+    .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0));
+  return normalized.replace(/[^0-9+]/g, '');
 }
+
+/**
+ * Merges pasted clipboard text into the current dial number value at the active selection range,
+ * preserving numeric characters and '+' while stripping spaces and non-numeric characters.
+ */
+export function applySanitizedDialPaste(
+  currentValue: string,
+  pastedText: string,
+  selectionStart?: number | null,
+  selectionEnd?: number | null
+): { nextValue: string; nextCaretPos: number } {
+  const base = sanitizePhoneDialInput(currentValue || '');
+  const cleanPaste = sanitizePhoneDialInput(pastedText || '');
+  const len = base.length;
+  const start =
+    typeof selectionStart === 'number' ? Math.max(0, Math.min(len, selectionStart)) : len;
+  const end =
+    typeof selectionEnd === 'number' ? Math.max(start, Math.min(len, selectionEnd)) : start;
+
+  const prefix = base.slice(0, start);
+  const suffix = base.slice(end);
+  return {
+    nextValue: `${prefix}${cleanPaste}${suffix}`,
+    nextCaretPos: prefix.length + cleanPaste.length,
+  };
+}
+
 
 
