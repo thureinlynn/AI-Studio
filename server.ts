@@ -54,12 +54,21 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
-  await ensureBootstrapAdmin();
+  try {
+    await ensureBootstrapAdmin();
+  } catch (err) {
+    console.warn('Non-fatal error during bootstrap admin initialization:', err);
+  }
 
   const app = express();
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
-  const isProduction = process.env.NODE_ENV === 'production';
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndexPath = path.resolve(distPath, 'index.html');
+  const hasBuiltDist = fs.existsSync(distIndexPath);
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' && hasBuiltDist);
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -141,8 +150,8 @@ async function startServer() {
     next();
   });
 
-  // Health check endpoint for Cloud Run / deployment probes
-  app.get('/health', (_req, res) => {
+  // Health check endpoints for Cloud Run / deployment probes
+  app.get(['/health', '/healthz', '/_ah/health'], (_req, res) => {
     res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
@@ -894,8 +903,16 @@ async function startServer() {
   app.delete('/api/partners/:id', handleDeletePartner);
   app.delete('/api/partners', handleDeletePartner);
 
-  // Mount Vite or static files
-  if (!isProduction) {
+  // Explicit JSON 404 for unknown API endpoints before SPA fallback
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found' });
+  });
+
+  // Mount Vite dev server in development or static built assets in production
+  if (!isProduction || !hasBuiltDist) {
+    if (isProduction && !hasBuiltDist) {
+      console.warn('Production dist/index.html missing; falling back to Vite middleware.');
+    }
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -906,7 +923,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
     const assetsPrefix = `${path.resolve(distPath, 'assets')}${path.sep}`;
     app.use(
       express.static(distPath, {
@@ -925,11 +941,19 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
+      if (!fs.existsSync(distIndexPath)) {
+        return res.status(503).send('Application build missing. Run npm run build.');
+      }
       res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
-      res.sendFile(path.resolve(distPath, 'index.html'));
+      res.sendFile(distIndexPath);
     });
   }
+
+  httpServer.on('error', (err) => {
+    console.error('HTTP server failed to bind:', err);
+    process.exit(1);
+  });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);

@@ -54,6 +54,7 @@ async function getKvData<T>(key: string): Promise<T | null> {
   try {
     const res = await fetch(`${kv.url}/get/${encodeURIComponent(key)}`, {
       headers: { Authorization: `Bearer ${kv.token}` },
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return null;
     const body: any = await res.json();
@@ -85,6 +86,7 @@ async function setKvData<T>(key: string, value: T): Promise<boolean> {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify([stringVal]),
+      signal: AbortSignal.timeout(3000),
     });
     return res.ok;
   } catch (err) {
