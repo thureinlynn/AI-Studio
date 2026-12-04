@@ -1585,4 +1585,13 @@ export function removeServiceItemAt(existing: readonly string[], index: number):
   return existing.filter((_, idx) => idx !== index);
 }
 
+/**
+ * Sanitizes dial number input fields (Phone, WhatsApp, Viber) so only ASCII digits (0-9) and '+' are accepted,
+ * stripping all whitespace and non-numeric symbols when typing or pasting.
+ */
+export function sanitizePhoneDialInput(raw: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw.replace(/[^0-9+]/g, '');
+}
+
 

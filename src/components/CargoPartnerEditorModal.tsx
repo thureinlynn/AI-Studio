@@ -28,6 +28,7 @@ import {
   appendServicesFromInput,
   normalizeServiceItemsList,
   removeServiceItemAt,
+  sanitizePhoneDialInput,
 } from '../utils/partnerUtils';
 
 interface CargoPartnerEditorModalProps {
@@ -301,9 +302,29 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
   const [scheduleRows, setScheduleRows] = useState(initial.businessHours?.schedule || []);
 
   // Contacts, Announcements & Cargo Guidelines
-  const [phones, setPhones] = useState<PartnerPhoneContact[]>(initial.contacts?.phones || []);
-  const [whatsappList, setWhatsappList] = useState<PartnerMessagingContact[]>(initial.contacts?.whatsapp || []);
-  const [viberList, setViberList] = useState<PartnerMessagingContact[]>(initial.contacts?.viber || []);
+  const [phones, setPhones] = useState<PartnerPhoneContact[]>(() =>
+    (initial.contacts?.phones || []).map((p) => ({
+      ...p,
+      number: sanitizePhoneDialInput(p.number),
+    }))
+  );
+  const [whatsappList, setWhatsappList] = useState<PartnerMessagingContact[]>(() =>
+    (initial.contacts?.whatsapp || []).map((w) => ({
+      ...w,
+      value: sanitizePhoneDialInput(w.value),
+    }))
+  );
+  const [viberList, setViberList] = useState<PartnerMessagingContact[]>(() =>
+    (initial.contacts?.viber || []).map((v) => ({
+      ...v,
+      value: sanitizePhoneDialInput(v.value),
+    }))
+  );
+  const handleDialNumberKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === ' ' || e.code === 'Space') {
+      e.preventDefault();
+    }
+  };
   const [facebookList, setFacebookList] = useState<{ label: string; url: string }[]>(
     initial.contacts?.facebook || []
   );
@@ -365,9 +386,15 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       },
       announcements: announcements.filter((a) => a.title.trim() || a.content.trim()),
       contacts: {
-        phones: phones.filter((p) => p.number.trim()),
-        whatsapp: whatsappList.filter((w) => w.value.trim()),
-        viber: viberList.filter((v) => v.value.trim()),
+        phones: phones
+          .map((p) => ({ ...p, number: sanitizePhoneDialInput(p.number) }))
+          .filter((p) => p.number),
+        whatsapp: whatsappList
+          .map((w) => ({ ...w, value: sanitizePhoneDialInput(w.value) }))
+          .filter((w) => w.value),
+        viber: viberList
+          .map((v) => ({ ...v, value: sanitizePhoneDialInput(v.value) }))
+          .filter((v) => v.value),
         facebook: facebookList.filter((f) => f.url.trim()),
         ...(contactEmail.trim() ? { email: contactEmail.trim() } : {}),
       },
@@ -1227,11 +1254,14 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                     />
                     <div className="flex gap-1.5">
                       <input
-                        type="text"
+                        type="tel"
+                        inputMode="tel"
                         value={ph.number}
-                        onChange={(e) =>
-                          setPhones((prev) => prev.map((p, i) => (i === idx ? { ...p, number: e.target.value } : p)))
-                        }
+                        onKeyDown={handleDialNumberKeyDown}
+                        onChange={(e) => {
+                          const clean = sanitizePhoneDialInput(e.target.value);
+                          setPhones((prev) => prev.map((p, i) => (i === idx ? { ...p, number: clean } : p)));
+                        }}
                         placeholder="+959..."
                         className="flex-1 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
                       />
@@ -1275,11 +1305,14 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
                       />
                       <input
-                        type="text"
+                        type="tel"
+                        inputMode="tel"
                         value={wa.value}
-                        onChange={(e) =>
-                          setWhatsappList((prev) => prev.map((w, i) => (i === idx ? { ...w, value: e.target.value } : w)))
-                        }
+                        onKeyDown={handleDialNumberKeyDown}
+                        onChange={(e) => {
+                          const clean = sanitizePhoneDialInput(e.target.value);
+                          setWhatsappList((prev) => prev.map((w, i) => (i === idx ? { ...w, value: clean } : w)));
+                        }}
                         placeholder="+959..."
                         className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
                       />
@@ -1319,11 +1352,14 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
                       />
                       <input
-                        type="text"
+                        type="tel"
+                        inputMode="tel"
                         value={vb.value}
-                        onChange={(e) =>
-                          setViberList((prev) => prev.map((v, i) => (i === idx ? { ...v, value: e.target.value } : v)))
-                        }
+                        onKeyDown={handleDialNumberKeyDown}
+                        onChange={(e) => {
+                          const clean = sanitizePhoneDialInput(e.target.value);
+                          setViberList((prev) => prev.map((v, i) => (i === idx ? { ...v, value: clean } : v)));
+                        }}
                         placeholder="+959..."
                         className="w-1/2 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
                       />

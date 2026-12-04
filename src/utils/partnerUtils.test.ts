@@ -16,6 +16,7 @@ import {
   normalizeServiceItemsList,
   randomizeCargoPartnersAlternately,
   removeServiceItemAt,
+  sanitizePhoneDialInput,
   searchCargoPartnersDirectory,
   sortCargoPartnersAlphabetically,
 } from './partnerUtils';
@@ -674,5 +675,16 @@ test('normalizeServiceItemsList, appendServicesFromInput, and removeServiceItemA
     'Express Courier',
   ]);
 });
+
+test('sanitizePhoneDialInput strips spaces and non-digit characters while keeping digits and + sign', () => {
+  assert.equal(sanitizePhoneDialInput(''), '');
+  assert.equal(sanitizePhoneDialInput('   \t\n\u00A0  '), '');
+  assert.equal(sanitizePhoneDialInput('+95 9 893 525 826'), '+959893525826');
+  assert.equal(sanitizePhoneDialInput('  +66 (0) 81-234-5678  '), '+660812345678');
+  assert.equal(sanitizePhoneDialInput('09 123 456 789'), '09123456789');
+  assert.equal(sanitizePhoneDialInput('Tel: +49 176 6240 4435 ext.9'), '+49176624044359');
+  assert.equal(sanitizePhoneDialInput('+959893525826'), '+959893525826');
+});
+
 
 
