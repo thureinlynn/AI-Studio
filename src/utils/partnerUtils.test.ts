@@ -5,7 +5,9 @@ import {
   appendServicesFromInput,
   applySanitizedDialPaste,
   arePartnerListsEquivalent,
+  buildPaginationTokens,
   buildPartnerMatchGroupKey,
+  CARGO_DIRECTORY_PAGE_SIZE,
   ensureUniquePartnerId,
   filterMatchingCargoPartners,
   findDidYouMeanPartnerSuggestion,
@@ -15,6 +17,7 @@ import {
   isContinuingSearchQuery,
   mergeCargoPartnerLists,
   normalizeServiceItemsList,
+  paginateCargoItems,
   randomizeCargoPartnersAlternately,
   removeServiceItemAt,
   sanitizePhoneDialInput,
@@ -715,6 +718,49 @@ test('applySanitizedDialPaste inserts sanitized numbers and + at cursor or selec
   });
 });
 
+test('CARGO_DIRECTORY_PAGE_SIZE is 10 and paginateCargoItems slices, clamps, and builds page tokens accurately', () => {
+  assert.equal(CARGO_DIRECTORY_PAGE_SIZE, 10);
 
+  const empty = paginateCargoItems([], 1);
+  assert.deepEqual(empty.items, []);
+  assert.equal(empty.currentPage, 1);
+  assert.equal(empty.totalPages, 1);
+  assert.equal(empty.totalItems, 0);
+  assert.equal(empty.startIndex, 0);
+  assert.equal(empty.endIndex, 0);
 
+  const twentyFive = Array.from({ length: 25 }, (_, i) => `Cargo-${i + 1}`);
+  const page1 = paginateCargoItems(twentyFive, 1);
+  assert.equal(page1.items.length, 10);
+  assert.equal(page1.items[0], 'Cargo-1');
+  assert.equal(page1.items[9], 'Cargo-10');
+  assert.equal(page1.currentPage, 1);
+  assert.equal(page1.totalPages, 3);
+  assert.equal(page1.startIndex, 0);
+  assert.equal(page1.endIndex, 10);
+  assert.deepEqual(page1.pageNumbers, [1, 2, 3]);
 
+  const page2 = paginateCargoItems(twentyFive, 2);
+  assert.equal(page2.items.length, 10);
+  assert.equal(page2.items[0], 'Cargo-11');
+  assert.equal(page2.items[9], 'Cargo-20');
+  assert.equal(page2.startIndex, 10);
+  assert.equal(page2.endIndex, 20);
+
+  const page3 = paginateCargoItems(twentyFive, 3);
+  assert.equal(page3.items.length, 5);
+  assert.equal(page3.items[0], 'Cargo-21');
+  assert.equal(page3.items[4], 'Cargo-25');
+  assert.equal(page3.startIndex, 20);
+  assert.equal(page3.endIndex, 25);
+
+  // Out-of-bounds page numbers clamp safely
+  assert.equal(paginateCargoItems(twentyFive, 0).currentPage, 1);
+  assert.equal(paginateCargoItems(twentyFive, -5).currentPage, 1);
+  assert.equal(paginateCargoItems(twentyFive, 99).currentPage, 3);
+
+  // Windowing with ellipsis for large page counts (> 7 pages)
+  assert.deepEqual(buildPaginationTokens(1, 10), [1, 2, 'ellipsis', 10]);
+  assert.deepEqual(buildPaginationTokens(5, 10), [1, 'ellipsis', 4, 5, 6, 'ellipsis', 10]);
+  assert.deepEqual(buildPaginationTokens(10, 10), [1, 'ellipsis', 9, 10]);
+});

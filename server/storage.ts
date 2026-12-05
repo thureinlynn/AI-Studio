@@ -31,10 +31,19 @@ export interface UserAccount {
   createdAt?: string;
 }
 
+export interface CargoCredentialRecord {
+  partnerId: string;
+  email: string;
+  passwordHash: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 // In-memory cache
 let inMemoryTrips: TripPost[] = [];
 let inMemoryUsers: UserAccount[] = [];
 let inMemoryPartners: CargoPartner[] = [];
+let inMemoryCargoCredentials: CargoCredentialRecord[] = [];
 let isInitialized = false;
 let bootstrapChecked = false;
 
@@ -99,10 +108,12 @@ async function setKvData<T>(key: string, value: T): Promise<boolean> {
 const TMP_TRIPS = path.join('/tmp', 'trips.json');
 const TMP_USERS = path.join('/tmp', 'users.json');
 const TMP_PARTNERS = path.join('/tmp', 'partners.json');
+const TMP_CARGO_CREDS = path.join('/tmp', 'cargo_credentials.json');
 const LOCAL_DATA_DIR = path.resolve(process.cwd(), 'data');
 const LOCAL_TRIPS = path.join(LOCAL_DATA_DIR, 'trips.json');
 const LOCAL_USERS = path.join(LOCAL_DATA_DIR, 'users.json');
 const LOCAL_PARTNERS = path.join(LOCAL_DATA_DIR, 'partners.json');
+const LOCAL_CARGO_CREDS = path.join(LOCAL_DATA_DIR, 'cargo_credentials.json');
 
 function readFileTrips(): TripPost[] {
   try {
@@ -206,7 +217,11 @@ function readFilePartners(): CargoPartner[] {
     }
   } catch {}
 
-  return CARGO_PARTNERS.map((p) => ({ ...p, isActive: p.isActive !== false }));
+  return CARGO_PARTNERS.map((p) => ({
+    ...p,
+    isActive: p.isActive !== false,
+    subscriptionTier: p.subscriptionTier || 'free',
+  }));
 }
 
 function writeFilePartners(partners: CargoPartner[]) {
@@ -222,11 +237,50 @@ function writeFilePartners(partners: CargoPartner[]) {
   } catch {}
 }
 
+function readFileCargoCredentials(): CargoCredentialRecord[] {
+  try {
+    if (fs.existsSync(TMP_CARGO_CREDS)) {
+      const content = fs.readFileSync(TMP_CARGO_CREDS, 'utf-8');
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+
+  try {
+    if (fs.existsSync(LOCAL_CARGO_CREDS)) {
+      const content = fs.readFileSync(LOCAL_CARGO_CREDS, 'utf-8');
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) {
+        try {
+          fs.writeFileSync(TMP_CARGO_CREDS, content, 'utf-8');
+        } catch {}
+        return parsed;
+      }
+    }
+  } catch {}
+
+  return [];
+}
+
+function writeFileCargoCredentials(records: CargoCredentialRecord[]) {
+  const json = JSON.stringify(records, null, 2);
+  try {
+    fs.writeFileSync(TMP_CARGO_CREDS, json, 'utf-8');
+  } catch {}
+  try {
+    if (!fs.existsSync(LOCAL_DATA_DIR)) {
+      fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(LOCAL_CARGO_CREDS, json, 'utf-8');
+  } catch {}
+}
+
 function initStorageSync() {
   if (isInitialized) return;
   inMemoryTrips = readFileTrips();
   inMemoryUsers = readFileUsers();
   inMemoryPartners = readFilePartners();
+  inMemoryCargoCredentials = readFileCargoCredentials();
   isInitialized = true;
 }
 
@@ -514,11 +568,22 @@ export async function getAllPartners(): Promise<CargoPartner[]> {
   if (kvPartners && Array.isArray(kvPartners) && kvPartners.length > 0) {
     inMemoryPartners = kvPartners;
     writeFilePartners(kvPartners);
-    return inMemoryPartners;
+  } else {
+    const filePartners = readFilePartners();
+    if (filePartners.length > 0 || inMemoryPartners.length === 0) {
+      inMemoryPartners = filePartners;
+    }
   }
-  const filePartners = readFilePartners();
-  if (filePartners.length > 0 || inMemoryPartners.length === 0) {
-    inMemoryPartners = filePartners;
+
+  // Ensure built-in default partners exist unless explicitly deleted
+  const knownIds = new Set(inMemoryPartners.map((p) => p.id.toLowerCase()));
+  for (const def of CARGO_PARTNERS) {
+    if (!knownIds.has(def.id.toLowerCase())) {
+      inMemoryPartners = [
+        ...inMemoryPartners,
+        { ...def, isActive: def.isActive !== false, subscriptionTier: def.subscriptionTier || 'free' },
+      ];
+    }
   }
   return inMemoryPartners;
 }
@@ -577,5 +642,96 @@ export async function deletePartnerById(id: string): Promise<boolean> {
   };
   writeFilePartners(inMemoryPartners);
   await setKvData('luukyone_partners', inMemoryPartners);
+  await deleteCargoCredentialByPartnerId(cleanId);
   return true;
+}
+
+// Cargo Credentials API (Server-side only — NEVER expose passwordHash to clients)
+export async function getAllCargoCredentials(): Promise<CargoCredentialRecord[]> {
+  initStorageSync();
+  const kvCreds = await getKvData<CargoCredentialRecord[]>('luukyone_cargo_credentials');
+  if (kvCreds && Array.isArray(kvCreds)) {
+    inMemoryCargoCredentials = kvCreds;
+    writeFileCargoCredentials(kvCreds);
+    return inMemoryCargoCredentials;
+  }
+  const fileCreds = readFileCargoCredentials();
+  if (fileCreds.length > 0 || inMemoryCargoCredentials.length === 0) {
+    inMemoryCargoCredentials = fileCreds;
+  }
+  return inMemoryCargoCredentials;
+}
+
+export async function findCargoCredentialByEmail(email: string): Promise<CargoCredentialRecord | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return null;
+  const list = await getAllCargoCredentials();
+  return list.find((c) => c.email.toLowerCase() === cleanEmail) || null;
+}
+
+export async function findCargoCredentialByPartnerId(partnerId: string): Promise<CargoCredentialRecord | null> {
+  const cleanId = partnerId.trim().toLowerCase();
+  if (!cleanId) return null;
+  const list = await getAllCargoCredentials();
+  return list.find((c) => c.partnerId.toLowerCase() === cleanId) || null;
+}
+
+export async function upsertCargoCredential(params: {
+  partnerId: string;
+  email: string;
+  passwordHash?: string;
+}): Promise<{ credential?: CargoCredentialRecord; error?: string; status?: number }> {
+  await getAllCargoCredentials();
+  const cleanId = params.partnerId.trim().toLowerCase();
+  const cleanEmail = params.email.trim().toLowerCase();
+  if (!cleanId || !cleanEmail) {
+    return { error: 'Partner ID and email are required', status: 400 };
+  }
+
+  const emailOwner = inMemoryCargoCredentials.find(
+    (c) => c.email.toLowerCase() === cleanEmail && c.partnerId.toLowerCase() !== cleanId
+  );
+  if (emailOwner) {
+    return { error: 'That email is already assigned to another Cargo Service.', status: 409 };
+  }
+
+  const existingIdx = inMemoryCargoCredentials.findIndex((c) => c.partnerId.toLowerCase() === cleanId);
+  const existing = existingIdx !== -1 ? inMemoryCargoCredentials[existingIdx] : null;
+  const resolvedHash = params.passwordHash || existing?.passwordHash;
+  if (!resolvedHash) {
+    return { error: 'Password (at least 8 characters) is required when setting up login credentials.', status: 400 };
+  }
+
+  const nowIso = new Date().toISOString();
+  const record: CargoCredentialRecord = {
+    partnerId: cleanId,
+    email: cleanEmail,
+    passwordHash: resolvedHash,
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  if (existingIdx !== -1) {
+    inMemoryCargoCredentials[existingIdx] = record;
+  } else {
+    inMemoryCargoCredentials = [...inMemoryCargoCredentials, record];
+  }
+
+  writeFileCargoCredentials(inMemoryCargoCredentials);
+  await setKvData('luukyone_cargo_credentials', inMemoryCargoCredentials);
+  return { credential: record };
+}
+
+export async function deleteCargoCredentialByPartnerId(partnerId: string): Promise<boolean> {
+  await getAllCargoCredentials();
+  const cleanId = partnerId.trim().toLowerCase();
+  if (!cleanId) return false;
+  const before = inMemoryCargoCredentials.length;
+  inMemoryCargoCredentials = inMemoryCargoCredentials.filter((c) => c.partnerId.toLowerCase() !== cleanId);
+  if (inMemoryCargoCredentials.length !== before) {
+    writeFileCargoCredentials(inMemoryCargoCredentials);
+    await setKvData('luukyone_cargo_credentials', inMemoryCargoCredentials);
+    return true;
+  }
+  return false;
 }

@@ -20,6 +20,10 @@ import {
   getFacebookDisplay,
   sanitizeExternalHttpUrl,
 } from '../utils/tripUtils';
+import {
+  LUUKYONE_FACEBOOK_PAGE_URL,
+  hasCargoPartnerSubscription,
+} from '../utils/partnerUtils';
 import { CountryFlagByName } from './CountrySelect';
 import { normalizeImageInputUrl } from '../utils/adUtils';
 import { PartnerLogoImg } from './PartnerLogoImg';
@@ -32,6 +36,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Crown,
   ExternalLink,
   Facebook,
   Globe,
@@ -39,6 +44,7 @@ import {
   Megaphone,
   MessageCircle,
   Package,
+  Pencil,
   Phone,
   PhoneCall,
   Pin,
@@ -70,9 +76,14 @@ const ANNOUNCEMENT_CATEGORY_LABEL: Record<string, string> = {
 };
 
 export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner }) => {
-  const { closePartnerDetail, saveCargoPartner } = useTrips();
+  const { closePartnerDetail, saveCargoPartner, openCargoOwnerEditor } = useTrips();
   const { t } = useLanguage();
-  const { isAdmin } = useAuth();
+  const { isAdmin, isCargo, cargoPartnerId } = useAuth();
+  const isPartnerOwner = Boolean(
+    isCargo && cargoPartnerId && cargoPartnerId.toLowerCase() === partner.id.toLowerCase()
+  );
+  const canEditLogo = isAdmin || isPartnerOwner;
+  const isPartnerSubscribed = hasCargoPartnerSubscription(partner);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isEditingLogo, setIsEditingLogo] = useState(false);
   const [newLogoInput, setNewLogoInput] = useState('');
@@ -162,11 +173,64 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
         </button>
       </div>
 
+      {isPartnerOwner && (
+        <div
+          data-testid="partner-owner-toolbar"
+          className="mb-6 p-4 rounded-2xl bg-sky-50/90 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                Cargo Service Account Signed In
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  isPartnerSubscribed
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                }`}
+              >
+                {isPartnerSubscribed && <Crown className="w-2.5 h-2.5" />}
+                <span>{isPartnerSubscribed ? 'Cargo Partner Active' : 'Free Plan'}</span>
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              {isPartnerSubscribed
+                ? 'You can update all business details as well as Freight Mode & Schedule.'
+                : 'You can update all business details except Freight Mode & Schedule. Contact our Facebook page for Cargo Partner subscription.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isPartnerSubscribed && (
+              <a
+                href={LUUKYONE_FACEBOOK_PAGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white text-xs font-bold transition-colors"
+              >
+                <Facebook className="w-3.5 h-3.5 fill-current" />
+                <span>Upgrade via Facebook</span>
+              </a>
+            )}
+            <button
+              type="button"
+              data-testid="partner-detail-edit-owner-btn"
+              onClick={() => openCargoOwnerEditor(partner)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit Cargo Info</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Company Hero Profile Card */}
       <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs mb-8">
         <div className="flex flex-col md:flex-row md:items-start gap-6">
           {/* Company Logo */}
-          {isAdmin ? (
+          {canEditLogo ? (
             <button
               type="button"
               onClick={() => {

@@ -30,7 +30,9 @@ export function isVerifiedAdminUser(
   serverAdminToken?: string | null
 ): boolean {
   if (!user) return false;
-  if (user.authProvider === 'demo') return false;
+  if (user.authProvider === 'demo' || user.authProvider === 'cargo_token' || user.role === 'cargo') {
+    return false;
+  }
 
   const userEmail = (user.email || '').trim().toLowerCase();
 
@@ -65,6 +67,24 @@ export function canManageTrip(
   if (!user || !trip) return false;
   if (Boolean(trip.userId && user.id === trip.userId)) return true;
   return isVerifiedAdminUser(user, options?.firebaseUser, options?.serverAdminToken);
+}
+
+/**
+ * Strictly verifies an authenticated Cargo Service account session bound to a specific partnerId.
+ */
+export function isVerifiedCargoUser(
+  user: User | null | undefined,
+  cargoToken?: string | null,
+  partnerId?: string | null
+): boolean {
+  if (!user) return false;
+  if (user.role !== 'cargo' || user.authProvider !== 'cargo_token') return false;
+  if (!user.cargoPartnerId || !user.cargoPartnerId.trim()) return false;
+  if (!cargoToken || !cargoToken.trim()) return false;
+  if (partnerId && user.cargoPartnerId.trim().toLowerCase() !== partnerId.trim().toLowerCase()) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -131,7 +151,7 @@ export interface ResolveProfileParams {
   createdAt: string;
   memberSince: string;
   existingData?: Record<string, any> | null;
-  authProvider?: 'google' | 'password' | 'demo' | 'admin_token';
+  authProvider?: 'google' | 'password' | 'demo' | 'admin_token' | 'cargo_token';
   isGoogleVerified?: boolean;
   isAdminVerified?: boolean;
 }
@@ -157,7 +177,7 @@ export function buildResolvedUserProfile({
   const normalizedEmail = cleanEmail.toLowerCase();
   const fallbackName = cleanEmail ? cleanEmail.split('@')[0] : 'Traveler';
   const data = existingData || {};
-  const resolvedProvider: 'google' | 'password' | 'demo' | 'admin_token' | undefined =
+  const resolvedProvider: 'google' | 'password' | 'demo' | 'admin_token' | 'cargo_token' | undefined =
     authProvider ||
     data.authProvider ||
     (isGoogleVerified || data.isGoogleVerified ? 'google' : undefined);

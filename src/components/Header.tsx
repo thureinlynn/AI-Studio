@@ -3,7 +3,7 @@ import { useTrips, type AppTab } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { normalizeAvatarUrl, handleAvatarImageError } from '../utils/userUtils';
-import { Plus, ShieldAlert, User, Calculator } from 'lucide-react';
+import { Plus, ShieldAlert, User, Calculator, Pencil } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useTheme } from '../context/ThemeContext';
 
@@ -11,8 +11,8 @@ const LIGHT_LOGO_SRC = '/assets/aistudio/1793174899099_3f8af047.png';
 const DARK_LOGO_SRC = '/assets/aistudio/Gemini_Generated_Image_7rcasw7rcasw7rca_f11ea2e8.png';
 
 export const Header: React.FC = () => {
-  const { openPostModal, openAuthModal, openSafetyModal, openCalculatorModal, activeTab, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
-  const { user, isAuthenticated, isAdmin } = useAuth();
+  const { openPostModal, openAuthModal, openSafetyModal, openCalculatorModal, openCargoOwnerEditor, activeTab, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
+  const { user, isAuthenticated, isAdmin, isCargo } = useAuth();
   const { t } = useLanguage();
   const { isDark } = useTheme();
   const logoSrc = isDark ? DARK_LOGO_SRC : LIGHT_LOGO_SRC;
@@ -89,14 +89,23 @@ export const Header: React.FC = () => {
             {t('navCargo')}
           </button>
           {isAuthenticated && (
-            <button
-              onClick={() => handleNavClick('my_trips')}
-              className={`transition-colors whitespace-nowrap cursor-pointer hover:text-slate-900 dark:hover:text-white py-1 ${
-                activeTab === 'my_trips' ? 'text-slate-950 dark:text-white font-semibold border-b-2 border-blue-600' : ''
-              }`}
-            >
-              {t('navMyPosts')}
-            </button>
+            isCargo ? (
+              <button
+                onClick={() => openCargoOwnerEditor()}
+                className="transition-colors whitespace-nowrap cursor-pointer hover:text-slate-900 dark:hover:text-white py-1"
+              >
+                My Cargo
+              </button>
+            ) : (
+              <button
+                onClick={() => handleNavClick('my_trips')}
+                className={`transition-colors whitespace-nowrap cursor-pointer hover:text-slate-900 dark:hover:text-white py-1 ${
+                  activeTab === 'my_trips' ? 'text-slate-950 dark:text-white font-semibold border-b-2 border-blue-600' : ''
+                }`}
+              >
+                {t('navMyPosts')}
+              </button>
+            )
           )}
           <button
             onClick={() => handleNavClick('settings')}
@@ -132,11 +141,16 @@ export const Header: React.FC = () => {
                   Admin
                 </span>
               )}
+              {isCargo && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300">
+                  Cargo
+                </span>
+              )}
             </span>
           </button>
         </nav>
 
-        {/* Zone 3: Actions - Install App + Calculator + Prominent Post Button */}
+        {/* Zone 3: Actions - Install App + Calculator + Prominent Post / Edit Cargo Button */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <PWAInstallButton variant="header" />
 
@@ -151,14 +165,25 @@ export const Header: React.FC = () => {
             <span className="hidden sm:inline">Calculator</span>
           </button>
 
-          {/* Elevated Post Button */}
-          <button
-            onClick={openPostModal}
-            className="flex items-center gap-1.5 px-3.5 sm:px-4.5 py-2 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 active:scale-95 rounded-xl transition-all shadow-md shadow-blue-600/25 hover:shadow-lg hover:shadow-blue-600/35 border border-blue-400/30 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>{t('navPost')}</span>
-          </button>
+          {isCargo ? (
+            <button
+              type="button"
+              data-testid="header-edit-cargo-btn"
+              onClick={() => openCargoOwnerEditor()}
+              className="flex items-center gap-1.5 px-3.5 sm:px-4.5 py-2 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-sky-600 via-blue-600 to-sky-700 hover:from-sky-700 hover:to-blue-800 active:scale-95 rounded-xl transition-all shadow-md shadow-sky-600/25 border border-sky-400/30 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit Cargo</span>
+            </button>
+          ) : (
+            <button
+              onClick={openPostModal}
+              className="flex items-center gap-1.5 px-3.5 sm:px-4.5 py-2 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 active:scale-95 rounded-xl transition-all shadow-md shadow-blue-600/25 hover:shadow-lg hover:shadow-blue-600/35 border border-blue-400/30 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>{t('navPost')}</span>
+            </button>
+          )}
         </div>
       </div>
     </header>

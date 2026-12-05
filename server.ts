@@ -25,6 +25,10 @@ import {
   savePartner,
   updatePartnerById,
   deletePartnerById,
+  getAllCargoCredentials,
+  findCargoCredentialByEmail,
+  findCargoCredentialByPartnerId,
+  upsertCargoCredential,
 } from './server/storage.ts';
 import {
   EXCLUSIVE_ADMIN_EMAIL,
@@ -36,6 +40,9 @@ import {
   sanitizeAdminUserUpdate,
   sanitizeUserForClient,
   sanitizeCargoPartnerInput,
+  sanitizeCargoPartnerForPublic,
+  sanitizeCargoPartnerOwnerUpdate,
+  sanitizeCargoRegistrationInput,
   isValidPartnerId,
   sanitizeText,
   sanitizeHttpUrl,
@@ -47,7 +54,12 @@ import {
   checkRateLimit,
   findServerDuplicateActiveTrip,
 } from './server/security.ts';
-import { hashAdminPassword, verifyAdminPassword, issueAdminSessionToken } from './server/adminAuth.ts';
+import {
+  hashAdminPassword,
+  verifyAdminPassword,
+  issueAdminSessionToken,
+  issueCargoSessionToken,
+} from './server/adminAuth.ts';
 import { generateSitemapXml, SITE_URL } from './src/utils/seoUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -309,6 +321,9 @@ async function startServer() {
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
       }
+      if (authUser.isCargoSession) {
+        return res.status(403).json({ error: 'Cargo service accounts manage Cargo Service profiles, not personal traveler trips' });
+      }
 
       const { isAdmin } = await resolveCallerAdmin(authUser);
       const { trip, error } = sanitizeTripInput(req.body, authUser);
@@ -496,6 +511,9 @@ async function startServer() {
       const authUser = await verifyRequestAuth(req.headers.authorization);
       if (!authUser) {
         return res.status(401).json({ error: 'Authentication required' });
+      }
+      if (authUser.isCargoSession) {
+        return res.status(403).json({ error: 'Cargo service accounts manage Cargo Service profiles via /api/cargo/me' });
       }
 
       const existing = await findUserById(authUser.uid);
@@ -783,17 +801,366 @@ async function startServer() {
   app.patch('/api/admin/users/:id', handleAdminPatchUser);
   app.patch('/api/admin/users', handleAdminPatchUser);
 
-  // API Routes: Cargo Partners (Public read, Admin-only write/edit/delete)
+  // API Routes: Cargo Services (Public read, Admin OR Owner write with Cargo Partner subscription gating)
+  const buildCargoUserPayload = (partner: NonNullable<Awaited<ReturnType<typeof getPartnerById>>>, email: string) => ({
+    id: `cargo-${partner.id}`,
+    name: partner.shortName || partner.name,
+    email,
+    avatarUrl: partner.logoUrl || '/ads/khint-power-logo.jpg',
+    bio: partner.tagline || partner.description,
+    isVerified: partner.subscriptionTier === 'cargo_partner',
+    authProvider: 'cargo_token' as const,
+    role: 'cargo' as const,
+    cargoPartnerId: partner.id,
+    contacts: {
+      whatsapp: partner.contacts?.whatsapp?.[0]?.value || '',
+      viber: partner.contacts?.viber?.[0]?.value || '',
+      facebook: partner.contacts?.facebook?.[0]?.url || '',
+      phone: partner.contacts?.phones?.[0]?.number || '',
+      preferred: 'whatsapp' as const,
+    },
+    createdAt: partner.createdAt || new Date().toISOString(),
+    memberSince: (partner.createdAt || new Date().toISOString()).slice(0, 10),
+  });
+
   app.get('/api/partners', async (req, res) => {
     if (!checkRateLimit(req, 'partners-read', 120)) {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
       const partners = await getAllPartners();
-      return res.json(partners);
+      return res.json(partners.map(sanitizeCargoPartnerForPublic));
     } catch (err) {
-      console.error('Error fetching cargo partners:', err);
-      return res.status(500).json({ error: 'Failed to fetch cargo partners' });
+      console.error('Error fetching cargo services:', err);
+      return res.status(500).json({ error: 'Failed to fetch cargo services' });
+    }
+  });
+
+  // Cargo Service Email/Password Registration (no social login)
+  app.post('/api/cargo/register', async (req, res) => {
+    if (!checkRateLimit(req, 'cargo-register', 15)) {
+      return res.status(429).json({ error: 'Too many registration attempts. Please try again later.' });
+    }
+    try {
+      const { email, password, partner, error } = sanitizeCargoRegistrationInput(req.body);
+      if (error || !email || !password || !partner) {
+        return res.status(400).json({ error: error || 'Invalid registration payload' });
+      }
+
+      const existingCred = await findCargoCredentialByEmail(email);
+      if (existingCred) {
+        return res.status(409).json({ error: 'An account with this email already exists. Please sign in instead.' });
+      }
+
+      const allPartners = await getAllPartners();
+      const existingIds = new Set(allPartners.filter((p) => !p.isDeleted).map((p) => p.id.toLowerCase()));
+      if (existingIds.has(partner.id.toLowerCase())) {
+        let suffix = 2;
+        const base = partner.id.slice(0, 54);
+        while (existingIds.has(`${base}-${suffix}`)) {
+          suffix += 1;
+        }
+        partner.id = `${base}-${suffix}`;
+      }
+
+      const savedPartner = await savePartner({
+        ...partner,
+        subscriptionTier: 'free',
+        freightModes: [],
+        isDeleted: false,
+      });
+
+      const credResult = await upsertCargoCredential({
+        partnerId: savedPartner.id,
+        email,
+        passwordHash: hashAdminPassword(password),
+      });
+      if (credResult.error || !credResult.credential) {
+        return res.status(credResult.status || 400).json({ error: credResult.error || 'Failed to save credentials' });
+      }
+
+      const user = buildCargoUserPayload(savedPartner, email);
+      const token = issueCargoSessionToken({
+        uid: user.id,
+        email,
+        name: user.name,
+        cargoPartnerId: savedPartner.id,
+      });
+
+      return res.status(201).json({
+        token,
+        user,
+        partner: { ...sanitizeCargoPartnerForPublic(savedPartner), accountEmail: email },
+      });
+    } catch (err) {
+      console.error('Error registering cargo service:', err);
+      return res.status(500).json({ error: 'Failed to create cargo service account' });
+    }
+  });
+
+  // Cargo Service Email/Password Login (no social login)
+  app.post('/api/cargo/login', async (req, res) => {
+    if (!checkRateLimit(req, 'cargo-login', 20)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    }
+    try {
+      const email = sanitizeText(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email and password are required' });
+      }
+
+      const cred = await findCargoCredentialByEmail(email);
+      if (!cred || !verifyAdminPassword(password, cred.passwordHash)) {
+        return res.status(401).json({ error: 'Invalid cargo service email or password' });
+      }
+
+      const partner = await getPartnerById(cred.partnerId);
+      if (!partner || partner.isDeleted) {
+        return res.status(404).json({ error: 'Cargo service profile not found or inactive' });
+      }
+
+      const user = buildCargoUserPayload(partner, cred.email);
+      const token = issueCargoSessionToken({
+        uid: user.id,
+        email: cred.email,
+        name: user.name,
+        cargoPartnerId: partner.id,
+      });
+
+      return res.json({
+        token,
+        user,
+        partner: { ...sanitizeCargoPartnerForPublic(partner), accountEmail: cred.email },
+      });
+    } catch (err) {
+      console.error('Error signing into cargo service:', err);
+      return res.status(500).json({ error: 'Failed to sign in' });
+    }
+  });
+
+  // Authenticated Cargo Service self-profile fetch & update
+  app.get('/api/cargo/me', async (req, res) => {
+    if (!checkRateLimit(req, 'cargo-read', 60)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser || !authUser.isCargoSession || !authUser.cargoPartnerId) {
+        return res.status(401).json({ error: 'Cargo service authentication required' });
+      }
+      const partner = await getPartnerById(authUser.cargoPartnerId);
+      if (!partner || partner.isDeleted) {
+        return res.status(404).json({ error: 'Cargo service profile not found' });
+      }
+      const cred = await findCargoCredentialByPartnerId(partner.id);
+      const accountEmail = cred?.email || authUser.email || '';
+      return res.json({
+        user: buildCargoUserPayload(partner, accountEmail),
+        partner: { ...sanitizeCargoPartnerForPublic(partner), accountEmail },
+      });
+    } catch (err) {
+      console.error('Error loading cargo profile:', err);
+      return res.status(500).json({ error: 'Failed to load cargo service profile' });
+    }
+  });
+
+  const handlePatchCargoMe = async (req: any, res: any) => {
+    if (!checkRateLimit(req, 'cargo-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser || !authUser.isCargoSession || !authUser.cargoPartnerId) {
+        return res.status(401).json({ error: 'Cargo service authentication required' });
+      }
+      const existing = await getPartnerById(authUser.cargoPartnerId);
+      if (!existing || existing.isDeleted) {
+        return res.status(404).json({ error: 'Cargo service profile not found' });
+      }
+
+      const { partner, error, statusCode } = sanitizeCargoPartnerOwnerUpdate(existing, req.body);
+      if (error || !partner) {
+        return res.status(statusCode || 400).json({ error: error || 'Invalid cargo service update payload' });
+      }
+
+      const saved = await updatePartnerById(existing.id, partner);
+      if (!saved) {
+        return res.status(404).json({ error: 'Cargo service profile not found' });
+      }
+
+      const cred = await findCargoCredentialByPartnerId(saved.id);
+      const accountEmail = cred?.email || authUser.email || '';
+      return res.json({
+        user: buildCargoUserPayload(saved, accountEmail),
+        partner: { ...sanitizeCargoPartnerForPublic(saved), accountEmail },
+      });
+    } catch (err) {
+      console.error('Error updating own cargo service:', err);
+      return res.status(500).json({ error: 'Failed to update cargo service profile' });
+    }
+  };
+
+  app.patch('/api/cargo/me', handlePatchCargoMe);
+  app.put('/api/cargo/me', handlePatchCargoMe);
+
+  app.post('/api/cargo/change-password', async (req, res) => {
+    if (!checkRateLimit(req, 'cargo-write', 15)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser || !authUser.isCargoSession || !authUser.cargoPartnerId) {
+        return res.status(401).json({ error: 'Cargo service authentication required' });
+      }
+
+      const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({ error: 'Current password and new password are required' });
+      }
+      if (newPassword.length < 8 || newPassword.length > 128) {
+        return res.status(400).json({ error: 'New password must be between 8 and 128 characters' });
+      }
+
+      const cred = await findCargoCredentialByPartnerId(authUser.cargoPartnerId);
+      if (!cred || !verifyAdminPassword(currentPassword, cred.passwordHash)) {
+        return res.status(401).json({ error: 'Incorrect current password' });
+      }
+
+      const result = await upsertCargoCredential({
+        partnerId: cred.partnerId,
+        email: cred.email,
+        passwordHash: hashAdminPassword(newPassword),
+      });
+      if (result.error) {
+        return res.status(result.status || 400).json({ error: result.error });
+      }
+      return res.json({ success: true });
+    } catch (err) {
+      console.error('Error updating cargo password:', err);
+      return res.status(500).json({ error: 'Failed to update password' });
+    }
+  });
+
+  // Admin: View Cargo Credential Summaries & Manage Each Cargo Service Login / Subscription
+  app.get('/api/admin/cargo-credentials', async (req, res) => {
+    if (!checkRateLimit(req, 'admin-read', 60)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const creds = await getAllCargoCredentials();
+      return res.json(
+        creds.map((c) => ({
+          partnerId: c.partnerId,
+          email: c.email,
+          hasPassword: Boolean(c.passwordHash),
+          updatedAt: c.updatedAt,
+        }))
+      );
+    } catch (err) {
+      console.error('Error listing cargo credentials:', err);
+      return res.status(500).json({ error: 'Failed to fetch cargo credentials' });
+    }
+  });
+
+  app.put('/api/admin/partners/:id/credentials', async (req, res) => {
+    if (!checkRateLimit(req, 'admin-write', 30)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
+      }
+
+      const id = String(req.params.id || '').trim().toLowerCase();
+      if (!isValidPartnerId(id)) {
+        return res.status(400).json({ error: 'Valid cargo service ID is required' });
+      }
+
+      const partner = await getPartnerById(id);
+      if (!partner || partner.isDeleted) {
+        return res.status(404).json({ error: 'Cargo service not found' });
+      }
+
+      const rawEmail = req.body?.email !== undefined ? sanitizeText(req.body.email, 160).toLowerCase() : '';
+      const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+      const existingCred = await findCargoCredentialByPartnerId(id);
+
+      let updatedPartner = partner;
+      if (req.body?.subscriptionTier === 'cargo_partner' || req.body?.subscriptionTier === 'free') {
+        const nextTier = req.body.subscriptionTier;
+        if (partner.subscriptionTier !== nextTier) {
+          updatedPartner =
+            (await updatePartnerById(id, {
+              ...partner,
+              subscriptionTier: nextTier,
+              updatedAt: new Date().toISOString(),
+            })) || partner;
+        }
+      }
+
+      let credentialSummary = existingCred
+        ? {
+            partnerId: existingCred.partnerId,
+            email: existingCred.email,
+            hasPassword: Boolean(existingCred.passwordHash),
+            updatedAt: existingCred.updatedAt,
+          }
+        : null;
+
+      if (rawEmail || rawPassword || existingCred) {
+        const targetEmail = rawEmail || existingCred?.email || '';
+        if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(targetEmail)) {
+          return res.status(400).json({ error: 'Valid login email address is required' });
+        }
+        if (targetEmail === EXCLUSIVE_ADMIN_EMAIL) {
+          return res.status(400).json({ error: 'Admin email cannot be assigned to a Cargo Service login' });
+        }
+        if (rawPassword && (rawPassword.length < 8 || rawPassword.length > 128)) {
+          return res.status(400).json({ error: 'Password must be between 8 and 128 characters' });
+        }
+        if (!rawPassword && !existingCred?.passwordHash) {
+          return res.status(400).json({ error: 'Password (min 8 characters) is required when creating new login credentials' });
+        }
+
+        const credRes = await upsertCargoCredential({
+          partnerId: id,
+          email: targetEmail,
+          ...(rawPassword ? { passwordHash: hashAdminPassword(rawPassword) } : {}),
+        });
+        if (credRes.error || !credRes.credential) {
+          return res.status(credRes.status || 400).json({ error: credRes.error || 'Failed to save cargo credentials' });
+        }
+        credentialSummary = {
+          partnerId: credRes.credential.partnerId,
+          email: credRes.credential.email,
+          hasPassword: Boolean(credRes.credential.passwordHash),
+          updatedAt: credRes.credential.updatedAt,
+        };
+      }
+
+      return res.json({
+        credentialSummary,
+        partner: sanitizeCargoPartnerForPublic(updatedPartner),
+      });
+    } catch (err) {
+      console.error('Error saving admin cargo credentials:', err);
+      return res.status(500).json({ error: 'Failed to save cargo login credentials' });
     }
   });
 
@@ -813,7 +1180,7 @@ async function startServer() {
 
       const { partner, error } = sanitizeCargoPartnerInput(req.body);
       if (error || !partner) {
-        return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
+        return res.status(400).json({ error: error || 'Invalid cargo service payload' });
       }
 
       const explicitIdProvided = typeof req.body?.id === 'string' && req.body.id.trim().length > 0;
@@ -821,7 +1188,7 @@ async function startServer() {
       const existing = allPartners.find((p) => p.id.toLowerCase() === partner.id.toLowerCase()) || null;
       if (existing && !existing.isDeleted) {
         if (explicitIdProvided) {
-          return res.status(409).json({ error: `A cargo partner with ID "${partner.id}" already exists` });
+          return res.status(409).json({ error: `A cargo service with ID "${partner.id}" already exists` });
         }
         const existingIds = new Set(allPartners.filter((p) => !p.isDeleted).map((p) => p.id.toLowerCase()));
         let suffix = 2;
@@ -832,11 +1199,33 @@ async function startServer() {
         partner.id = `${base}-${suffix}`;
       }
 
+      const accountEmail = req.body?.accountEmail ? sanitizeText(req.body.accountEmail, 160).toLowerCase() : '';
+      const accountPassword = typeof req.body?.accountPassword === 'string' ? req.body.accountPassword : '';
+      if (accountEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(accountEmail) || accountEmail === EXCLUSIVE_ADMIN_EMAIL) {
+          return res.status(400).json({ error: 'Valid non-admin cargo login email is required' });
+        }
+        if (!accountPassword || accountPassword.length < 8 || accountPassword.length > 128) {
+          return res.status(400).json({ error: 'Cargo login password must be between 8 and 128 characters' });
+        }
+        const dup = await findCargoCredentialByEmail(accountEmail);
+        if (dup) {
+          return res.status(409).json({ error: 'That login email is already assigned to another Cargo Service' });
+        }
+      }
+
       const saved = await savePartner(partner);
-      return res.status(201).json(saved);
+      if (accountEmail && accountPassword) {
+        await upsertCargoCredential({
+          partnerId: saved.id,
+          email: accountEmail,
+          passwordHash: hashAdminPassword(accountPassword),
+        });
+      }
+      return res.status(201).json(sanitizeCargoPartnerForPublic(saved));
     } catch (err) {
-      console.error('Error creating cargo partner:', err);
-      return res.status(500).json({ error: 'Failed to create cargo partner' });
+      console.error('Error creating cargo service:', err);
+      return res.status(500).json({ error: 'Failed to create cargo service' });
     }
   });
 
@@ -850,29 +1239,43 @@ async function startServer() {
         return res.status(401).json({ error: 'Authentication required' });
       }
       const { isAdmin } = await resolveCallerAdmin(authUser);
-      if (!isAdmin) {
-        return res.status(403).json({ error: 'Forbidden: admin privileges required' });
-      }
-
       const id = String(req.params.id || req.query.id || req.body?.id || '').trim().toLowerCase();
       if (!isValidPartnerId(id)) {
-        return res.status(400).json({ error: 'Valid partner ID is required' });
+        return res.status(400).json({ error: 'Valid cargo service ID is required' });
+      }
+
+      const isCargoOwner = Boolean(authUser.isCargoSession && authUser.cargoPartnerId === id);
+      if (!isAdmin && !isCargoOwner) {
+        return res.status(403).json({ error: 'Forbidden: you do not have permission to edit this cargo service' });
       }
 
       const existing = await getPartnerById(id);
+
+      if (!isAdmin && isCargoOwner) {
+        if (!existing || existing.isDeleted) {
+          return res.status(404).json({ error: 'Cargo service not found' });
+        }
+        const ownerRes = sanitizeCargoPartnerOwnerUpdate(existing, req.body);
+        if (ownerRes.error || !ownerRes.partner) {
+          return res.status(ownerRes.statusCode || 400).json({ error: ownerRes.error || 'Invalid cargo service payload' });
+        }
+        const saved = await updatePartnerById(id, ownerRes.partner);
+        return res.json(sanitizeCargoPartnerForPublic(saved!));
+      }
+
       const { partner, error } = sanitizeCargoPartnerInput(
         { ...(req.body || {}), id },
         existing
       );
       if (error || !partner) {
-        return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
+        return res.status(400).json({ error: error || 'Invalid cargo service payload' });
       }
 
       const saved = await updatePartnerById(id, partner);
-      return res.json(saved);
+      return res.json(sanitizeCargoPartnerForPublic(saved!));
     } catch (err) {
-      console.error('Error updating cargo partner:', err);
-      return res.status(500).json({ error: 'Failed to update cargo partner' });
+      console.error('Error updating cargo service:', err);
+      return res.status(500).json({ error: 'Failed to update cargo service' });
     }
   };
 
@@ -897,17 +1300,17 @@ async function startServer() {
 
       const id = String(req.params.id || req.query.id || req.body?.id || '').trim().toLowerCase();
       if (!isValidPartnerId(id)) {
-        return res.status(400).json({ error: 'Valid partner ID is required' });
+        return res.status(400).json({ error: 'Valid cargo service ID is required' });
       }
 
       const deleted = await deletePartnerById(id);
       if (!deleted) {
-        return res.status(404).json({ error: 'Cargo partner not found' });
+        return res.status(404).json({ error: 'Cargo service not found' });
       }
       return res.json({ success: true, id });
     } catch (err) {
-      console.error('Error deleting cargo partner:', err);
-      return res.status(500).json({ error: 'Failed to delete cargo partner' });
+      console.error('Error deleting cargo service:', err);
+      return res.status(500).json({ error: 'Failed to delete cargo service' });
     }
   };
 

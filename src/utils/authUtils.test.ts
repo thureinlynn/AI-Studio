@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isVerifiedAdminUser,
+  isVerifiedCargoUser,
   canManageTrip,
   buildResolvedUserProfile,
 } from './authUtils';
@@ -147,3 +148,31 @@ test('buildResolvedUserProfile strictly reserves admin role for luukyone.app@gma
   });
   assert.equal(otherGoogleUser.role, 'user');
 });
+
+test('isVerifiedCargoUser verifies scoped Cargo Service sessions and isVerifiedAdminUser rejects cargo tokens', () => {
+  const cargoUser: User = {
+    ...baseUser,
+    id: 'cargo:khint-power',
+    email: 'ops@khintpower.com',
+    role: 'cargo',
+    authProvider: 'cargo_token',
+    cargoPartnerId: 'khint-power',
+  };
+
+  assert.equal(isVerifiedCargoUser(cargoUser, 'cargo.hmac.token', 'khint-power'), true);
+  assert.equal(isVerifiedCargoUser(cargoUser, 'cargo.hmac.token', 'KHINT-POWER'), true);
+  assert.equal(isVerifiedCargoUser(cargoUser, 'cargo.hmac.token', 'other-service'), false);
+  assert.equal(isVerifiedCargoUser(cargoUser, '', 'khint-power'), false);
+  assert.equal(isVerifiedCargoUser(baseUser, 'cargo.hmac.token', 'khint-power'), false);
+
+  // Even if someone spoofs exclusive admin email on a cargo session, isVerifiedAdminUser returns false
+  assert.equal(
+    isVerifiedAdminUser(
+      { ...cargoUser, email: 'luukyone.app@gmail.com' },
+      null,
+      'some-token'
+    ),
+    false
+  );
+});
+

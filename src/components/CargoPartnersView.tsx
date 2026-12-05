@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTrips } from '../context/TripContext';
+import { useAuth } from '../context/AuthContext';
 import {
   findDidYouMeanPartnerSuggestion,
   getCargoPartnerSearchSuggestions,
   loadRecentPartnerSearches,
+  paginateCargoItems,
   removeRecentPartnerSearch,
   saveRecentPartnerSearch,
   searchCargoPartnersDirectory,
@@ -12,11 +14,13 @@ import {
 import { PartnerLogoImg } from './PartnerLogoImg';
 import { CountryFlagByName } from './CountrySelect';
 import {
+  ChevronLeft,
   ChevronRight,
   Clock,
   Globe2,
   Loader2,
   MapPin,
+  Pencil,
   Search,
   Sparkles,
   Truck,
@@ -33,7 +37,8 @@ type PartnerPopoverOption =
   | { kind: 'recent'; query: string };
 
 export const CargoPartnersView: React.FC = () => {
-  const { cargoPartners, openPartnerDetail } = useTrips();
+  const { cargoPartners, openPartnerDetail, openCargoOwnerEditor } = useTrips();
+  const { isCargo, cargoPartnerId } = useAuth();
   const [inputQuery, setInputQuery] = useState('');
   const [committedQuery, setCommittedQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
@@ -42,10 +47,12 @@ export const CargoPartnersView: React.FC = () => {
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
     loadRecentPartnerSearches()
   );
+  const [currentPage, setCurrentPage] = useState(1);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -74,6 +81,27 @@ export const CargoPartnersView: React.FC = () => {
   const searchResults = useMemo(() => {
     return searchCargoPartnersDirectory(sortedPartners, committedQuery);
   }, [sortedPartners, committedQuery]);
+
+  const pagination = useMemo(() => {
+    return paginateCargoItems(searchResults, currentPage);
+  }, [searchResults, currentPage]);
+
+  useEffect(() => {
+    if (currentPage !== pagination.currentPage) {
+      setCurrentPage(pagination.currentPage);
+    }
+  }, [currentPage, pagination.currentPage]);
+
+  const goToPage = useCallback((targetPage: number) => {
+    setCurrentPage(targetPage);
+    if (typeof window !== 'undefined') {
+      if (sectionRef.current && typeof sectionRef.current.scrollIntoView === 'function') {
+        sectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  }, []);
 
   const suggestions = useMemo(() => {
     return getCargoPartnerSearchSuggestions(sortedPartners, inputQuery, recentSearches);
@@ -119,6 +147,7 @@ export const CargoPartnersView: React.FC = () => {
         setHighlightedIndex(-1);
       }
       setCommittedQuery(nextQuery);
+      setCurrentPage(1);
       setIsSearching(false);
     },
     []
@@ -213,7 +242,7 @@ export const CargoPartnersView: React.FC = () => {
       suggestions.recentSearches.length > 0);
 
   return (
-    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+    <section ref={sectionRef} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Page Header & Filter */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-start gap-3.5">
@@ -234,6 +263,9 @@ export const CargoPartnersView: React.FC = () => {
                   : searchResults.length === 1
                     ? 'service · A–Z'
                     : 'services · A–Z'}
+                {pagination.totalPages > 1
+                  ? ` · Page ${pagination.currentPage} of ${pagination.totalPages}`
+                  : ''}
               </span>
               {isSearching && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 animate-pulse">
@@ -248,9 +280,21 @@ export const CargoPartnersView: React.FC = () => {
           </div>
         </div>
 
-        {/* Search Input & Smart Engine Popover */}
-        <div ref={searchBoxRef} className="relative w-full md:w-96 shrink-0">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+        {/* Search Input & Owner Quick Action */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full md:w-auto shrink-0">
+          {isCargo && cargoPartnerId && (
+            <button
+              type="button"
+              data-testid="cargo-directory-manage-my-service-btn"
+              onClick={() => openCargoOwnerEditor()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Manage My Cargo Service</span>
+            </button>
+          )}
+          <div ref={searchBoxRef} className="relative w-full md:w-96 shrink-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
           <input
             ref={inputRef}
             type="text"
@@ -509,6 +553,7 @@ export const CargoPartnersView: React.FC = () => {
               )}
             </div>
           )}
+          </div>
         </div>
       </div>
 
@@ -554,13 +599,14 @@ export const CargoPartnersView: React.FC = () => {
           )}
         </div>
       ) : (
-        <div
-          data-testid="cargo-partners-directory-grid"
-          className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 transition-opacity duration-150 ${
-            isSearching ? 'opacity-65' : 'opacity-100'
-          }`}
-        >
-          {searchResults.map(({ partner, matchedReasons }) => {
+        <>
+          <div
+            data-testid="cargo-partners-directory-grid"
+            className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 transition-opacity duration-150 ${
+              isSearching ? 'opacity-65' : 'opacity-100'
+            }`}
+          >
+            {pagination.items.map(({ partner, matchedReasons }) => {
             const initials = partner.name
               .split(/\s+/)
               .filter(Boolean)
@@ -688,7 +734,80 @@ export const CargoPartnersView: React.FC = () => {
               </button>
             );
           })}
-        </div>
+          </div>
+
+          {pagination.totalPages > 1 && (
+            <nav
+              aria-label="Cargo services pagination"
+              data-testid="cargo-pagination-controls"
+              className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
+            >
+              <span
+                data-testid="cargo-pagination-summary"
+                className="text-xs text-slate-500 dark:text-slate-400 tabular-nums"
+              >
+                Showing {pagination.startIndex + 1}–{pagination.endIndex} of {pagination.totalItems}{' '}
+                cargo services
+              </span>
+
+              <div className="flex items-center gap-1.5 flex-wrap justify-center">
+                <button
+                  type="button"
+                  data-testid="cargo-pagination-prev"
+                  aria-label="Previous page"
+                  onClick={() => goToPage(Math.max(1, pagination.currentPage - 1))}
+                  disabled={pagination.currentPage === 1}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer font-semibold text-xs"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Prev</span>
+                </button>
+
+                <div className="flex items-center gap-1">
+                  {pagination.pageNumbers.map((token, idx) =>
+                    token === 'ellipsis' ? (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        aria-hidden="true"
+                        className="px-1.5 text-slate-400 dark:text-slate-500 select-none"
+                      >
+                        ...
+                      </span>
+                    ) : (
+                      <button
+                        key={token}
+                        type="button"
+                        data-testid={`cargo-pagination-page-${token}`}
+                        aria-label={`Page ${token}`}
+                        aria-current={pagination.currentPage === token ? 'page' : undefined}
+                        onClick={() => goToPage(token)}
+                        className={`w-8 h-8 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center tabular-nums ${
+                          pagination.currentPage === token
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        {token}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="cargo-pagination-next"
+                  aria-label="Next page"
+                  onClick={() => goToPage(Math.min(pagination.totalPages, pagination.currentPage + 1))}
+                  disabled={pagination.currentPage === pagination.totalPages}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer font-semibold text-xs"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </nav>
+          )}
+        </>
       )}
     </section>
   );

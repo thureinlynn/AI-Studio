@@ -13,6 +13,7 @@ export interface User {
   createdAt?: string;
   memberSince?: string;
   isGoogleVerified?: boolean;
-  authProvider?: 'google' | 'password' | 'demo' | 'admin_token';
-  role?: 'user' | 'admin';
+  authProvider?: 'google' | 'password' | 'demo' | 'admin_token' | 'cargo_token';
+  role?: 'user' | 'admin' | 'cargo';
+  cargoPartnerId?: string;
 }

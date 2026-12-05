@@ -44,7 +44,7 @@ export const SettingsView: React.FC = () => {
     closePartnerDetail,
   } = useTrips();
   const { isInstallable, isInstalled, isIOS } = usePWAInstall();
-  const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar, deleteAccount, isAdmin } = useAuth();
+  const { user, isAuthenticated, firebaseUser, updatePassword, updateUserAvatar, deleteAccount, isAdmin, isCargo } = useAuth();
   const isGoogleUser =
     user?.authProvider === 'google' ||
     user?.isGoogleVerified ||
@@ -88,8 +88,13 @@ export const SettingsView: React.FC = () => {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters long.');
+    const minPasswordLen = isCargo ? 8 : 6;
+    if (newPassword.length < minPasswordLen) {
+      setPasswordError(
+        isCargo
+          ? 'New password must be at least 8 characters long for Cargo Service accounts.'
+          : 'New password must be at least 6 characters long.'
+      );
       return;
     }
 
@@ -681,8 +686,8 @@ export const SettingsView: React.FC = () => {
         )}
       </section>
 
-      {/* Delete Account Section (Authenticated Users) */}
-      {isAuthenticated && user && (
+      {/* Delete Account Section (Traveler Authenticated Users Only) */}
+      {isAuthenticated && user && !isCargo && !isAdmin && (
         <section className="bg-rose-50/60 dark:bg-rose-950/20 rounded-3xl p-6 border border-rose-200/80 dark:border-rose-900/50 shadow-xs space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3">

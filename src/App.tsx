@@ -83,6 +83,11 @@ const CargoPartnersView = lazyWithRetry(
     })),
   { recoveryTab: 'cargo' }
 );
+const CargoPartnerEditorModal = lazyWithRetry(() =>
+  import('./components/CargoPartnerEditorModal').then((m) => ({
+    default: m.CargoPartnerEditorModal,
+  }))
+);
 
 const ViewLoader: React.FC = () => (
   <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center">
@@ -97,6 +102,7 @@ const AppContent: React.FC = () => {
     selectedPartner,
     selectedPartnerId,
     editingTrip,
+    editingOwnerPartner,
     isLoadingTrips,
     isPostModalOpen,
     isAuthModalOpen,
@@ -107,6 +113,8 @@ const AppContent: React.FC = () => {
     closeTripDetail,
     closePartnerDetail,
     closeEditTripModal,
+    closeCargoOwnerEditor,
+    saveCargoPartner,
     closeCalculatorModal,
     activeTab,
     setActiveTab,
@@ -287,11 +295,21 @@ const AppContent: React.FC = () => {
       {/* Modals & Dialogs (lazy-loaded & mounted only when open) */}
       <ViewErrorBoundary
         compact
-        resetKey={`${isPostModalOpen}-${Boolean(editingTrip)}-${isAuthModalOpen}-${isSafetyModalOpen}-${Boolean(publicProfileTraveler)}-${Boolean(confirmDialog)}-${isCalculatorModalOpen}`}
+        resetKey={`${isPostModalOpen}-${Boolean(editingTrip)}-${Boolean(editingOwnerPartner)}-${isAuthModalOpen}-${isSafetyModalOpen}-${Boolean(publicProfileTraveler)}-${Boolean(confirmDialog)}-${isCalculatorModalOpen}`}
       >
         <Suspense fallback={null}>
           {isPostModalOpen && <PostTripModal />}
           {Boolean(editingTrip) && <EditTripModal trip={editingTrip!} onClose={closeEditTripModal} />}
+          {Boolean(editingOwnerPartner) && (
+            <CargoPartnerEditorModal
+              mode="cargo_owner"
+              partner={editingOwnerPartner}
+              onClose={closeCargoOwnerEditor}
+              onSave={async (data) => {
+                await saveCargoPartner(data, false);
+              }}
+            />
+          )}
           {isAuthModalOpen && <AuthModal />}
           {isSafetyModalOpen && <SafetyModal />}
           {Boolean(publicProfileTraveler) && <PublicProfileModal />}

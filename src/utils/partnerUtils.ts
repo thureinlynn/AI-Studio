@@ -1628,5 +1628,95 @@ export function applySanitizedDialPaste(
   };
 }
 
+const DEFAULT_LUUKYONE_FACEBOOK_URL = 'https://www.facebook.com/luukyone';
 
+export function getLuuKyoneFacebookPageUrl(): string {
+  try {
+    const envUrl =
+      typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_LUUKYONE_FACEBOOK_URL
+        ? String((import.meta as any).env.VITE_LUUKYONE_FACEBOOK_URL).trim()
+        : '';
+    if (envUrl && /^https?:\/\/(www\.|web\.|m\.)?(facebook\.com|fb\.com)\//i.test(envUrl)) {
+      return envUrl;
+    }
+  } catch {}
+  return DEFAULT_LUUKYONE_FACEBOOK_URL;
+}
 
+export const LUUKYONE_FACEBOOK_PAGE_URL = getLuuKyoneFacebookPageUrl();
+
+/**
+ * Returns true only when a Cargo Service holds an active Cargo Partner subscription.
+ */
+export function hasCargoPartnerSubscription(
+  partner?: Pick<CargoPartner, 'subscriptionTier'> | null
+): boolean {
+  return partner?.subscriptionTier === 'cargo_partner';
+}
+
+export const CARGO_DIRECTORY_PAGE_SIZE = 10;
+
+export interface CargoPaginationResult<T> {
+  items: T[];
+  currentPage: number;
+  totalPages: number;
+  totalItems: number;
+  pageSize: number;
+  startIndex: number;
+  endIndex: number;
+  pageNumbers: (number | 'ellipsis')[];
+}
+
+export function buildPaginationTokens(
+  currentPage: number,
+  totalPages: number
+): (number | 'ellipsis')[] {
+  if (totalPages <= 1) return [1];
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+
+  const tokens: (number | 'ellipsis')[] = [1];
+  const windowStart = Math.max(2, currentPage - 1);
+  const windowEnd = Math.min(totalPages - 1, currentPage + 1);
+
+  if (windowStart > 2) {
+    tokens.push('ellipsis');
+  }
+  for (let p = windowStart; p <= windowEnd; p++) {
+    tokens.push(p);
+  }
+  if (windowEnd < totalPages - 1) {
+    tokens.push('ellipsis');
+  }
+  tokens.push(totalPages);
+
+  return tokens;
+}
+
+export function paginateCargoItems<T>(
+  items: readonly T[],
+  requestedPage: number,
+  pageSize = CARGO_DIRECTORY_PAGE_SIZE
+): CargoPaginationResult<T> {
+  const safeList = Array.isArray(items) ? items : [];
+  const safePageSize = Number.isFinite(pageSize) && pageSize >= 1 ? Math.floor(pageSize) : CARGO_DIRECTORY_PAGE_SIZE;
+  const totalItems = safeList.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize));
+  const rawPage = Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 1;
+  const currentPage = Math.max(1, Math.min(totalPages, rawPage));
+  const startIndex = (currentPage - 1) * safePageSize;
+  const paged = safeList.slice(startIndex, startIndex + safePageSize);
+  const endIndex = startIndex + paged.length;
+
+  return {
+    items: paged,
+    currentPage,
+    totalPages,
+    totalItems,
+    pageSize: safePageSize,
+    startIndex,
+    endIndex,
+    pageNumbers: buildPaginationTokens(currentPage, totalPages),
+  };
+}

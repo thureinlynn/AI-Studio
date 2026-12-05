@@ -8,7 +8,7 @@ import type {
   PartnerServiceRegion,
 } from '../src/types/partner.ts';
 import type { UserAccount } from './storage.ts';
-import { verifyAdminSessionToken } from './adminAuth.ts';
+import { verifyAdminSessionToken, verifyCargoSessionToken } from './adminAuth.ts';
 
 export const DEFAULT_FIREBASE_PROJECT_ID = 'luukyone-b17b7';
 export const EXCLUSIVE_ADMIN_EMAIL = 'luukyone.app@gmail.com';
@@ -24,6 +24,8 @@ export interface VerifiedFirebaseUser {
   picture?: string;
   signInProvider?: string;
   isAdminSession?: boolean;
+  isCargoSession?: boolean;
+  cargoPartnerId?: string;
 }
 
 interface CertCacheEntry {
@@ -45,7 +47,7 @@ export function isServerAdmin(
   authUser: VerifiedFirebaseUser | null | undefined,
   _storedUser?: Pick<UserAccount, 'id' | 'role'> | null
 ): boolean {
-  if (!authUser || typeof authUser.email !== 'string') return false;
+  if (!authUser || authUser.isCargoSession || typeof authUser.email !== 'string') return false;
   const email = authUser.email.trim().toLowerCase();
   if (email !== EXCLUSIVE_ADMIN_EMAIL) return false;
   if (authUser.isAdminSession === true) return true;
@@ -56,6 +58,14 @@ export function isServerAdmin(
 export function sanitizeUserForClient(user: UserAccount): Omit<UserAccount, 'passwordHash'> {
   const { passwordHash: _omitted, ...safeUser } = user;
   return safeUser;
+}
+
+export function sanitizeCargoPartnerForPublic(partner: CargoPartner): CargoPartner {
+  const { accountEmail: _omittedEmail, ...publicPartner } = partner as CargoPartner & Record<string, unknown>;
+  return {
+    ...(publicPartner as CargoPartner),
+    subscriptionTier: partner.subscriptionTier === 'cargo_partner' ? 'cargo_partner' : 'free',
+  };
 }
 
 function base64UrlDecodeToBuffer(input: string): Buffer {
@@ -226,6 +236,18 @@ export async function verifyRequestAuth(
       name: adminPayload.name,
       signInProvider: 'admin_token',
       isAdminSession: true,
+    };
+  }
+  const cargoPayload = verifyCargoSessionToken(authHeaderOrToken);
+  if (cargoPayload) {
+    return {
+      uid: cargoPayload.uid,
+      email: cargoPayload.email,
+      emailVerified: true,
+      name: cargoPayload.name,
+      signInProvider: 'cargo_token',
+      isCargoSession: true,
+      cargoPartnerId: cargoPayload.cargoPartnerId,
     };
   }
   return verifyFirebaseIdToken(authHeaderOrToken);
@@ -918,12 +940,21 @@ export function sanitizeCargoPartnerInput(
   const email = sanitizeText(rawContacts.email, 160).toLowerCase();
   const nowIso = new Date().toISOString();
 
+  const resolvedSubscriptionTier: CargoPartner['subscriptionTier'] =
+    body.subscriptionTier === 'cargo_partner'
+      ? 'cargo_partner'
+      : body.subscriptionTier === 'free'
+      ? 'free'
+      : existingPartner?.subscriptionTier === 'cargo_partner'
+      ? 'cargo_partner'
+      : 'free';
+
   const partner: CargoPartner = {
     id,
     name,
     shortName: sanitizeText(body.shortName, 80) || name,
-    categoryLabel: sanitizeText(body.categoryLabel, 60) || 'Cargo Partner',
-    tagline: sanitizeText(body.tagline, 160) || 'International Cargo & Forwarding Partner',
+    categoryLabel: sanitizeText(body.categoryLabel, 60) || 'Cargo Service',
+    tagline: sanitizeText(body.tagline, 160) || 'International Cargo & Forwarding Service',
     feedText: sanitizeText(body.feedText, 120) || sanitizeText(body.tagline, 120) || 'Cargo & Logistics',
     description,
     logoUrl,
@@ -931,6 +962,7 @@ export function sanitizeCargoPartnerInput(
     ...(websiteUrl ? { websiteUrl } : {}),
     ...(sanitizeText(body.establishedYear, 16) ? { establishedYear: sanitizeText(body.establishedYear, 16) } : {}),
     isActive: body.isActive !== false,
+    subscriptionTier: resolvedSubscriptionTier,
     createdAt: existingPartner?.createdAt || nowIso,
     updatedAt: nowIso,
     servicesOffered: Array.isArray(body.servicesOffered)
@@ -964,6 +996,156 @@ export function sanitizeCargoPartnerInput(
   };
 
   return { partner };
+}
+
+function normalizeFreightModesForCompare(modes: unknown): string {
+  if (!Array.isArray(modes)) return '[]';
+  const normalized = modes
+    .map((m: any) => {
+      if (!m || typeof m !== 'object') return null;
+      const title = sanitizeText(m.title, 80);
+      if (!title) return null;
+      return {
+        mode: sanitizeText(m.mode, 20) || 'air',
+        title,
+        transitTime: sanitizeText(m.transitTime, 120),
+        cutOffSchedule: sanitizeText(m.cutOffSchedule, 120),
+        minWeight: sanitizeText(m.minWeight, 60),
+        rateNote: sanitizeText(m.rateNote, 240),
+        highlights: Array.isArray(m.highlights)
+          ? m.highlights.slice(0, 10).map((h: unknown) => sanitizeText(h, 160)).filter(Boolean)
+          : [],
+      };
+    })
+    .filter(Boolean);
+  return JSON.stringify(normalized);
+}
+
+/**
+ * Sanitizes Cargo Service self-service updates while strictly enforcing server-side
+ * Cargo Partner subscription gating for Freight Modes & Schedules.
+ */
+export function sanitizeCargoPartnerOwnerUpdate(
+  existingPartner: CargoPartner,
+  rawBody: unknown
+): { partner?: CargoPartner; error?: string; statusCode?: number } {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return { error: 'Invalid cargo service update payload', statusCode: 400 };
+  }
+
+  const body = rawBody as Record<string, any>;
+  const isSubscribed = existingPartner.subscriptionTier === 'cargo_partner';
+
+  if (!isSubscribed && body.freightModes !== undefined) {
+    const existingNormalized = normalizeFreightModesForCompare(existingPartner.freightModes || []);
+    const incomingNormalized = normalizeFreightModesForCompare(body.freightModes);
+    if (incomingNormalized !== existingNormalized) {
+      return {
+        error:
+          'Cargo Partner subscription is required to add or update Freight Modes & Schedules. Please contact our Facebook page for a premium subscription.',
+        statusCode: 403,
+      };
+    }
+  }
+
+  const guardedBody: Record<string, any> = {
+    ...body,
+    id: existingPartner.id,
+    subscriptionTier: existingPartner.subscriptionTier === 'cargo_partner' ? 'cargo_partner' : 'free',
+    isActive: existingPartner.isActive !== false,
+    ...(isSubscribed ? {} : { freightModes: existingPartner.freightModes || [] }),
+  };
+
+  const result = sanitizeCargoPartnerInput(guardedBody, existingPartner);
+  if (result.error || !result.partner) {
+    return { error: result.error || 'Invalid cargo service payload', statusCode: 400 };
+  }
+
+  return { partner: result.partner };
+}
+
+/**
+ * Validates self-registration payload for a new Cargo Service account (strictly email + password, no social login).
+ */
+export function sanitizeCargoRegistrationInput(rawBody: unknown): {
+  email?: string;
+  password?: string;
+  partner?: CargoPartner;
+  error?: string;
+} {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return { error: 'Invalid registration payload' };
+  }
+  const body = rawBody as Record<string, any>;
+  const email = sanitizeText(body.email, 160).toLowerCase();
+  const password = typeof body.password === 'string' ? body.password : '';
+  const name = sanitizeText(body.name || body.businessName, 120);
+
+  if (!name) {
+    return { error: 'Cargo service business name is required' };
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    return { error: 'Valid email address is required' };
+  }
+  if (email === EXCLUSIVE_ADMIN_EMAIL) {
+    return { error: 'This email is reserved and cannot be used for a Cargo Service account' };
+  }
+  if (!password || password.length < 8 || password.length > 128) {
+    return { error: 'Password must be between 8 and 128 characters' };
+  }
+
+  const tagline = sanitizeText(body.tagline, 160) || 'International Cargo & Forwarding Service';
+  const description =
+    sanitizeText(body.description, 2000) ||
+    `${name} cargo service profile on LuuKyone.`;
+  const phone = sanitizeText(body.phone, 40);
+  const whatsapp = sanitizeText(body.whatsapp, 40) || phone;
+  const city = sanitizeText(body.city, 80) || 'Yangon';
+  const country = sanitizeText(body.country, 80) || 'Myanmar';
+
+  const { partner, error } = sanitizeCargoPartnerInput({
+    name,
+    shortName: sanitizeText(body.shortName, 80) || name,
+    categoryLabel: 'Cargo Service',
+    tagline,
+    feedText: tagline,
+    description,
+    subscriptionTier: 'free',
+    isActive: true,
+    serviceRegions: [{ country }],
+    servicesOffered: ['Cargo Forwarding'],
+    freightModes: [],
+    addresses: [
+      {
+        id: `branch-1-${Date.now()}`,
+        country,
+        city,
+        branchName: `${city} Office`,
+        addressLine: sanitizeText(body.addressLine, 300) || `${city}, ${country}`,
+      },
+    ],
+    contacts: {
+      phones: phone ? [{ id: `phone-1`, label: 'Dispatch Desk', country, number: phone }] : [],
+      whatsapp: whatsapp ? [{ id: `wa-1`, label: 'WhatsApp Support', value: whatsapp }] : [],
+      viber: [],
+      facebook: [],
+      email,
+    },
+  });
+
+  if (error || !partner) {
+    return { error: error || 'Invalid cargo service profile' };
+  }
+
+  return {
+    email,
+    password,
+    partner: {
+      ...partner,
+      subscriptionTier: 'free',
+      freightModes: [],
+    },
+  };
 }
 
 /**

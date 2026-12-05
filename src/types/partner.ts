@@ -53,6 +53,15 @@ export interface PartnerBusinessHours {
   schedule: { days: string; hours: string; note?: string }[];
 }
 
+export type PartnerSubscriptionTier = 'free' | 'cargo_partner';
+
+export interface CargoCredentialSummary {
+  partnerId: string;
+  email: string;
+  hasPassword: boolean;
+  updatedAt?: string;
+}
+
 export interface CargoPartner {
   id: string;
   name: string;
@@ -67,6 +76,8 @@ export interface CargoPartner {
   establishedYear?: string;
   isActive?: boolean;
   isDeleted?: boolean;
+  subscriptionTier?: PartnerSubscriptionTier;
+  accountEmail?: string;
   createdAt?: string;
   updatedAt?: string;
   servicesOffered: string[];

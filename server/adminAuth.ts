@@ -154,3 +154,109 @@ export function verifyAdminSessionToken(
     return null;
   }
 }
+
+export interface CargoTokenPayload {
+  uid: string;
+  email: string;
+  name: string;
+  role: 'cargo';
+  cargoPartnerId: string;
+  iat: number;
+  exp: number;
+}
+
+/**
+ * Issues a signed HMAC-SHA256 Cargo Service session token scoped to a single cargoPartnerId.
+ */
+export function issueCargoSessionToken(
+  cargo: { uid: string; email: string; name: string; cargoPartnerId: string },
+  options?: { nowSeconds?: number; secret?: string; ttlSeconds?: number }
+): string {
+  const now = options?.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const ttl = options?.ttlSeconds ?? ADMIN_TOKEN_TTL_SECONDS;
+  const secret = options?.secret || getSigningSecret();
+
+  const header = { alg: 'HS256', typ: 'LKC' };
+  const payload: CargoTokenPayload = {
+    uid: cargo.uid.trim(),
+    email: cargo.email.trim().toLowerCase(),
+    name: cargo.name.trim() || 'Cargo Service',
+    role: 'cargo',
+    cargoPartnerId: cargo.cargoPartnerId.trim().toLowerCase(),
+    iat: now,
+    exp: now + ttl,
+  };
+
+  const encodedHeader = base64UrlEncode(JSON.stringify(header));
+  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`${encodedHeader}.${encodedPayload}`)
+    .digest();
+
+  return `${encodedHeader}.${encodedPayload}.${base64UrlEncode(sig)}`;
+}
+
+/**
+ * Verifies an HMAC-SHA256 Cargo Service session token in constant time and checks expiration.
+ */
+export function verifyCargoSessionToken(
+  authHeaderOrToken?: string | null,
+  options?: { nowSeconds?: number; secret?: string }
+): CargoTokenPayload | null {
+  if (!authHeaderOrToken || typeof authHeaderOrToken !== 'string') {
+    return null;
+  }
+  const raw = authHeaderOrToken.trim();
+  const token = raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : raw;
+  if (!token || token.length > 4096) return null;
+
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [encodedHeader, encodedPayload, encodedSig] = parts;
+  if (!encodedHeader || !encodedPayload || !encodedSig) return null;
+
+  try {
+    const header = JSON.parse(base64UrlDecode(encodedHeader).toString('utf8'));
+    if (!header || header.alg !== 'HS256' || header.typ !== 'LKC') {
+      return null;
+    }
+
+    const secret = options?.secret || getSigningSecret();
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(`${encodedHeader}.${encodedPayload}`)
+      .digest();
+    const actualSig = base64UrlDecode(encodedSig);
+    if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(actualSig, expectedSig)) {
+      return null;
+    }
+
+    const payload = JSON.parse(base64UrlDecode(encodedPayload).toString('utf8')) as CargoTokenPayload;
+    const now = options?.nowSeconds ?? Math.floor(Date.now() / 1000);
+    if (
+      !payload ||
+      payload.role !== 'cargo' ||
+      typeof payload.uid !== 'string' ||
+      !payload.uid.trim() ||
+      typeof payload.email !== 'string' ||
+      !payload.email.trim() ||
+      typeof payload.cargoPartnerId !== 'string' ||
+      !payload.cargoPartnerId.trim() ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= now
+    ) {
+      return null;
+    }
+
+    return {
+      ...payload,
+      uid: payload.uid.trim(),
+      email: payload.email.trim().toLowerCase(),
+      name: typeof payload.name === 'string' ? payload.name.trim() : 'Cargo Service',
+      cargoPartnerId: payload.cargoPartnerId.trim().toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
+}

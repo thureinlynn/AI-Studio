@@ -2,11 +2,11 @@ import React from 'react';
 import { useTrips, type AppTab } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { Home, Plane, User, Settings, Truck } from 'lucide-react';
+import { Home, Plane, User, Settings, Truck, Pencil } from 'lucide-react';
 
 export const MobileNav: React.FC = () => {
-  const { activeTab, setActiveTab, openAuthModal, closeTripDetail, closePartnerDetail } = useTrips();
-  const { isAuthenticated } = useAuth();
+  const { activeTab, setActiveTab, openAuthModal, openCargoOwnerEditor, closeTripDetail, closePartnerDetail } = useTrips();
+  const { isAuthenticated, isCargo } = useAuth();
   const { t } = useLanguage();
 
   const handleTab = (tab: AppTab) => {
@@ -35,18 +35,28 @@ export const MobileNav: React.FC = () => {
             <span className="text-[10px] mt-0.5 tracking-tight">{t('mobileHome')}</span>
           </button>
 
-          {/* My Trips */}
-          <button
-            onClick={() => handleTab('my_trips')}
-            className={`flex flex-col items-center justify-center h-full min-h-[44px] cursor-pointer transition-all ${
-              activeTab === 'my_trips'
-                ? 'text-blue-600 dark:text-sky-300 font-bold scale-105'
-                : 'text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            <Plane className="w-5 h-5" />
-            <span className="text-[10px] mt-0.5 tracking-tight">{t('mobileMyTrips')}</span>
-          </button>
+          {/* My Trips or My Cargo */}
+          {isCargo ? (
+            <button
+              onClick={() => openCargoOwnerEditor()}
+              className="flex flex-col items-center justify-center h-full min-h-[44px] cursor-pointer text-sky-600 dark:text-sky-300 font-bold transition-all"
+            >
+              <Pencil className="w-5 h-5" />
+              <span className="text-[10px] mt-0.5 tracking-tight">My Cargo</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => handleTab('my_trips')}
+              className={`flex flex-col items-center justify-center h-full min-h-[44px] cursor-pointer transition-all ${
+                activeTab === 'my_trips'
+                  ? 'text-blue-600 dark:text-sky-300 font-bold scale-105'
+                  : 'text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              <Plane className="w-5 h-5" />
+              <span className="text-[10px] mt-0.5 tracking-tight">{t('mobileMyTrips')}</span>
+            </button>
+          )}
 
           {/* Cargo Partners Directory */}
           <button

@@ -17,6 +17,9 @@ import {
   sanitizeHttpUrl,
   sanitizeAssetOrHttpUrl,
   sanitizeCargoPartnerInput,
+  sanitizeCargoPartnerOwnerUpdate,
+  sanitizeCargoRegistrationInput,
+  sanitizeCargoPartnerForPublic,
   resolveAllowedCorsOrigin,
   checkRateLimit,
   findServerDuplicateActiveTrip,
@@ -27,6 +30,8 @@ import {
   verifyAdminPassword,
   issueAdminSessionToken,
   verifyAdminSessionToken,
+  issueCargoSessionToken,
+  verifyCargoSessionToken,
 } from './adminAuth.ts';
 import {
   saveUser,
@@ -709,6 +714,186 @@ test('deleteTripsByUserId and deleteUserById remove targeted account and trips w
     await deleteUserById(otherUid);
   }
 });
+
+test('cargo session tokens verify HMAC scope, reject tampering/expiry, and cannot escalate to admin', () => {
+  const token = issueCargoSessionToken(
+    {
+      uid: 'cargo:khint-power',
+      email: 'OPS@KhintPower.com ',
+      name: 'Khint Power Cargo',
+      cargoPartnerId: 'KHINT-POWER',
+    },
+    { ttlSeconds: 120 }
+  );
+
+  const verified = verifyCargoSessionToken(`Bearer ${token}`);
+  assert.ok(verified);
+  assert.equal(verified.role, 'cargo');
+  assert.equal(verified.email, 'ops@khintpower.com');
+  assert.equal(verified.cargoPartnerId, 'khint-power');
+
+  // Cannot be verified as an admin token and isServerAdmin always blocks isCargoSession
+  assert.equal(verifyAdminSessionToken(token), null);
+  assert.equal(
+    isServerAdmin({
+      uid: 'cargo:luukyone',
+      email: 'luukyone.app@gmail.com',
+      isAdminSession: true,
+      isCargoSession: true,
+      cargoPartnerId: 'khint-power',
+    }),
+    false
+  );
+
+  // Tampered payload rejected
+  const [headerB64, _payloadB64, sigB64] = token.split('.');
+  const forged = base64UrlEncode(
+    JSON.stringify({
+      uid: 'cargo:other',
+      email: 'ops@other.com',
+      name: 'Hijack',
+      role: 'cargo',
+      cargoPartnerId: 'other-partner',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 600,
+    })
+  );
+  assert.equal(verifyCargoSessionToken(`${headerB64}.${forged}.${sigB64}`), null);
+
+  // Expired token rejected
+  const expired = issueCargoSessionToken(
+    {
+      uid: 'cargo:khint-power',
+      email: 'ops@khintpower.com',
+      name: 'Khint Power Cargo',
+      cargoPartnerId: 'khint-power',
+    },
+    { ttlSeconds: -5 }
+  );
+  assert.equal(verifyCargoSessionToken(expired), null);
+});
+
+test('sanitizeCargoPartnerOwnerUpdate locks Freight Modes on free tier and allows full updates for Cargo Partner tier', () => {
+  const freePartner = sanitizeCargoPartnerInput({
+    id: 'golden-star-cargo',
+    name: 'Golden Star Cargo',
+    description: 'Initial cargo service description.',
+    subscriptionTier: 'free',
+    isActive: true,
+    freightModes: [],
+  }).partner!;
+
+  // Free tier owner CANNOT add or edit freightModes
+  const blockedFreightUpdate = sanitizeCargoPartnerOwnerUpdate(freePartner, {
+    name: 'Golden Star Cargo',
+    description: 'Updated description',
+    freightModes: [
+      {
+        mode: 'air',
+        title: 'Air Express',
+        transitTime: '2 Days',
+        cutOffSchedule: 'Daily',
+        rateNote: '$5/kg',
+        highlights: [],
+      },
+    ],
+  });
+  assert.equal(blockedFreightUpdate.statusCode, 403);
+  assert.ok(blockedFreightUpdate.error);
+
+  // Free tier owner CAN update business info, contacts, regions, announcements while escalation fields stay locked
+  const allowedFreeInfoUpdate = sanitizeCargoPartnerOwnerUpdate(freePartner, {
+    id: 'hijacked-id',
+    name: 'Golden Star Express Cargo',
+    description: 'Updated Myanmar - Singapore forwarding service.',
+    subscriptionTier: 'cargo_partner',
+    isActive: false,
+    freightModes: [],
+    serviceRegions: [{ country: 'Myanmar' }, { country: 'Singapore' }],
+    contacts: {
+      phones: [{ id: 'p1', label: 'Main Desk', number: '+959111222333' }],
+    },
+  });
+  assert.equal(allowedFreeInfoUpdate.error, undefined);
+  assert.ok(allowedFreeInfoUpdate.partner);
+  assert.equal(allowedFreeInfoUpdate.partner.id, 'golden-star-cargo');
+  assert.equal(allowedFreeInfoUpdate.partner.subscriptionTier, 'free');
+  assert.equal(allowedFreeInfoUpdate.partner.isActive, true);
+  assert.equal(allowedFreeInfoUpdate.partner.name, 'Golden Star Express Cargo');
+  assert.equal(allowedFreeInfoUpdate.partner.freightModes.length, 0);
+
+  // Subscribed Cargo Partner CAN update Freight Modes & Schedules
+  const subscribedPartner = {
+    ...freePartner,
+    subscriptionTier: 'cargo_partner' as const,
+  };
+  const subscribedUpdate = sanitizeCargoPartnerOwnerUpdate(subscribedPartner, {
+    name: 'Golden Star Express Cargo',
+    description: 'Full Cargo Partner service.',
+    freightModes: [
+      {
+        mode: 'air',
+        title: 'Air Freight Daily',
+        transitTime: '2 – 3 Days',
+        cutOffSchedule: 'Mon–Sat 4:00 PM',
+        rateNote: '$6/kg',
+        highlights: ['Express customs clearance'],
+      },
+    ],
+  });
+  assert.equal(subscribedUpdate.error, undefined);
+  assert.ok(subscribedUpdate.partner);
+  assert.equal(subscribedUpdate.partner.subscriptionTier, 'cargo_partner');
+  assert.equal(subscribedUpdate.partner.freightModes.length, 1);
+  assert.equal(subscribedUpdate.partner.freightModes[0].title, 'Air Freight Daily');
+});
+
+test('sanitizeCargoRegistrationInput validates email-only Cargo signup and sanitizeCargoPartnerForPublic strips accountEmail', () => {
+  assert.ok(
+    sanitizeCargoRegistrationInput({
+      name: 'No Email',
+      email: 'invalid-email',
+      password: 'password123',
+    }).error
+  );
+  assert.ok(
+    sanitizeCargoRegistrationInput({
+      name: 'Admin Impersonator',
+      email: 'luukyone.app@gmail.com',
+      password: 'password123',
+    }).error
+  );
+  assert.ok(
+    sanitizeCargoRegistrationInput({
+      name: 'Short Pass',
+      email: 'cargo@example.com',
+      password: 'short',
+    }).error
+  );
+
+  const registered = sanitizeCargoRegistrationInput({
+    name: 'Delta Star Cargo',
+    email: 'CargoOps@DeltaStar.com ',
+    password: 'StrongCargoPass99',
+    country: 'Thailand',
+    city: 'Bangkok',
+    subscriptionTier: 'cargo_partner',
+    freightModes: [{ mode: 'air', title: 'Should Be Stripped' }],
+  });
+  assert.equal(registered.error, undefined);
+  assert.equal(registered.email, 'cargoops@deltastar.com');
+  assert.ok(registered.partner);
+  assert.equal(registered.partner.subscriptionTier, 'free');
+  assert.equal(registered.partner.freightModes.length, 0);
+
+  const publicView = sanitizeCargoPartnerForPublic({
+    ...registered.partner,
+    accountEmail: 'private-login@deltastar.com',
+  }) as Record<string, any>;
+  assert.equal('accountEmail' in publicView, false);
+  assert.equal(publicView.subscriptionTier, 'free');
+});
+
 
 
 

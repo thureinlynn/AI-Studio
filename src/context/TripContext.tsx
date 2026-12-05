@@ -57,6 +57,7 @@ interface TripContextType {
   selectedPartnerId: string | null;
   selectedPartner: CargoPartner | null;
   editingTrip: TripPost | null;
+  editingOwnerPartner: CargoPartner | null;
   filters: TripFilters;
   isPostModalOpen: boolean;
   isAuthModalOpen: boolean;
@@ -78,6 +79,9 @@ interface TripContextType {
   closePostModal: () => void;
   openEditTripModal: (trip: TripPost) => void;
   closeEditTripModal: () => void;
+  openCargoOwnerEditor: (partner?: CargoPartner | null) => Promise<void>;
+  closeCargoOwnerEditor: () => void;
+  upsertPartnerLocally: (partner: CargoPartner) => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
   openSafetyModal: () => void;
@@ -143,7 +147,7 @@ const defaultFilters: TripFilters = {
 const TripContext = createContext<TripContextType | undefined>(undefined);
 
 export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAdmin, getAuthHeaders } = useAuth();
+  const { user, isAdmin, isCargo, cargoPartnerId, getAuthHeaders, updateLocalUserIfMatching } = useAuth();
   const initialHydrationRef = useRef(true);
   const lastPersistedRef = useRef<TripPost[] | null>(null);
 
@@ -212,6 +216,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(true);
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const [editingTrip, setEditingTrip] = useState<TripPost | null>(null);
+  const [editingOwnerPartner, setEditingOwnerPartner] = useState<CargoPartner | null>(null);
 
   const [filters, setFilters] = useState<TripFilters>(defaultFilters);
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
@@ -616,6 +621,57 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const openEditTripModal = useCallback((trip: TripPost) => setEditingTrip(trip), []);
   const closeEditTripModal = useCallback(() => setEditingTrip(null), []);
 
+  const upsertPartnerLocally = useCallback(
+    (partner: CargoPartner) => {
+      if (!partner?.id) return;
+      const cleanId = partner.id.trim().toLowerCase();
+      deletedPartnerIdsRef.current = deletedPartnerIdsRef.current.filter((d) => d !== cleanId);
+      saveDeletedPartnerIds(deletedPartnerIdsRef.current);
+      serverPartnersRef.current = [
+        ...serverPartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
+        partner,
+      ];
+      sessionServerOnlyPartnerIdsRef.current.add(cleanId);
+      recomputeCargoPartners([
+        ...cargoPartners.filter((p) => p.id.toLowerCase() !== cleanId),
+        partner,
+      ]);
+    },
+    [cargoPartners, recomputeCargoPartners]
+  );
+
+  const openCargoOwnerEditor = useCallback(
+    async (explicitPartner?: CargoPartner | null) => {
+      if (explicitPartner) {
+        setEditingOwnerPartner(explicitPartner);
+        return;
+      }
+      if (!cargoPartnerId) return;
+      const cleanId = cargoPartnerId.trim().toLowerCase();
+      const localMatch = cargoPartners.find((p) => p.id.toLowerCase() === cleanId);
+      try {
+        const headers = await getAuthHeaders();
+        if (headers.Authorization) {
+          const res = await fetch('/api/cargo/me', { headers });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.partner) {
+              upsertPartnerLocally(data.partner as CargoPartner);
+              setEditingOwnerPartner(data.partner as CargoPartner);
+              return;
+            }
+          }
+        }
+      } catch {}
+      if (localMatch) {
+        setEditingOwnerPartner(localMatch);
+      }
+    },
+    [cargoPartnerId, cargoPartners, getAuthHeaders, upsertPartnerLocally]
+  );
+
+  const closeCargoOwnerEditor = useCallback(() => setEditingOwnerPartner(null), []);
+
   const openAuthModal = useCallback(() => setIsAuthModalOpen(true), []);
   const closeAuthModal = useCallback(() => setIsAuthModalOpen(false), []);
 
@@ -908,12 +964,19 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const saveCargoPartner = useCallback(
     async (partnerData: Partial<CargoPartner>, isNew: boolean = false): Promise<CargoPartner> => {
-      if (!isAdmin) {
-        throw new Error('Administrator privileges required.');
-      }
-      const headers = await getAuthHeaders();
       const explicitTargetId = (partnerData.id || '').trim().toLowerCase();
-      const targetId = isNew
+      const isAuthorizedOwner =
+        Boolean(isCargo && !isNew && cargoPartnerId) &&
+        (!explicitTargetId || explicitTargetId === cargoPartnerId);
+
+      if (!isAdmin && !isAuthorizedOwner) {
+        throw new Error('Administrator or Cargo Service account permissions required.');
+      }
+
+      const headers = await getAuthHeaders();
+      const targetId = isAuthorizedOwner && !isAdmin
+        ? cargoPartnerId!
+        : isNew
         ? explicitTargetId || ensureUniquePartnerId(partnerData.name || 'partner', cargoPartners)
         : explicitTargetId;
 
@@ -925,8 +988,13 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       let savedPartner: CargoPartner | null = null;
       if (headers.Authorization) {
-        const endpoint = isNew ? '/api/partners' : `/api/partners/${encodeURIComponent(targetId)}`;
-        const method = isNew ? 'POST' : 'PATCH';
+        const endpoint =
+          isAuthorizedOwner && !isAdmin
+            ? '/api/cargo/me'
+            : isNew
+            ? '/api/partners'
+            : `/api/partners/${encodeURIComponent(targetId)}`;
+        const method = isNew && isAdmin ? 'POST' : 'PATCH';
         const res = await fetch(endpoint, {
           method,
           headers,
@@ -934,12 +1002,18 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data?.error || 'Failed to save cargo partner');
+          throw new Error(data?.error || 'Failed to save cargo service');
         }
-        savedPartner = data as CargoPartner;
+        savedPartner = (data?.partner ? data.partner : data) as CargoPartner;
+        if (data?.user) {
+          updateLocalUserIfMatching(data.user as User);
+        }
       }
 
       if (!savedPartner) {
+        if (!isAdmin) {
+          throw new Error('Authentication session expired. Please sign in again.');
+        }
         const nowIso = new Date().toISOString();
         const fallbackId =
           targetId || ensureUniquePartnerId(partnerData.name || 'partner', cargoPartners);
@@ -977,9 +1051,13 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         savedPartner,
       ]);
 
+      setEditingOwnerPartner((prev) =>
+        prev && prev.id.toLowerCase() === cleanId ? savedPartner : prev
+      );
+
       return savedPartner;
     },
-    [isAdmin, getAuthHeaders, cargoPartners, recomputeCargoPartners]
+    [isAdmin, isCargo, cargoPartnerId, getAuthHeaders, cargoPartners, recomputeCargoPartners, updateLocalUserIfMatching]
   );
 
   const deleteCargoPartner = useCallback(
@@ -1058,6 +1136,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       selectedPartnerId,
       selectedPartner,
       editingTrip,
+      editingOwnerPartner,
       filters,
       isPostModalOpen,
       isAuthModalOpen,
@@ -1079,6 +1158,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       closePostModal,
       openEditTripModal,
       closeEditTripModal,
+      openCargoOwnerEditor,
+      closeCargoOwnerEditor,
+      upsertPartnerLocally,
       openAuthModal,
       closeAuthModal,
       openSafetyModal,
@@ -1116,6 +1198,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       selectedPartnerId,
       selectedPartner,
       editingTrip,
+      editingOwnerPartner,
       filters,
       isPostModalOpen,
       isAuthModalOpen,
@@ -1136,6 +1219,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       closePostModal,
       openEditTripModal,
       closeEditTripModal,
+      openCargoOwnerEditor,
+      closeCargoOwnerEditor,
+      upsertPartnerLocally,
       openAuthModal,
       closeAuthModal,
       openSafetyModal,

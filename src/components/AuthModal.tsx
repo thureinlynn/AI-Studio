@@ -4,6 +4,12 @@ import { useTrips } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatDateDisplay, formatMemberSince, countCompletedTripsForTraveler, isDropOffDatePassed } from '../utils/tripUtils';
 import { normalizeAvatarUrl, handleAvatarImageError, isGoogleVerifiedUser } from '../utils/userUtils';
+import {
+  LUUKYONE_FACEBOOK_PAGE_URL,
+  hasCargoPartnerSubscription,
+  sanitizePhoneDialInput,
+  applySanitizedDialPaste,
+} from '../utils/partnerUtils';
 import { GoogleVerifiedBadge } from './GoogleVerifiedBadge';
 import {
   X,
@@ -31,6 +37,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
+  Truck,
+  Crown,
+  Pencil,
 } from 'lucide-react';
 
 export const AuthModal: React.FC = () => {
@@ -38,22 +47,39 @@ export const AuthModal: React.FC = () => {
     user,
     isAuthenticated,
     isAdmin,
+    isCargo,
+    cargoPartnerId,
     loginWithGoogle,
     loginWithFirebase,
+    loginWithCargoCredentials,
+    registerCargoServiceAccount,
     signUpWithFirebase,
     sendPasswordReset,
     logout,
     instantSignIn,
   } = useAuth();
-  const { isAuthModalOpen, closeAuthModal, trips, openTripDetail, openPostModal, deleteTrip, setActiveTab } = useTrips();
+  const {
+    isAuthModalOpen,
+    closeAuthModal,
+    trips,
+    cargoPartners,
+    openTripDetail,
+    openPartnerDetail,
+    openCargoOwnerEditor,
+    upsertPartnerLocally,
+    openPostModal,
+    deleteTrip,
+    setActiveTab,
+  } = useTrips();
   const { t } = useLanguage();
 
+  const [accountType, setAccountType] = useState<'traveler' | 'cargo'>('traveler');
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Sign up fields
+  // Traveler sign up fields
   const [name, setName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [viber, setViber] = useState('');
@@ -61,6 +87,13 @@ export const AuthModal: React.FC = () => {
   const [facebook, setFacebook] = useState('');
   const [phone, setPhone] = useState('');
   const [bio, setBio] = useState('');
+
+  // Cargo service sign up fields
+  const [cargoName, setCargoName] = useState('');
+  const [cargoCountry, setCargoCountry] = useState('Myanmar');
+  const [cargoCity, setCargoCity] = useState('Yangon');
+  const [cargoPhone, setCargoPhone] = useState('');
+  const [cargoTagline, setCargoTagline] = useState('');
 
   // UI state
   const [isLoading, setIsLoading] = useState(false);
@@ -72,7 +105,6 @@ export const AuthModal: React.FC = () => {
   const ITEMS_PER_PAGE = 10;
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Reset pagination and transient auth banners whenever user changes or modal opens/closes
   useEffect(() => {
     setCurrentPage(1);
     if (isAuthModalOpen) {
@@ -83,16 +115,21 @@ export const AuthModal: React.FC = () => {
     }
   }, [user?.id, isAuthModalOpen]);
 
-  // User trips unified list with active trips first, then past/completed trips
   const userTrips = useMemo(() => {
-    if (!user) return [];
+    if (!user || isCargo) return [];
     const all = trips.filter((t) => t.userId === user.id);
     const active = all.filter((t) => t.status === 'active' && !isDropOffDatePassed(t.lastDropOffDate));
     const past = all.filter((t) => t.status !== 'active' || isDropOffDatePassed(t.lastDropOffDate));
     return [...active, ...past];
-  }, [user, trips]);
+  }, [user, isCargo, trips]);
+
+  const activeCargoPartner = useMemo(() => {
+    if (!isCargo || !cargoPartnerId) return null;
+    return cargoPartners.find((p) => p.id.toLowerCase() === cargoPartnerId.toLowerCase()) || null;
+  }, [isCargo, cargoPartnerId, cargoPartners]);
 
   const handleGoogleSignIn = async () => {
+    if (accountType !== 'traveler') return;
     setAuthError(null);
     setResetSentNotice(null);
     setIsGoogleLoading(true);
@@ -121,6 +158,23 @@ export const AuthModal: React.FC = () => {
     }
 
     setIsLoading(true);
+    if (accountType === 'cargo') {
+      const result = await loginWithCargoCredentials(email, password);
+      setIsLoading(false);
+      if (result.success) {
+        if (result.partner) {
+          upsertPartnerLocally(result.partner);
+          closeAuthModal();
+          openPartnerDetail(result.partner.id);
+        } else {
+          closeAuthModal();
+        }
+      } else {
+        setAuthError(result.error || 'Invalid cargo service email or password.');
+      }
+      return;
+    }
+
     const result = await loginWithFirebase(email, password);
     setIsLoading(false);
 
@@ -135,6 +189,47 @@ export const AuthModal: React.FC = () => {
     e.preventDefault();
     setAuthError(null);
     setResetSentNotice(null);
+
+    if (accountType === 'cargo') {
+      if (!cargoName.trim()) {
+        setAuthError('Please enter your Cargo Service business name.');
+        return;
+      }
+      if (!email.trim()) {
+        setAuthError('Please enter your Cargo Service email address.');
+        return;
+      }
+      if (!password || password.length < 8) {
+        setAuthError('Password must be at least 8 characters long.');
+        return;
+      }
+
+      setIsLoading(true);
+      const result = await registerCargoServiceAccount({
+        name: cargoName.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+        country: cargoCountry.trim() || 'Myanmar',
+        city: cargoCity.trim() || 'Yangon',
+        phone: sanitizePhoneDialInput(cargoPhone),
+        whatsapp: sanitizePhoneDialInput(cargoPhone),
+        tagline: cargoTagline.trim() || 'International Cargo & Forwarding Service',
+      });
+      setIsLoading(false);
+
+      if (result.success) {
+        if (result.partner) {
+          upsertPartnerLocally(result.partner);
+          closeAuthModal();
+          openPartnerDetail(result.partner.id);
+        } else {
+          closeAuthModal();
+        }
+      } else {
+        setAuthError(result.error || 'Failed to create Cargo Service account.');
+      }
+      return;
+    }
 
     if (!name.trim()) {
       setAuthError('Please enter your full name.');
@@ -171,6 +266,13 @@ export const AuthModal: React.FC = () => {
   };
 
   const handlePasswordReset = async () => {
+    if (accountType === 'cargo') {
+      setAuthError(null);
+      setResetSentNotice(
+        'Cargo Service password resets are handled by LuuKyone Admin or through our official Facebook page.'
+      );
+      return;
+    }
     if (!email.trim()) {
       setAuthError('Please enter your email above to receive a password reset link.');
       return;
@@ -190,23 +292,44 @@ export const AuthModal: React.FC = () => {
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
   const paginatedUserTrips = userTrips.slice(startIndex, startIndex + ITEMS_PER_PAGE);
 
-  const completedUserTrips = user ? countCompletedTripsForTraveler(trips, { name: user.name, userId: user.id }) : 0;
+  const completedUserTrips = user && !isCargo ? countCompletedTripsForTraveler(trips, { name: user.name, userId: user.id }) : 0;
 
   if (!isAuthModalOpen) return null;
+
+  const modalTitle = isAuthenticated
+    ? isCargo
+      ? 'Cargo Service Account'
+      : 'Traveler Profile'
+    : accountType === 'cargo'
+    ? mode === 'signin'
+      ? 'Cargo Service Sign In'
+      : 'Create Cargo Service Account'
+    : mode === 'signin'
+    ? 'Sign In to LuuKyone'
+    : 'Create Traveler Account';
+
+  const hasCargoSubscription = hasCargoPartnerSubscription(activeCargoPartner);
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
       <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden transition-colors">
-        
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 flex items-center justify-center">
-              <User className="w-4 h-4 stroke-[2.2]" />
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center ${
+                isCargo || (!isAuthenticated && accountType === 'cargo')
+                  ? 'bg-sky-100 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300'
+                  : 'bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300'
+              }`}
+            >
+              {isCargo || (!isAuthenticated && accountType === 'cargo') ? (
+                <Truck className="w-4 h-4 stroke-[2.2]" />
+              ) : (
+                <User className="w-4 h-4 stroke-[2.2]" />
+              )}
             </div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              {isAuthenticated ? 'Traveler Profile' : mode === 'signin' ? 'Sign In to LuuKyone' : 'Create Traveler Account'}
-            </h3>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">{modalTitle}</h3>
           </div>
           <button
             onClick={closeAuthModal}
@@ -219,7 +342,137 @@ export const AuthModal: React.FC = () => {
 
         {/* Modal Body */}
         <div className="overflow-y-auto p-6 space-y-5 flex-1">
-          {isAuthenticated && user ? (
+          {isAuthenticated && user && isCargo ? (
+            /* Logged-in Cargo Service Account Portal */
+            <div className="space-y-5 text-sm">
+              <div className="flex items-center gap-3.5 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-700">
+                <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 flex items-center justify-center ring-2 ring-sky-300 dark:ring-sky-700/60 shrink-0 overflow-hidden shadow-xs p-1">
+                  <img
+                    src={activeCargoPartner?.logoUrl || user.avatarUrl || '/ads/khint-power-logo.jpg'}
+                    alt={activeCargoPartner?.name || user.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain rounded-xl"
+                    onError={(e) => handleAvatarImageError(e, user.id)}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h4 className="font-bold text-slate-900 dark:text-white truncate text-base">
+                      {activeCargoPartner?.name || user.name}
+                    </h4>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                      <Truck className="w-3 h-3" />
+                      <span>Cargo Service</span>
+                    </span>
+                    {hasCargoSubscription ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                        <Crown className="w-3 h-3" />
+                        <span>Cargo Partner</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold">
+                        Free Plan
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5">
+                    {user.email}
+                  </div>
+                  {activeCargoPartner?.tagline && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      {activeCargoPartner.tagline}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Subscription & Permissions Summary */}
+              {hasCargoSubscription ? (
+                <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2.5">
+                  <Crown className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Cargo Partner Subscription Active</p>
+                    <p className="text-[11px] opacity-90">
+                      All Cargo Service tools—including adding and editing Freight Modes &amp; Schedules—are unlocked for your account.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold">Cargo Partner Subscription Required for Freight Modes &amp; Schedule</p>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                        You can update your company details, regions, branches, contacts, and announcements anytime. To unlock Freight Modes &amp; Schedules, subscribe to Cargo Partner via our Facebook page.
+                      </p>
+                    </div>
+                  </div>
+                  <a
+                    href={LUUKYONE_FACEBOOK_PAGE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2 px-3 bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Facebook className="w-3.5 h-3.5 fill-current" />
+                    <span>Contact Facebook Page for Cargo Partner Subscription</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
+
+              {/* Quick Actions */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="cargo-portal-edit-btn"
+                  onClick={() => {
+                    closeAuthModal();
+                    openCargoOwnerEditor(activeCargoPartner);
+                  }}
+                  className="py-2.5 px-4 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl transition-colors shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Business Info</span>
+                </button>
+                {cargoPartnerId && (
+                  <button
+                    type="button"
+                    data-testid="cargo-portal-view-btn"
+                    onClick={() => {
+                      closeAuthModal();
+                      openPartnerDetail(cargoPartnerId);
+                    }}
+                    className="py-2.5 px-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>View Public Page</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    closeAuthModal();
+                  }}
+                  className="flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 font-semibold cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{t('authSignOut')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeAuthModal}
+                  className="px-4 py-2 bg-slate-900 dark:bg-slate-700 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 dark:hover:bg-slate-600 transition-colors cursor-pointer"
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          ) : isAuthenticated && user ? (
             /* Logged-in Traveler Profile View */
             <div className="space-y-5 text-sm">
               {/* Profile Card */}
@@ -413,7 +666,6 @@ export const AuthModal: React.FC = () => {
                       })}
                     </div>
 
-                    {/* Numbered Pagination with Previous and Next Buttons */}
                     {totalPages > 1 && (
                       <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs">
                         <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -421,7 +673,6 @@ export const AuthModal: React.FC = () => {
                         </span>
 
                         <div className="flex items-center gap-1.5">
-                          {/* Previous Page Button */}
                           <button
                             type="button"
                             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
@@ -432,7 +683,6 @@ export const AuthModal: React.FC = () => {
                             <span>Prev</span>
                           </button>
 
-                          {/* Numbered Page Buttons */}
                           <div className="flex items-center gap-1">
                             {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
                               <button
@@ -450,7 +700,6 @@ export const AuthModal: React.FC = () => {
                             ))}
                           </div>
 
-                          {/* Next Page Button */}
                           <button
                             type="button"
                             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
@@ -506,10 +755,57 @@ export const AuthModal: React.FC = () => {
           ) : (
             /* Sign In / Register Tabs */
             <div className="space-y-4">
-              {/* Tab selector */}
+              {/* Account Type Switcher: Traveler vs Cargo Service */}
+              <div
+                className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80"
+                role="tablist"
+                aria-label="Account Type"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountType === 'traveler'}
+                  data-testid="auth-account-type-traveler"
+                  onClick={() => {
+                    setAccountType('traveler');
+                    setAuthError(null);
+                    setResetSentNotice(null);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    accountType === 'traveler'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>Traveler</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountType === 'cargo'}
+                  data-testid="auth-account-type-cargo"
+                  onClick={() => {
+                    setAccountType('cargo');
+                    setAuthError(null);
+                    setResetSentNotice(null);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    accountType === 'cargo'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  <span>Cargo Service</span>
+                </button>
+              </div>
+
+              {/* Mode Tab selector (Sign In / Create Account) */}
               <div className="flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-semibold">
                 <button
                   type="button"
+                  data-testid="auth-mode-signin"
                   onClick={() => {
                     setMode('signin');
                     setAuthError(null);
@@ -526,6 +822,7 @@ export const AuthModal: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  data-testid="auth-mode-register"
                   onClick={() => {
                     setMode('register');
                     setAuthError(null);
@@ -538,7 +835,7 @@ export const AuthModal: React.FC = () => {
                   }`}
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  <span>Create Account</span>
+                  <span>{accountType === 'cargo' ? 'Register Cargo' : 'Create Account'}</span>
                 </button>
               </div>
 
@@ -549,7 +846,7 @@ export const AuthModal: React.FC = () => {
                     <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
                     <span className="leading-relaxed">{authError}</span>
                   </div>
-                  {authError.includes('Firebase Email/Password provider is not yet enabled') && (
+                  {accountType === 'traveler' && authError.includes('Firebase Email/Password provider is not yet enabled') && (
                     <div className="pt-2 border-t border-rose-200/70 dark:border-rose-900/60 flex flex-col gap-2">
                       <p className="text-[11px] text-rose-700 dark:text-rose-300">
                         Tip: You can use Instant Sign-In to test all listing and community features immediately without waiting:
@@ -570,61 +867,74 @@ export const AuthModal: React.FC = () => {
                 </div>
               )}
 
-              {/* Password Reset Sent Notice */}
+              {/* Password Reset / Info Notice */}
               {resetSentNotice && (
-                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 rounded-xl text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2">
-                  <Check className="w-4 h-4 shrink-0" />
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 rounded-xl text-emerald-800 dark:text-emerald-300 text-xs flex items-start gap-2">
+                  <Check className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{resetSentNotice}</span>
                 </div>
               )}
 
-              {/* Google Sign-In Button */}
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                disabled={isLoading || isGoogleLoading}
-                className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-800 dark:text-slate-100 font-semibold text-xs rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50"
-              >
-                {isGoogleLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-slate-600 dark:text-slate-300" />
-                ) : (
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.3 0 6.08-1.09 8.11-2.95l-3.88-3.05c-1.1.74-2.51 1.18-4.23 1.18-3.25 0-6.01-2.2-7-5.16H1.01v3.14C3.05 21.2 7.21 24 12 24Z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5 14.02c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.16H1.01C.37 7.45 0 8.9 0 10.45c0 1.55.37 3 .99 4.29l4.01-3.14v2.42Z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.01 6.86l3.99 3.1C5.99 6.95 8.75 4.75 12 4.75Z"
-                    />
-                  </svg>
-                )}
-                <span>{isGoogleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-              </button>
+              {/* Google Sign-In ONLY for Traveler accounts (NEVER for Cargo Service accounts) */}
+              {accountType === 'traveler' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={isLoading || isGoogleLoading}
+                    className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-800 dark:text-slate-100 font-semibold text-xs rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {isGoogleLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-slate-600 dark:text-slate-300" />
+                    ) : (
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.3 0 6.08-1.09 8.11-2.95l-3.88-3.05c-1.1.74-2.51 1.18-4.23 1.18-3.25 0-6.01-2.2-7-5.16H1.01v3.14C3.05 21.2 7.21 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5 14.02c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.16H1.01C.37 7.45 0 8.9 0 10.45c0 1.55.37 3 .99 4.29l4.01-3.14v2.42Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.01 6.86l3.99 3.1C5.99 6.95 8.75 4.75 12 4.75Z"
+                        />
+                      </svg>
+                    )}
+                    <span>{isGoogleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+                  </button>
 
-              {/* Divider */}
-              <div className="relative flex items-center py-0.5">
-                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                <span className="shrink-0 mx-3 text-[11px] font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                  or continue with email
-                </span>
-                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-              </div>
+                  <div className="relative flex items-center py-0.5">
+                    <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                    <span className="shrink-0 mx-3 text-[11px] font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                      or continue with email
+                    </span>
+                    <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                  </div>
+                </>
+              )}
+
+              {accountType === 'cargo' && (
+                <div className="p-3 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/60 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
+                  {mode === 'signin'
+                    ? 'Cargo Service accounts sign in strictly with email and password to manage business profiles, branches, contacts, and updates.'
+                    : 'Create a Cargo Service account using email and password only. New accounts can edit all business info except Freight Mode & Schedule (requires a Cargo Partner subscription via our Facebook page).'}
+                </div>
+              )}
 
               {mode === 'signin' ? (
                 /* Sign In Form */
                 <form onSubmit={handleSignIn} className="space-y-3.5 text-xs pt-1">
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Sign in with your account credentials to post trips and manage your community listings.
-                  </p>
+                  {accountType === 'traveler' && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Sign in with your account credentials to post trips and manage your community listings.
+                    </p>
+                  )}
 
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -639,7 +949,7 @@ export const AuthModal: React.FC = () => {
                         required
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="traveler@example.com"
+                        placeholder={accountType === 'cargo' ? 'dispatch@yourcargo.com' : 'traveler@example.com'}
                         className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                       />
                     </div>
@@ -681,21 +991,213 @@ export const AuthModal: React.FC = () => {
                     </div>
                   </div>
 
+                  {accountType === 'cargo' && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                      <span>Want to unlock Freight Modes &amp; Schedules?</span>
+                      <a
+                        href={LUUKYONE_FACEBOOK_PAGE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-[#1877F2] hover:underline inline-flex items-center gap-1 shrink-0"
+                      >
+                        <span>Facebook Page</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  )}
+
                   <button
                     type="submit"
                     disabled={isLoading || isGoogleLoading}
-                    className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-sm mt-2 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    className={`w-full py-2.5 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-sm mt-2 flex items-center justify-center gap-1.5 disabled:opacity-50 ${
+                      accountType === 'cargo'
+                        ? 'bg-sky-600 hover:bg-sky-700'
+                        : 'bg-blue-600 hover:bg-blue-700'
+                    }`}
                   >
                     {isLoading ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <LogIn className="w-4 h-4" />
                     )}
-                    <span>{isLoading ? 'Signing In...' : 'Sign in'}</span>
+                    <span>
+                      {isLoading
+                        ? 'Signing In...'
+                        : accountType === 'cargo'
+                        ? 'Sign In as Cargo Service'
+                        : 'Sign in'}
+                    </span>
+                  </button>
+                </form>
+              ) : accountType === 'cargo' ? (
+                /* Cargo Service Email Registration Form (No Social Login) */
+                <form onSubmit={handleRegister} className="space-y-3 text-xs pt-1">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Cargo Service Business Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={cargoName}
+                      onChange={(e) => setCargoName(e.target.value)}
+                      placeholder="e.g. Golden Wing Express Cargo"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Business Login Email *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="dispatch@yourcargo.com"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Password * (min 8 characters)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Create a secure password (8+ chars)"
+                        className="w-full pl-3 pr-10 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Primary Country
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={cargoCountry}
+                        onChange={(e) => setCargoCountry(e.target.value)}
+                        placeholder="Myanmar"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Headquarters City
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={cargoCity}
+                        onChange={(e) => setCargoCity(e.target.value)}
+                        placeholder="Yangon"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Phone / WhatsApp
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="tel"
+                        value={cargoPhone}
+                        onKeyDown={(e) => {
+                          if ((e.key === ' ' || e.code === 'Space') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                            e.preventDefault();
+                          }
+                        }}
+                        onPaste={(e) => {
+                          const pasted =
+                            e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
+                          if (!pasted) return;
+                          e.preventDefault();
+                          const inputEl = e.currentTarget;
+                          const { nextValue, nextCaretPos } = applySanitizedDialPaste(
+                            cargoPhone,
+                            pasted,
+                            inputEl.selectionStart,
+                            inputEl.selectionEnd
+                          );
+                          setCargoPhone(nextValue);
+                          requestAnimationFrame(() => {
+                            try {
+                              inputEl.setSelectionRange(nextCaretPos, nextCaretPos);
+                            } catch {}
+                          });
+                        }}
+                        onChange={(e) => setCargoPhone(sanitizePhoneDialInput(e.target.value))}
+                        placeholder="+959..."
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Short Tagline
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={cargoTagline}
+                        onChange={(e) => setCargoTagline(e.target.value)}
+                        placeholder="Door-to-door cargo forwarding"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 text-[11px] text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                    <span>
+                      Freight Mode &amp; Schedule requires a <strong>Cargo Partner</strong> subscription.
+                    </span>
+                    <a
+                      href={LUUKYONE_FACEBOOK_PAGE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-[#1877F2] hover:underline shrink-0 inline-flex items-center gap-1"
+                    >
+                      <span>Facebook</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-sm mt-2 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    {isLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Truck className="w-4 h-4" />
+                    )}
+                    <span>{isLoading ? 'Creating Cargo Account...' : 'Create Cargo Service Account'}</span>
                   </button>
                 </form>
               ) : (
-                /* Registration Form */
+                /* Traveler Registration Form */
                 <form onSubmit={handleRegister} className="space-y-3 text-xs pt-1">
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Name *</label>
@@ -810,14 +1312,13 @@ export const AuthModal: React.FC = () => {
                     ) : (
                       <UserPlus className="w-4 h-4" />
                     )}
-                    <span>{isLoading ? 'Creating Account...' : 'Register Firebase Account'}</span>
+                    <span>{isLoading ? 'Creating Account...' : 'Register Account'}</span>
                   </button>
                 </form>
               )}
             </div>
           )}
         </div>
-
       </div>
     </div>
   );

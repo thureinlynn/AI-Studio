@@ -1,13 +1,29 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
+  CargoCredentialSummary,
   CargoPartner,
   PartnerAnnouncement,
   PartnerBranchAddress,
   PartnerFreightMode,
   PartnerMessagingContact,
   PartnerPhoneContact,
+  PartnerSubscriptionTier,
 } from '../types/partner';
-import { X, Plus, Trash2, Check, Loader2, Truck } from 'lucide-react';
+import {
+  X,
+  Plus,
+  Trash2,
+  Check,
+  Loader2,
+  Truck,
+  Crown,
+  Lock,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Facebook,
+  ExternalLink,
+} from 'lucide-react';
 import { normalizeImageInputUrl } from '../utils/adUtils';
 import {
   compressImageToDataUrl,
@@ -25,17 +41,29 @@ import {
   removeCountryFromRegionsText,
 } from '../data/countries';
 import {
+  LUUKYONE_FACEBOOK_PAGE_URL,
   appendServicesFromInput,
   applySanitizedDialPaste,
+  hasCargoPartnerSubscription,
   normalizeServiceItemsList,
   removeServiceItemAt,
   sanitizePhoneDialInput,
 } from '../utils/partnerUtils';
 
 interface CargoPartnerEditorModalProps {
-  partner: CargoPartner | null; // null = Create New Cargo Partner
+  mode?: 'admin' | 'cargo_owner';
+  partner: CargoPartner | null; // null = Create New Cargo Service (admin only)
+  initialCredential?: CargoCredentialSummary | null;
   onClose: () => void;
-  onSave: (data: Partial<CargoPartner>, isNew: boolean) => Promise<void>;
+  onSave: (
+    data: Partial<CargoPartner>,
+    isNew: boolean,
+    credentialPayload?: {
+      email?: string;
+      password?: string;
+      subscriptionTier: PartnerSubscriptionTier;
+    }
+  ) => Promise<void>;
 }
 
 type EditorTab = 'general' | 'regions' | 'branches' | 'contacts';
@@ -102,17 +130,30 @@ const createEmptyPartnerDraft = (): CargoPartner => ({
 });
 
 export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = ({
+  mode = 'admin',
   partner,
+  initialCredential = null,
   onClose,
   onSave,
 }) => {
-  const isNew = partner === null;
+  const isOwnerMode = mode === 'cargo_owner';
+  const isNew = !isOwnerMode && partner === null;
   const initial = partner ? structuredClone(partner) : createEmptyPartnerDraft();
+  const isPartnerSubscribed = hasCargoPartnerSubscription(initial);
+  const canEditFreightModes = !isOwnerMode || isPartnerSubscribed;
 
   const [tab, setTab] = useState<EditorTab>('general');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Admin-only Cargo login credentials & subscription tier
+  const [subscriptionTier, setSubscriptionTier] = useState<PartnerSubscriptionTier>(() =>
+    hasCargoPartnerSubscription(initial) ? 'cargo_partner' : 'free'
+  );
+  const [accountEmail, setAccountEmail] = useState(initialCredential?.email || initial.accountEmail || '');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [showAccountPassword, setShowAccountPassword] = useState(false);
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -370,6 +411,25 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       return;
     }
 
+    if (!isOwnerMode) {
+      const cleanEmail = accountEmail.trim().toLowerCase();
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setErrorMsg('Please enter a valid Cargo Service login email address.');
+        setTab('general');
+        return;
+      }
+      if (accountPassword && accountPassword.length < 8) {
+        setErrorMsg('Cargo Service login password must be at least 8 characters long.');
+        setTab('general');
+        return;
+      }
+      if (cleanEmail && !initialCredential?.hasPassword && !accountPassword) {
+        setErrorMsg('Please set an initial password (min 8 characters) for this Cargo Service login email.');
+        setTab('general');
+        return;
+      }
+    }
+
     const parsedRegions = parseCommaSeparatedCountries(regionsText).map((country) => ({ country }));
 
     const parseLines = (raw: string) =>
@@ -381,7 +441,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
     const finalServices = appendServicesFromInput(servicesList, serviceDraft);
 
     const payload: Partial<CargoPartner> = {
-      ...(id.trim() ? { id: id.trim().toLowerCase() } : {}),
+      ...(!isOwnerMode && id.trim() ? { id: id.trim().toLowerCase() } : {}),
       name: name.trim(),
       shortName: shortName.trim() || name.trim(),
       categoryLabel: categoryLabel.trim() || 'Cargo Service',
@@ -393,17 +453,21 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
         normalizeImageInputUrl(logoUrl) || initial.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
       websiteUrl: websiteUrl.trim(),
       establishedYear: establishedYear.trim(),
-      isActive,
+      ...(!isOwnerMode ? { isActive, subscriptionTier } : {}),
       serviceRegions: parsedRegions,
       servicesOffered: finalServices,
-      freightModes: freightModes
-        .filter((m) => m.title.trim() || m.transitTime.trim() || m.cutOffSchedule.trim())
-        .map((m) => ({
-          ...m,
-          title:
-            m.title.trim() ||
-            `${m.mode.charAt(0).toUpperCase()}${m.mode.slice(1)} Freight`,
-        })),
+      ...(canEditFreightModes
+        ? {
+            freightModes: freightModes
+              .filter((m) => m.title.trim() || m.transitTime.trim() || m.cutOffSchedule.trim())
+              .map((m) => ({
+                ...m,
+                title:
+                  m.title.trim() ||
+                  `${m.mode.charAt(0).toUpperCase()}${m.mode.slice(1)} Freight`,
+              })),
+          }
+        : {}),
       addresses: addresses.filter((a) => a.branchName.trim() || a.addressLine.trim()),
       businessHours: {
         timezone: timezone.trim() || 'MMT (UTC+6:30)',
@@ -430,9 +494,17 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       warehouseLabelingSteps: parseLines(labelingStepsText),
     };
 
+    const credentialPayload = !isOwnerMode
+      ? {
+          ...(accountEmail.trim() ? { email: accountEmail.trim().toLowerCase() } : {}),
+          ...(accountPassword ? { password: accountPassword } : {}),
+          subscriptionTier,
+        }
+      : undefined;
+
     setIsSaving(true);
     try {
-      await onSave(payload, isNew);
+      await onSave(payload, isNew, credentialPayload);
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to save cargo service.');
@@ -504,6 +576,47 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
 
           {tab === 'general' && (
             <div className="space-y-3">
+              {isOwnerMode && (
+                <div
+                  data-testid="owner-subscription-status-card"
+                  className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isPartnerSubscribed
+                      ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60'
+                      : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                      {isPartnerSubscribed ? (
+                        <Crown className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      )}
+                      <span>
+                        {isPartnerSubscribed ? 'Cargo Partner Subscription Active' : 'Free Cargo Service Plan'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {isPartnerSubscribed
+                        ? 'Your account has full access to update company info, regions, branches, contacts, announcements, and Freight Mode & Schedule.'
+                        : 'You can freely edit your profile, branches, contacts, regions, and announcements. To add or update Freight Mode & Schedule, subscribe as a Cargo Partner via our Facebook page.'}
+                    </p>
+                  </div>
+                  {!isPartnerSubscribed && (
+                    <a
+                      href={LUUKYONE_FACEBOOK_PAGE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-[11px] shadow-xs transition-colors"
+                    >
+                      <Facebook className="w-3.5 h-3.5 fill-current" />
+                      <span>Contact Facebook Page</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -534,20 +647,22 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    URL Slug ID {isNew ? '(optional)' : '(locked)'}
-                  </label>
-                  <input
-                    type="text"
-                    disabled={!isNew}
-                    value={id}
-                    onChange={(e) => setId(e.target.value.toLowerCase().replace(/[^a-z0-9-_]/g, ''))}
-                    placeholder="auto-generated-from-name"
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white disabled:opacity-60"
-                  />
-                </div>
+              <div className={`grid grid-cols-1 ${isOwnerMode ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
+                {!isOwnerMode && (
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      URL Slug ID {isNew ? '(optional)' : '(locked)'}
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isNew}
+                      value={id}
+                      onChange={(e) => setId(e.target.value.toLowerCase().replace(/[^a-z0-9-_]/g, ''))}
+                      placeholder="auto-generated-from-name"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white disabled:opacity-60"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Category Badge
@@ -677,14 +792,80 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 pt-1 cursor-pointer text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={isActive}
-                  onChange={(e) => setIsActive(e.target.checked)}
-                />
-                <span className="font-semibold">Show this Cargo Service card in the public feed</span>
-              </label>
+              {!isOwnerMode && (
+                <>
+                  <label className="flex items-center gap-2 pt-1 cursor-pointer text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={isActive}
+                      onChange={(e) => setIsActive(e.target.checked)}
+                    />
+                    <span className="font-semibold">Show this Cargo Service card in the public feed</span>
+                  </label>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <KeyRound className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span>Cargo Service Login Credentials &amp; Subscription</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Email/password for direct Cargo Service login
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Subscription Tier
+                        </label>
+                        <select
+                          value={subscriptionTier}
+                          onChange={(e) => setSubscriptionTier(e.target.value as PartnerSubscriptionTier)}
+                          className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                        >
+                          <option value="free">Free Plan (Basic Info Only)</option>
+                          <option value="cargo_partner">Cargo Partner (Freight Modes Unlocked)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Login Email
+                        </label>
+                        <input
+                          type="email"
+                          value={accountEmail}
+                          onChange={(e) => setAccountEmail(e.target.value)}
+                          placeholder="service@cargo.com"
+                          className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          {initialCredential?.hasPassword ? 'New Password (optional)' : 'Login Password (min 8 chars)'}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showAccountPassword ? 'text' : 'password'}
+                            value={accountPassword}
+                            onChange={(e) => setAccountPassword(e.target.value)}
+                            placeholder={initialCredential?.hasPassword ? '•••••••• (unchanged)' : 'Min 8 characters'}
+                            className="w-full pl-3 pr-9 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowAccountPassword((s) => !s)}
+                            aria-label={showAccountPassword ? 'Hide login password' : 'Show login password'}
+                            className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                          >
+                            {showAccountPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -899,126 +1080,195 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">Freight Modes</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFreightModes((prev) => [
-                        ...prev,
-                        {
-                          mode: 'air',
-                          title: 'Air Cargo',
-                          transitTime: '3 – 5 Days',
-                          cutOffSchedule: 'Daily intake',
-                          minWeight: '1 kg',
-                          rateNote: 'Actual or volumetric weight',
-                          highlights: [],
-                        },
-                      ])
-                    }
-                    className="px-2.5 py-1 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Freight Mode
-                  </button>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Freight Mode &amp; Schedule
+                    </span>
+                    {isOwnerMode && isPartnerSubscribed && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        <Crown className="w-2.5 h-2.5" />
+                        <span>Cargo Partner Active</span>
+                      </span>
+                    )}
+                  </div>
+                  {canEditFreightModes && (
+                    <button
+                      type="button"
+                      data-testid="add-freight-mode-btn"
+                      onClick={() =>
+                        setFreightModes((prev) => [
+                          ...prev,
+                          {
+                            mode: 'air',
+                            title: 'Air Cargo',
+                            transitTime: '3 – 5 Days',
+                            cutOffSchedule: 'Daily intake',
+                            minWeight: '1 kg',
+                            rateNote: 'Actual or volumetric weight',
+                            highlights: [],
+                          },
+                        ])
+                      }
+                      className="px-2.5 py-1 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Freight Mode
+                    </button>
+                  )}
                 </div>
 
-                {freightModes.map((fm, idx) => (
+                {!canEditFreightModes ? (
                   <div
-                    key={idx}
-                    className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2"
+                    data-testid="freight-mode-locked-banner"
+                    className="p-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 space-y-3"
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <select
-                        value={fm.mode}
-                        aria-label={`Freight mode type ${idx + 1}`}
-                        onChange={(e) =>
-                          setFreightModes((prev) =>
-                            prev.map((item, i) =>
-                              i === idx ? { ...item, mode: e.target.value as PartnerFreightMode['mode'] } : item
-                            )
-                          )
-                        }
-                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                      >
-                        <option value="air">Air Freight</option>
-                        <option value="sea">Sea Freight</option>
-                        <option value="land">Land / Express Truck</option>
-                        <option value="express">Express Courier</option>
-                        <option value="ecommerce">E-Commerce Parcel</option>
-                      </select>
-                      <input
-                        type="text"
-                        value={fm.title}
-                        onChange={(e) =>
-                          setFreightModes((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item))
-                          )
-                        }
-                        placeholder="Title (e.g. Air Cargo Express)"
-                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                      />
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={fm.minWeight || ''}
-                          onChange={(e) =>
-                            setFreightModes((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, minWeight: e.target.value } : item))
-                            )
-                          }
-                          placeholder="Min weight (e.g. 1 kg)"
-                          className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setFreightModes((prev) => prev.filter((_, i) => i !== idx))}
-                          aria-label={`Remove freight mode ${idx + 1}`}
-                          className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                        <Lock className="w-4 h-4" />
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                          Cargo Partner Subscription Required
+                        </h4>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                          Adding or editing Freight Mode &amp; Schedule is a premium Cargo Partner feature. You can freely update your business info, regions, branches, contacts, and announcements on the Free Plan. Contact our Facebook page for a Cargo Partner subscription.
+                        </p>
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        value={fm.transitTime}
-                        onChange={(e) =>
-                          setFreightModes((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, transitTime: e.target.value } : item))
-                          )
-                        }
-                        placeholder="Transit time"
-                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                      />
-                      <input
-                        type="text"
-                        value={fm.cutOffSchedule}
-                        onChange={(e) =>
-                          setFreightModes((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, cutOffSchedule: e.target.value } : item))
-                          )
-                        }
-                        placeholder="Cut-off schedule"
-                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                      />
-                      <input
-                        type="text"
-                        value={fm.rateNote}
-                        onChange={(e) =>
-                          setFreightModes((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, rateNote: e.target.value } : item))
-                          )
-                        }
-                        placeholder="Rate note"
-                        className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                      />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <a
+                        href={LUUKYONE_FACEBOOK_PAGE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="freight-mode-facebook-cta"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-xs shadow-xs transition-colors"
+                      >
+                        <Facebook className="w-3.5 h-3.5 fill-current" />
+                        <span>Contact our Facebook Page</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                     </div>
+
+                    {freightModes.length > 0 && (
+                      <div className="pt-2 border-t border-amber-200/70 dark:border-amber-800/50 space-y-1.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Current Published Freight Modes (Read-Only)
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 opacity-80">
+                          {freightModes.map((fm, idx) => (
+                            <div
+                              key={idx}
+                              className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/70 text-[11px]"
+                            >
+                              <div className="font-bold text-slate-800 dark:text-slate-100">{fm.title}</div>
+                              <div className="text-slate-500 dark:text-slate-400">
+                                {fm.transitTime} · {fm.cutOffSchedule}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                ))}
+                ) : (
+                  freightModes.map((fm, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <select
+                          value={fm.mode}
+                          aria-label={`Freight mode type ${idx + 1}`}
+                          onChange={(e) =>
+                            setFreightModes((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, mode: e.target.value as PartnerFreightMode['mode'] } : item
+                              )
+                            )
+                          }
+                          className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                          <option value="air">Air Freight</option>
+                          <option value="sea">Sea Freight</option>
+                          <option value="land">Land / Express Truck</option>
+                          <option value="express">Express Courier</option>
+                          <option value="ecommerce">E-Commerce Parcel</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={fm.title}
+                          onChange={(e) =>
+                            setFreightModes((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Title (e.g. Air Cargo Express)"
+                          className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={fm.minWeight || ''}
+                            onChange={(e) =>
+                              setFreightModes((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, minWeight: e.target.value } : item))
+                              )
+                            }
+                            placeholder="Min weight (e.g. 1 kg)"
+                            className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setFreightModes((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label={`Remove freight mode ${idx + 1}`}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={fm.transitTime}
+                          onChange={(e) =>
+                            setFreightModes((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, transitTime: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Transit time"
+                          className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                        <input
+                          type="text"
+                          value={fm.cutOffSchedule}
+                          onChange={(e) =>
+                            setFreightModes((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, cutOffSchedule: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Cut-off schedule"
+                          className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                        <input
+                          type="text"
+                          value={fm.rateNote}
+                          onChange={(e) =>
+                            setFreightModes((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, rateNote: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Rate note"
+                          className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
 
               <div>
