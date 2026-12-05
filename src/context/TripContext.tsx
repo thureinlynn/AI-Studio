@@ -81,7 +81,7 @@ interface TripContextType {
   closeEditTripModal: () => void;
   openCargoOwnerEditor: (partner?: CargoPartner | null) => Promise<void>;
   closeCargoOwnerEditor: () => void;
-  upsertPartnerLocally: (partner: CargoPartner) => void;
+  upsertPartnerLocally: (partner: CargoPartner, options?: { syncFirestore?: boolean }) => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
   openSafetyModal: () => void;
@@ -337,6 +337,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [cargoPartners]);
 
   const recomputeCargoPartners = useCallback((localOverride?: CargoPartner[]) => {
+    const protectedIds = new Set<string>(sessionServerOnlyPartnerIdsRef.current);
+    if (isCargo && cargoPartnerId) {
+      protectedIds.add(cargoPartnerId.trim().toLowerCase());
+    }
     setCargoPartners((prev) => {
       const next = mergeCargoPartnerLists({
         defaults: CARGO_PARTNERS,
@@ -346,11 +350,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         deletedIds: deletedPartnerIdsRef.current,
         hasAuthoritativeFirestore:
           hasFirestorePartnerSnapshotRef.current && firestorePartnersRef.current.length > 0,
-        protectedServerIds: Array.from(sessionServerOnlyPartnerIdsRef.current),
+        protectedServerIds: Array.from(protectedIds),
       });
       return arePartnerListsEquivalent(prev, next) ? prev : next;
     });
-  }, []);
+  }, [isCargo, cargoPartnerId]);
 
   // Real-time Firestore + Server sync for Cargo Partners (always merged, never overwriting defaults)
   useEffect(() => {
@@ -622,7 +626,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const closeEditTripModal = useCallback(() => setEditingTrip(null), []);
 
   const upsertPartnerLocally = useCallback(
-    (partner: CargoPartner) => {
+    (partner: CargoPartner, options?: { syncFirestore?: boolean }) => {
       if (!partner?.id) return;
       const cleanId = partner.id.trim().toLowerCase();
       deletedPartnerIdsRef.current = deletedPartnerIdsRef.current.filter((d) => d !== cleanId);
@@ -632,42 +636,77 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         partner,
       ];
       sessionServerOnlyPartnerIdsRef.current.add(cleanId);
+
+      if (options?.syncFirestore && isAdmin && auth.currentUser) {
+        const { accountEmail: _omittedEmail, ...publicSafe } = JSON.parse(JSON.stringify(partner));
+        sessionServerOnlyPartnerIdsRef.current.delete(cleanId);
+        firestorePartnersRef.current = [
+          ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
+          publicSafe as CargoPartner,
+        ];
+        setDoc(doc(db, 'partners', cleanId), publicSafe, { merge: true }).catch(() => {});
+      }
+
       recomputeCargoPartners([
         ...cargoPartners.filter((p) => p.id.toLowerCase() !== cleanId),
         partner,
       ]);
     },
-    [cargoPartners, recomputeCargoPartners]
+    [cargoPartners, isAdmin, recomputeCargoPartners]
   );
+
+  // Refresh the signed-in Cargo Service profile (including any Admin-granted Cargo Partner upgrade)
+  useEffect(() => {
+    if (!isCargo || !cargoPartnerId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        if (!headers.Authorization || cancelled) return;
+        const res = await fetch('/api/cargo/me', { headers });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (data?.partner && !cancelled) {
+          upsertPartnerLocally(data.partner as CargoPartner);
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCargo, cargoPartnerId, selectedPartnerId, getAuthHeaders, upsertPartnerLocally]);
 
   const openCargoOwnerEditor = useCallback(
     async (explicitPartner?: CargoPartner | null) => {
+      const targetId = (cargoPartnerId || explicitPartner?.id || '').trim().toLowerCase();
+      if (targetId && isCargo) {
+        try {
+          const headers = await getAuthHeaders();
+          if (headers.Authorization) {
+            const res = await fetch('/api/cargo/me', { headers });
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.partner) {
+                upsertPartnerLocally(data.partner as CargoPartner);
+                setEditingOwnerPartner(data.partner as CargoPartner);
+                return;
+              }
+            }
+          }
+        } catch {}
+      }
       if (explicitPartner) {
         setEditingOwnerPartner(explicitPartner);
         return;
       }
-      if (!cargoPartnerId) return;
-      const cleanId = cargoPartnerId.trim().toLowerCase();
-      const localMatch = cargoPartners.find((p) => p.id.toLowerCase() === cleanId);
-      try {
-        const headers = await getAuthHeaders();
-        if (headers.Authorization) {
-          const res = await fetch('/api/cargo/me', { headers });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.partner) {
-              upsertPartnerLocally(data.partner as CargoPartner);
-              setEditingOwnerPartner(data.partner as CargoPartner);
-              return;
-            }
-          }
+      if (targetId) {
+        const localMatch = cargoPartners.find((p) => p.id.toLowerCase() === targetId);
+        if (localMatch) {
+          setEditingOwnerPartner(localMatch);
         }
-      } catch {}
-      if (localMatch) {
-        setEditingOwnerPartner(localMatch);
       }
     },
-    [cargoPartnerId, cargoPartners, getAuthHeaders, upsertPartnerLocally]
+    [cargoPartnerId, isCargo, cargoPartners, getAuthHeaders, upsertPartnerLocally]
   );
 
   const closeCargoOwnerEditor = useCallback(() => setEditingOwnerPartner(null), []);
@@ -1036,12 +1075,15 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ];
 
       if (auth.currentUser && isAdmin) {
+        const { accountEmail: _omittedEmail, ...firestoreSafePartner } = JSON.parse(
+          JSON.stringify(savedPartner)
+        );
         sessionServerOnlyPartnerIdsRef.current.delete(cleanId);
         firestorePartnersRef.current = [
           ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
-          savedPartner,
+          firestoreSafePartner as CargoPartner,
         ];
-        await setDoc(doc(db, 'partners', savedPartner.id), savedPartner, { merge: true }).catch(() => {});
+        await setDoc(doc(db, 'partners', cleanId), firestoreSafePartner, { merge: true }).catch(() => {});
       } else {
         sessionServerOnlyPartnerIdsRef.current.add(cleanId);
       }

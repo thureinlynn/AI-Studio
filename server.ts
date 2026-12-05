@@ -1092,7 +1092,16 @@ async function startServer() {
         return res.status(400).json({ error: 'Valid cargo service ID is required' });
       }
 
-      const partner = await getPartnerById(id);
+      let partner = await getPartnerById(id);
+      if (!partner && req.body?.partnerSnapshot && typeof req.body.partnerSnapshot === 'object') {
+        const snapshotRes = sanitizeCargoPartnerInput({
+          ...(req.body.partnerSnapshot as Record<string, unknown>),
+          id,
+        });
+        if (snapshotRes.partner && !snapshotRes.error) {
+          partner = await savePartner(snapshotRes.partner);
+        }
+      }
       if (!partner || partner.isDeleted) {
         return res.status(404).json({ error: 'Cargo service not found' });
       }
@@ -1101,16 +1110,28 @@ async function startServer() {
       const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
       const existingCred = await findCargoCredentialByPartnerId(id);
 
-      let updatedPartner = partner;
-      if (req.body?.subscriptionTier === 'cargo_partner' || req.body?.subscriptionTier === 'free') {
-        const nextTier = req.body.subscriptionTier;
-        if (partner.subscriptionTier !== nextTier) {
-          updatedPartner =
-            (await updatePartnerById(id, {
-              ...partner,
-              subscriptionTier: nextTier,
-              updatedAt: new Date().toISOString(),
-            })) || partner;
+      const requestedTier =
+        req.body?.subscriptionTier === 'cargo_partner' || req.body?.subscriptionTier === 'free'
+          ? req.body.subscriptionTier
+          : partner.subscriptionTier === 'cargo_partner'
+          ? 'cargo_partner'
+          : 'free';
+
+      // Validate credentials BEFORE mutating partner tier so failed email/password validation never leaves partial state
+      let validatedTargetEmail = '';
+      if (rawEmail || rawPassword || existingCred) {
+        validatedTargetEmail = rawEmail || existingCred?.email || '';
+        if (!validatedTargetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(validatedTargetEmail)) {
+          return res.status(400).json({ error: 'Valid login email address is required' });
+        }
+        if (validatedTargetEmail === EXCLUSIVE_ADMIN_EMAIL) {
+          return res.status(400).json({ error: 'Admin email cannot be assigned to a Cargo Service login' });
+        }
+        if (rawPassword && (rawPassword.length < 8 || rawPassword.length > 128)) {
+          return res.status(400).json({ error: 'Password must be between 8 and 128 characters' });
+        }
+        if (!rawPassword && !existingCred?.passwordHash) {
+          return res.status(400).json({ error: 'Password (min 8 characters) is required when creating new login credentials' });
         }
       }
 
@@ -1123,24 +1144,10 @@ async function startServer() {
           }
         : null;
 
-      if (rawEmail || rawPassword || existingCred) {
-        const targetEmail = rawEmail || existingCred?.email || '';
-        if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(targetEmail)) {
-          return res.status(400).json({ error: 'Valid login email address is required' });
-        }
-        if (targetEmail === EXCLUSIVE_ADMIN_EMAIL) {
-          return res.status(400).json({ error: 'Admin email cannot be assigned to a Cargo Service login' });
-        }
-        if (rawPassword && (rawPassword.length < 8 || rawPassword.length > 128)) {
-          return res.status(400).json({ error: 'Password must be between 8 and 128 characters' });
-        }
-        if (!rawPassword && !existingCred?.passwordHash) {
-          return res.status(400).json({ error: 'Password (min 8 characters) is required when creating new login credentials' });
-        }
-
+      if (validatedTargetEmail) {
         const credRes = await upsertCargoCredential({
           partnerId: id,
-          email: targetEmail,
+          email: validatedTargetEmail,
           ...(rawPassword ? { passwordHash: hashAdminPassword(rawPassword) } : {}),
         });
         if (credRes.error || !credRes.credential) {
@@ -1154,9 +1161,24 @@ async function startServer() {
         };
       }
 
+      const nowIso = new Date().toISOString();
+      const updatedPartner =
+        (await updatePartnerById(id, {
+          ...partner,
+          subscriptionTier: requestedTier,
+          updatedAt: nowIso,
+        })) || {
+          ...partner,
+          subscriptionTier: requestedTier,
+          updatedAt: nowIso,
+        };
+
       return res.json({
         credentialSummary,
-        partner: sanitizeCargoPartnerForPublic(updatedPartner),
+        partner: {
+          ...sanitizeCargoPartnerForPublic(updatedPartner),
+          ...(credentialSummary?.email ? { accountEmail: credentialSummary.email } : {}),
+        },
       });
     } catch (err) {
       console.error('Error saving admin cargo credentials:', err);

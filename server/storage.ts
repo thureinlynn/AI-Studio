@@ -4,6 +4,10 @@ import type { TripPost } from '../src/types/trip.ts';
 import type { CargoPartner } from '../src/types/partner.ts';
 import { CARGO_PARTNERS } from '../src/data/cargoPartners.ts';
 import { hashAdminPassword } from './adminAuth.ts';
+import {
+  fetchAllPartnersFromFirestoreRest,
+  fetchPartnerFromFirestoreRest,
+} from './firestorePartners.ts';
 
 export interface UserAccount {
   id: string;
@@ -46,6 +50,17 @@ let inMemoryPartners: CargoPartner[] = [];
 let inMemoryCargoCredentials: CargoCredentialRecord[] = [];
 let isInitialized = false;
 let bootstrapChecked = false;
+let lastFirestorePartnersSyncAt = 0;
+let firestorePartnersSyncInFlight: Promise<void> | null = null;
+const FIRESTORE_PARTNERS_SYNC_TTL_MS = 60_000;
+
+function parsePartnerUpdatedTs(partner?: Pick<CargoPartner, 'updatedAt' | 'createdAt'> | null): number {
+  if (!partner) return 0;
+  const raw = partner.updatedAt || partner.createdAt || '';
+  if (!raw) return 0;
+  const ts = new Date(raw).getTime();
+  return Number.isFinite(ts) ? ts : 0;
+}
 
 // KV Configuration (Vercel KV / Upstash Redis native integration)
 function getKvConfig() {
@@ -562,7 +577,68 @@ export async function syncUserInfoToTrips(targetUser: UserAccount): Promise<numb
 }
 
 // Cargo Partners API
-export async function getAllPartners(): Promise<CargoPartner[]> {
+async function hydratePartnersFromFirestoreIfNeeded(force: boolean = false): Promise<void> {
+  if (process.env.DISABLE_FIRESTORE_REST_SYNC === '1') return;
+  const now = Date.now();
+  if (!force && lastFirestorePartnersSyncAt > 0 && now - lastFirestorePartnersSyncAt < FIRESTORE_PARTNERS_SYNC_TTL_MS) {
+    return;
+  }
+  if (firestorePartnersSyncInFlight) {
+    return firestorePartnersSyncInFlight;
+  }
+
+  firestorePartnersSyncInFlight = (async () => {
+    try {
+      const remotePartners = await fetchAllPartnersFromFirestoreRest();
+      lastFirestorePartnersSyncAt = Date.now();
+      if (remotePartners.length === 0) return;
+
+      let changed = false;
+      const byId = new Map<string, CargoPartner>();
+      for (const p of inMemoryPartners) {
+        if (p?.id) byId.set(p.id.trim().toLowerCase(), p);
+      }
+
+      for (const remote of remotePartners) {
+        if (!remote?.id) continue;
+        const cleanId = remote.id.trim().toLowerCase();
+        const existing = byId.get(cleanId);
+        if (!existing) {
+          if (!remote.isDeleted) {
+            byId.set(cleanId, remote);
+            changed = true;
+          }
+          continue;
+        }
+        if (existing.isDeleted) {
+          continue;
+        }
+        if (remote.isDeleted) {
+          if (parsePartnerUpdatedTs(remote) >= parsePartnerUpdatedTs(existing)) {
+            byId.set(cleanId, remote);
+            changed = true;
+          }
+          continue;
+        }
+        if (parsePartnerUpdatedTs(remote) > parsePartnerUpdatedTs(existing)) {
+          byId.set(cleanId, remote);
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        inMemoryPartners = Array.from(byId.values());
+        writeFilePartners(inMemoryPartners);
+      }
+    } finally {
+      firestorePartnersSyncInFlight = null;
+    }
+  })();
+
+  return firestorePartnersSyncInFlight;
+}
+
+export async function getAllPartners(options?: { forceRemoteSync?: boolean }): Promise<CargoPartner[]> {
   initStorageSync();
   const kvPartners = await getKvData<CargoPartner[]>('luukyone_partners');
   if (kvPartners && Array.isArray(kvPartners) && kvPartners.length > 0) {
@@ -574,6 +650,8 @@ export async function getAllPartners(): Promise<CargoPartner[]> {
       inMemoryPartners = filePartners;
     }
   }
+
+  await hydratePartnersFromFirestoreIfNeeded(Boolean(options?.forceRemoteSync));
 
   // Ensure built-in default partners exist unless explicitly deleted
   const knownIds = new Set(inMemoryPartners.map((p) => p.id.toLowerCase()));
@@ -589,9 +667,24 @@ export async function getAllPartners(): Promise<CargoPartner[]> {
 }
 
 export async function getPartnerById(id: string): Promise<CargoPartner | null> {
-  const partners = await getAllPartners();
   const cleanId = id.trim().toLowerCase();
-  return partners.find((p) => p.id.toLowerCase() === cleanId) || null;
+  if (!cleanId) return null;
+
+  const partners = await getAllPartners();
+  const existing = partners.find((p) => p.id.toLowerCase() === cleanId) || null;
+  if (existing) {
+    return existing;
+  }
+
+  if (process.env.DISABLE_FIRESTORE_REST_SYNC !== '1') {
+    const remote = await fetchPartnerFromFirestoreRest(cleanId);
+    if (remote && !remote.isDeleted) {
+      await savePartner(remote);
+      return remote;
+    }
+  }
+
+  return null;
 }
 
 export async function savePartner(partner: CargoPartner): Promise<CargoPartner> {

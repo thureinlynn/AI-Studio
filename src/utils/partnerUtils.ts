@@ -594,12 +594,38 @@ export function filterMatchingCargoPartners(
   });
 }
 
+function parseTimestampValue(raw: unknown): number {
+  if (!raw) return 0;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (typeof raw === 'string') {
+    const ts = new Date(raw).getTime();
+    return Number.isFinite(ts) ? ts : 0;
+  }
+  if (raw instanceof Date) {
+    const ts = raw.getTime();
+    return Number.isFinite(ts) ? ts : 0;
+  }
+  if (typeof raw === 'object') {
+    const obj = raw as { toDate?: () => Date; seconds?: number; _seconds?: number };
+    if (typeof obj.toDate === 'function') {
+      try {
+        const ts = obj.toDate().getTime();
+        return Number.isFinite(ts) ? ts : 0;
+      } catch {
+        return 0;
+      }
+    }
+    const secs = typeof obj.seconds === 'number' ? obj.seconds : obj._seconds;
+    if (typeof secs === 'number' && Number.isFinite(secs)) {
+      return secs * 1000;
+    }
+  }
+  return 0;
+}
+
 function parseUpdatedTime(partner?: CargoPartner | null): number {
   if (!partner) return 0;
-  const raw = partner.updatedAt || partner.createdAt || '';
-  if (!raw) return 0;
-  const ts = new Date(raw).getTime();
-  return Number.isFinite(ts) ? ts : 0;
+  return parseTimestampValue(partner.updatedAt) || parseTimestampValue(partner.createdAt);
 }
 
 /**

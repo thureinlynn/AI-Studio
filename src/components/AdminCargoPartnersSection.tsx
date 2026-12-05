@@ -51,6 +51,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
   const [showInlinePassword, setShowInlinePassword] = useState(false);
   const [inlineTier, setInlineTier] = useState<PartnerSubscriptionTier>('free');
   const [isSavingInlineCreds, setIsSavingInlineCreds] = useState(false);
+  const [inlineCredError, setInlineCredError] = useState<string | null>(null);
 
   const loadCredentials = useCallback(async () => {
     if (!isAdmin) return;
@@ -90,13 +91,14 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
 
   const handleToggleCredentialsPanel = (partner: CargoPartner) => {
     const cleanId = partner.id.toLowerCase();
+    setInlineCredError(null);
     if (expandedCredPartnerId === cleanId) {
       setExpandedCredPartnerId(null);
       return;
     }
     const existingCred = credentialsByPartnerId[cleanId];
     setExpandedCredPartnerId(cleanId);
-    setInlineEmail(existingCred?.email || partner.contacts?.email || '');
+    setInlineEmail(existingCred?.email || partner.accountEmail || partner.contacts?.email || '');
     setInlinePassword('');
     setShowInlinePassword(false);
     setInlineTier(hasCargoPartnerSubscription(partner) ? 'cargo_partner' : 'free');
@@ -108,7 +110,8 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
       email?: string;
       password?: string;
       subscriptionTier: PartnerSubscriptionTier;
-    }
+    },
+    partnerSnapshot?: CargoPartner
   ) => {
     const headers = await getAuthHeaders();
     if (!headers.Authorization) {
@@ -117,7 +120,10 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
     const res = await fetch(`/api/admin/partners/${encodeURIComponent(partnerId)}/credentials`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        ...(partnerSnapshot ? { partnerSnapshot } : {}),
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -130,20 +136,40 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
       }));
     }
     if (data?.partner) {
-      upsertPartnerLocally(data.partner as CargoPartner);
+      upsertPartnerLocally(data.partner as CargoPartner, { syncFirestore: true });
     }
   };
 
   const handleSubmitInlineCredentials = async (e: React.FormEvent, partner: CargoPartner) => {
     e.preventDefault();
     onFeedback(null);
+    setInlineCredError(null);
+    const cleanEmail = inlineEmail.trim().toLowerCase();
+    const existingCred = credentialsByPartnerId[partner.id.toLowerCase()];
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setInlineCredError('Please enter a valid login email address.');
+      return;
+    }
+    if (inlinePassword && inlinePassword.length < 8) {
+      setInlineCredError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (!inlinePassword && !existingCred?.hasPassword) {
+      setInlineCredError('Please enter an initial password (at least 8 characters).');
+      return;
+    }
+
     setIsSavingInlineCreds(true);
     try {
-      await handleSaveCredentialsForPartner(partner.id, {
-        email: inlineEmail.trim().toLowerCase(),
-        ...(inlinePassword ? { password: inlinePassword } : {}),
-        subscriptionTier: inlineTier,
-      });
+      await handleSaveCredentialsForPartner(
+        partner.id,
+        {
+          email: cleanEmail,
+          ...(inlinePassword ? { password: inlinePassword } : {}),
+          subscriptionTier: inlineTier,
+        },
+        partner
+      );
       setInlinePassword('');
       setExpandedCredPartnerId(null);
       onFeedback({
@@ -153,9 +179,11 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
         } for "${partner.shortName || partner.name}".`,
       });
     } catch (err: any) {
+      const message = err?.message || 'Failed to save login credentials.';
+      setInlineCredError(message);
       onFeedback({
         type: 'error',
-        message: err?.message || 'Failed to save login credentials.',
+        message,
       });
     } finally {
       setIsSavingInlineCreds(false);
@@ -190,13 +218,16 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
       isNew
     );
 
-    if (
-      credentialPayload &&
-      (credentialPayload.email?.trim() ||
-        credentialPayload.password ||
-        credentialPayload.subscriptionTier !== saved.subscriptionTier)
-    ) {
-      await handleSaveCredentialsForPartner(saved.id, credentialPayload);
+    if (credentialPayload) {
+      const existingCred = credentialsByPartnerId[saved.id.toLowerCase()];
+      const shouldUpdateCreds =
+        Boolean(credentialPayload.email?.trim()) ||
+        Boolean(credentialPayload.password) ||
+        credentialPayload.subscriptionTier !== saved.subscriptionTier ||
+        Boolean(existingCred);
+      if (shouldUpdateCreds) {
+        await handleSaveCredentialsForPartner(saved.id, credentialPayload, saved);
+      }
     }
 
     await loadCredentials();
@@ -446,6 +477,12 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                         Assign email &amp; password so this service can sign in independently
                       </span>
                     </div>
+
+                    {inlineCredError && (
+                      <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 font-medium">
+                        {inlineCredError}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div>
