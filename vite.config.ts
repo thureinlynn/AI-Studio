@@ -4,12 +4,62 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+const DEV_PWA_NOOP_VIRTUAL_ID = '\0/@vite-plugin-pwa/pwa-entry-point-loaded';
+
+function createDevPwaGuardPlugin() {
+  const selfDestroyingDevSw = `self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {}
+    try {
+      await self.registration.unregister();
+    } catch {}
+  })());
+});`;
+
+  return {
+    name: 'disable-pwa-dev-hmr-guard',
+    apply: 'serve' as const,
+    enforce: 'pre' as const,
+    resolveId(id: string) {
+      if (id === '/@vite-plugin-pwa/pwa-entry-point-loaded') {
+        return DEV_PWA_NOOP_VIRTUAL_ID;
+      }
+      return null;
+    },
+    load(id: string) {
+      if (id === DEV_PWA_NOOP_VIRTUAL_ID) {
+        return 'export default function registerDevSW() {}\n';
+      }
+      return null;
+    },
+    configureServer(server: any) {
+      server.middlewares.use((req: any, res: any, next: () => void) => {
+        const cleanUrl = (req.url || '').split('?')[0];
+        if (cleanUrl === '/dev-sw.js') {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(selfDestroyingDevSw);
+          return;
+        }
+        next();
+      });
+    },
+  };
+}
+
+export default defineConfig(({command}) => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      createDevPwaGuardPlugin(),
       VitePWA({
+        disable: command === 'serve',
         registerType: 'autoUpdate',
         includeAssets: [
           'apple-touch-icon.png',
