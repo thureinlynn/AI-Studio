@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import { TripProvider, useTrips } from './context/TripContext';
@@ -17,6 +17,8 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { MobilePWAInstallAlert } from './components/MobilePWAInstallAlert';
 import { Footer } from './components/Footer';
 import { SEO } from './components/SEO';
+import { ViewErrorBoundary } from './components/ViewErrorBoundary';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import {
   SITE_TITLE,
   DEFAULT_DESCRIPTION,
@@ -24,55 +26,62 @@ import {
   generateBreadcrumbJsonLd,
 } from './utils/seoUtils';
 
-const TripDetail = lazy(() =>
+const TripDetail = lazyWithRetry(() =>
   import('./components/TripDetail').then((m) => ({ default: m.TripDetail }))
 );
-const CargoPartnerDetail = lazy(() =>
+const CargoPartnerDetail = lazyWithRetry(() =>
   import('./components/CargoPartnerDetail').then((m) => ({ default: m.CargoPartnerDetail }))
 );
-const HowItWorksView = lazy(() =>
-  import('./components/HowItWorksView').then((m) => ({ default: m.HowItWorksView }))
+const HowItWorksView = lazyWithRetry(
+  () => import('./components/HowItWorksView').then((m) => ({ default: m.HowItWorksView })),
+  { recoveryTab: 'how_it_works' }
 );
-const MyTripsView = lazy(() =>
-  import('./components/MyTripsView').then((m) => ({ default: m.MyTripsView }))
+const MyTripsView = lazyWithRetry(
+  () => import('./components/MyTripsView').then((m) => ({ default: m.MyTripsView })),
+  { recoveryTab: 'my_trips' }
 );
-const SettingsView = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+const SettingsView = lazyWithRetry(
+  () => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+  { recoveryTab: 'settings' }
 );
-const PostTripModal = lazy(() =>
+const PostTripModal = lazyWithRetry(() =>
   import('./components/PostTripModal').then((m) => ({ default: m.PostTripModal }))
 );
-const AuthModal = lazy(() =>
+const AuthModal = lazyWithRetry(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
-const SafetyModal = lazy(() =>
+const SafetyModal = lazyWithRetry(() =>
   import('./components/SafetyModal').then((m) => ({ default: m.SafetyModal }))
 );
-const PublicProfileModal = lazy(() =>
+const PublicProfileModal = lazyWithRetry(() =>
   import('./components/PublicProfileModal').then((m) => ({ default: m.PublicProfileModal }))
 );
-const ConfirmDialogModal = lazy(() =>
+const ConfirmDialogModal = lazyWithRetry(() =>
   import('./components/ConfirmDialogModal').then((m) => ({ default: m.ConfirmDialogModal }))
 );
-const VolumetricCalculatorModal = lazy(() =>
+const VolumetricCalculatorModal = lazyWithRetry(() =>
   import('./components/VolumetricCalculatorModal').then((m) => ({
     default: m.VolumetricCalculatorModal,
   }))
 );
-const AdminDashboardView = lazy(() =>
-  import('./components/AdminDashboardView').then((m) => ({
-    default: m.AdminDashboardView,
-  }))
+const AdminDashboardView = lazyWithRetry(
+  () =>
+    import('./components/AdminDashboardView').then((m) => ({
+      default: m.AdminDashboardView,
+    })),
+  { recoveryTab: 'admin' }
 );
-const EditTripModal = lazy(() =>
+const EditTripModal = lazyWithRetry(() =>
   import('./components/EditTripModal').then((m) => ({
     default: m.EditTripModal,
   }))
 );
-const CargoPartnersView = lazy(() =>
-  import('./components/CargoPartnersView').then((m) => ({
-    default: m.CargoPartnersView,
-  }))
+const CargoPartnersView = lazyWithRetry(
+  () =>
+    import('./components/CargoPartnersView').then((m) => ({
+      default: m.CargoPartnersView,
+    })),
+  { recoveryTab: 'cargo' }
 );
 
 const ViewLoader: React.FC = () => (
@@ -100,6 +109,7 @@ const AppContent: React.FC = () => {
     closeEditTripModal,
     closeCalculatorModal,
     activeTab,
+    setActiveTab,
   } = useTrips();
 
   // Active page dynamic SEO metadata
@@ -190,95 +200,110 @@ const AppContent: React.FC = () => {
       {/* Main View Router */}
       <main className="flex-1">
         <MobilePWAInstallAlert />
-        {selectedPartner ? (
-          <Suspense fallback={<ViewLoader />}>
-            <CargoPartnerDetail partner={selectedPartner} />
-          </Suspense>
-        ) : selectedPartnerId ? (
-          <div className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">Cargo service not found</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              This cargo service page may have moved or is unavailable.
-            </p>
-            <button
-              type="button"
-              onClick={closePartnerDetail}
-              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
-            >
-              Back to all listings
-            </button>
-          </div>
-        ) : selectedTrip ? (
-          <Suspense fallback={<ViewLoader />}>
-            <TripDetail trip={selectedTrip} />
-          </Suspense>
-        ) : selectedTripId ? (
-          isLoadingTrips ? (
-            <div className="max-w-3xl mx-auto px-4 py-24 text-center space-y-3">
-              <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
-              <p className="text-sm text-slate-500 dark:text-slate-400">Loading trip details...</p>
-            </div>
-          ) : (
+        <ViewErrorBoundary
+          resetKey={`${activeTab}:${selectedTripId ?? ''}:${selectedPartnerId ?? ''}`}
+          recoveryTab={activeTab}
+          onGoHome={() => {
+            closeTripDetail();
+            closePartnerDetail();
+            setActiveTab('browse');
+          }}
+        >
+          {selectedPartner ? (
+            <Suspense fallback={<ViewLoader />}>
+              <CargoPartnerDetail partner={selectedPartner} />
+            </Suspense>
+          ) : selectedPartnerId ? (
             <div className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">Trip listing not found</h2>
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">Cargo service not found</h2>
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                This trip may have been removed or expired.
+                This cargo service page may have moved or is unavailable.
               </p>
               <button
                 type="button"
-                onClick={closeTripDetail}
+                onClick={closePartnerDetail}
                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
               >
-                Back to all trips
+                Back to all listings
               </button>
             </div>
-          )
-        ) : activeTab === 'cargo' ? (
-          <Suspense fallback={<ViewLoader />}>
-            <CargoPartnersView />
-          </Suspense>
-        ) : activeTab === 'settings' ? (
-          <Suspense fallback={<ViewLoader />}>
-            <SettingsView />
-          </Suspense>
-        ) : activeTab === 'how_it_works' ? (
-          <Suspense fallback={<ViewLoader />}>
-            <HowItWorksView />
-          </Suspense>
-        ) : activeTab === 'admin' ? (
-          <Suspense fallback={<ViewLoader />}>
-            <AdminDashboardView />
-          </Suspense>
-        ) : activeTab === 'my_trips' ? (
-          <Suspense fallback={<ViewLoader />}>
-            <MyTripsView />
-          </Suspense>
-        ) : (
-          <div>
-            <SearchBar />
-            <TripList />
-          </div>
-        )}
+          ) : selectedTrip ? (
+            <Suspense fallback={<ViewLoader />}>
+              <TripDetail trip={selectedTrip} />
+            </Suspense>
+          ) : selectedTripId ? (
+            isLoadingTrips ? (
+              <div className="max-w-3xl mx-auto px-4 py-24 text-center space-y-3">
+                <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                <p className="text-sm text-slate-500 dark:text-slate-400">Loading trip details...</p>
+              </div>
+            ) : (
+              <div className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">Trip listing not found</h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  This trip may have been removed or expired.
+                </p>
+                <button
+                  type="button"
+                  onClick={closeTripDetail}
+                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                >
+                  Back to all trips
+                </button>
+              </div>
+            )
+          ) : activeTab === 'cargo' ? (
+            <Suspense fallback={<ViewLoader />}>
+              <CargoPartnersView />
+            </Suspense>
+          ) : activeTab === 'settings' ? (
+            <Suspense fallback={<ViewLoader />}>
+              <SettingsView />
+            </Suspense>
+          ) : activeTab === 'how_it_works' ? (
+            <Suspense fallback={<ViewLoader />}>
+              <HowItWorksView />
+            </Suspense>
+          ) : activeTab === 'admin' ? (
+            <Suspense fallback={<ViewLoader />}>
+              <AdminDashboardView />
+            </Suspense>
+          ) : activeTab === 'my_trips' ? (
+            <Suspense fallback={<ViewLoader />}>
+              <MyTripsView />
+            </Suspense>
+          ) : (
+            <div>
+              <SearchBar />
+              <TripList />
+            </div>
+          )}
+        </ViewErrorBoundary>
       </main>
 
       {/* Footer */}
       <Footer />
 
       {/* Modals & Dialogs (lazy-loaded & mounted only when open) */}
-      <Suspense fallback={null}>
-        {isPostModalOpen && <PostTripModal />}
-        {Boolean(editingTrip) && <EditTripModal trip={editingTrip!} onClose={closeEditTripModal} />}
-        {isAuthModalOpen && <AuthModal />}
-        {isSafetyModalOpen && <SafetyModal />}
-        {Boolean(publicProfileTraveler) && <PublicProfileModal />}
-        {Boolean(confirmDialog) && <ConfirmDialogModal />}
-        {isCalculatorModalOpen && (
-          <VolumetricCalculatorModal
-            isOpen={isCalculatorModalOpen}
-            onClose={closeCalculatorModal}
-          />
-        )}
-      </Suspense>
+      <ViewErrorBoundary
+        compact
+        resetKey={`${isPostModalOpen}-${Boolean(editingTrip)}-${isAuthModalOpen}-${isSafetyModalOpen}-${Boolean(publicProfileTraveler)}-${Boolean(confirmDialog)}-${isCalculatorModalOpen}`}
+      >
+        <Suspense fallback={null}>
+          {isPostModalOpen && <PostTripModal />}
+          {Boolean(editingTrip) && <EditTripModal trip={editingTrip!} onClose={closeEditTripModal} />}
+          {isAuthModalOpen && <AuthModal />}
+          {isSafetyModalOpen && <SafetyModal />}
+          {Boolean(publicProfileTraveler) && <PublicProfileModal />}
+          {Boolean(confirmDialog) && <ConfirmDialogModal />}
+          {isCalculatorModalOpen && (
+            <VolumetricCalculatorModal
+              isOpen={isCalculatorModalOpen}
+              onClose={closeCalculatorModal}
+            />
+          )}
+        </Suspense>
+      </ViewErrorBoundary>
 
       {/* Mobile Touch Navigation Anchor */}
       <MobileNav />

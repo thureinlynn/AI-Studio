@@ -21,6 +21,7 @@ import {
   mergeCargoPartnerLists,
 } from '../utils/partnerUtils';
 import { useAuth } from './AuthContext';
+import { consumeRecoveryTab } from '../utils/lazyWithRetry';
 
 export interface PublicTravelerInfo {
   name: string;
@@ -226,7 +227,22 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const closeConfirmDialog = useCallback(() => setConfirmDialog(null), []);
 
-  const [activeTab, setActiveTabState] = useState<AppTab>('browse');
+  const [activeTab, setActiveTabState] = useState<AppTab>(() => {
+    const recovered = consumeRecoveryTab();
+    const allowed: readonly AppTab[] = [
+      'browse',
+      'cargo',
+      'how_it_works',
+      'safety',
+      'my_trips',
+      'settings',
+      'admin',
+    ];
+    if (recovered && (allowed as readonly string[]).includes(recovered)) {
+      return recovered as AppTab;
+    }
+    return 'browse';
+  });
 
   const setActiveTab = useCallback((tab: AppTab) => {
     setActiveTabState(tab);

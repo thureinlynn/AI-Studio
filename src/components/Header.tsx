@@ -5,11 +5,17 @@ import { useLanguage } from '../context/LanguageContext';
 import { normalizeAvatarUrl, handleAvatarImageError } from '../utils/userUtils';
 import { Plus, ShieldAlert, User, Calculator } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { useTheme } from '../context/ThemeContext';
+
+const LIGHT_LOGO_SRC = '/assets/aistudio/1793174899099_3f8af047.png';
+const DARK_LOGO_SRC = '/assets/aistudio/Gemini_Generated_Image_7rcasw7rcasw7rca_f11ea2e8.png';
 
 export const Header: React.FC = () => {
   const { openPostModal, openAuthModal, openSafetyModal, openCalculatorModal, activeTab, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
   const { user, isAuthenticated, isAdmin } = useAuth();
   const { t } = useLanguage();
+  const { isDark } = useTheme();
+  const logoSrc = isDark ? DARK_LOGO_SRC : LIGHT_LOGO_SRC;
 
   const headerAvatar = user ? normalizeAvatarUrl(user.avatarUrl, user.id, user) : '';
 
@@ -31,7 +37,7 @@ export const Header: React.FC = () => {
         >
           <div className="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl overflow-hidden flex items-center justify-center shrink-0">
             <img
-              src="/assets/aistudio/1793174899099_3f8af047.png"
+              src={logoSrc}
               alt="LuuKyone Logo"
               width={48}
               height={48}

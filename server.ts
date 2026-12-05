@@ -240,6 +240,17 @@ async function startServer() {
     }
   });
 
+  app.get('/favicon.ico', (_req, res) => {
+    const publicFavicon = path.resolve(__dirname, 'public/assets/aistudio/Gemini_Generated_Image_en5reben5reben5r_ce50cdb2.png');
+    const distFavicon = path.resolve(distPath, 'assets/aistudio/Gemini_Generated_Image_en5reben5reben5r_ce50cdb2.png');
+    const targetPath = fs.existsSync(publicFavicon) ? publicFavicon : distFavicon;
+    if (fs.existsSync(targetPath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.type('image/png').sendFile(targetPath);
+    }
+    return res.status(404).end();
+  });
+
   app.get('/robots.txt', (req, res) => {
     const robotsPath = path.resolve(__dirname, 'public/robots.txt');
     if (fs.existsSync(robotsPath)) {

@@ -2,10 +2,16 @@ import React from 'react';
 import { useTrips, type AppTab } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ShieldAlert } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
+
+const LIGHT_LOGO_SRC = '/assets/aistudio/1793174899099_3f8af047.png';
+const DARK_LOGO_SRC = '/assets/aistudio/Gemini_Generated_Image_7rcasw7rcasw7rca_f11ea2e8.png';
 
 export const Footer: React.FC = () => {
   const { openSafetyModal, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
   const { t } = useLanguage();
+  const { isDark } = useTheme();
+  const logoSrc = isDark ? DARK_LOGO_SRC : LIGHT_LOGO_SRC;
 
   const handleTab = (tab: AppTab) => {
     closeTripDetail();
@@ -20,7 +26,7 @@ export const Footer: React.FC = () => {
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center shrink-0">
               <img
-                src="/assets/aistudio/1793174899099_3f8af047.png"
+                src={logoSrc}
                 alt="LuuKyone Logo"
                 className="w-full h-full object-contain scale-105"
               />

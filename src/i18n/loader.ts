@@ -1,4 +1,5 @@
 import { EN_TRANSLATIONS, TranslationKey } from './en';
+import { loadModuleWithRetry } from '../utils/lazyWithRetry';
 
 export type Language = 'en' | 'my' | 'zh' | 'ar' | 'es' | 'de' | 'fr' | 'it' | 'ja' | 'ko' | 'hi' | 'th';
 
@@ -74,7 +75,7 @@ export async function loadLocale(language: Language): Promise<void> {
     return existing;
   }
 
-  const loadPromise = importLocaleModule(language)
+  const loadPromise = loadModuleWithRetry(() => importLocaleModule(language))
     .then((mod) => {
       if (mod?.default) {
         localeCache.set(language, mod.default);
