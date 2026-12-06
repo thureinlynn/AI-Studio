@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import {
   verifyFirebaseIdToken,
+  verifyRequestAuth,
   sanitizeTripInput,
   sanitizeTripUpdate,
   sanitizeUserInput,
@@ -32,6 +35,8 @@ import {
   verifyAdminSessionToken,
   issueCargoSessionToken,
   verifyCargoSessionToken,
+  issueUserSessionToken,
+  verifyUserSessionToken,
 } from './adminAuth.ts';
 import {
   saveUser,
@@ -40,7 +45,19 @@ import {
   saveTrip,
   getTripById,
   deleteTripsByUserId,
+  getAllPartners,
+  getPartnerById,
+  savePartner,
+  deletePartnerById,
+  upsertCargoCredential,
+  findCargoCredentialByEmail,
+  findCargoCredentialByPartnerId,
+  deleteCargoCredentialByPartnerId,
 } from './storage.ts';
+import {
+  parseFirestoreValue,
+  parseFirestorePartnerDocument,
+} from './firestorePartners.ts';
 
 function base64UrlEncode(input: Buffer | string): string {
   return Buffer.from(input)
@@ -889,11 +906,215 @@ test('sanitizeCargoRegistrationInput validates email-only Cargo signup and sanit
   const publicView = sanitizeCargoPartnerForPublic({
     ...registered.partner,
     accountEmail: 'private-login@deltastar.com',
+    hasAccount: true,
   }) as Record<string, any>;
   assert.equal('accountEmail' in publicView, false);
+  assert.equal('hasAccount' in publicView, false);
   assert.equal(publicView.subscriptionTier, 'free');
 });
 
+test('user session tokens verify HMAC scope via verifyRequestAuth, reject tampering/expiry, and cannot escalate to admin or cargo', async () => {
+  const token = issueUserSessionToken(
+    {
+      uid: 'traveler-unit-1',
+      email: 'Traveler.Unit@Example.com ',
+      name: 'Traveler Unit',
+    },
+    { ttlSeconds: 120 }
+  );
 
+  const verified = verifyUserSessionToken(`Bearer ${token}`);
+  assert.ok(verified);
+  assert.equal(verified.role, 'user');
+  assert.equal(verified.email, 'traveler.unit@example.com');
 
+  const reqAuth = await verifyRequestAuth(`Bearer ${token}`);
+  assert.ok(reqAuth);
+  assert.equal(reqAuth.uid, 'traveler-unit-1');
+  assert.equal(reqAuth.signInProvider, 'user_token');
+  assert.equal(isServerAdmin(reqAuth), false);
+  assert.equal(verifyAdminSessionToken(token), null);
+  assert.equal(verifyCargoSessionToken(token), null);
 
+  // Tampered payload rejected
+  const [headerB64, _payloadB64, sigB64] = token.split('.');
+  const forged = base64UrlEncode(
+    JSON.stringify({
+      uid: 'traveler-unit-1',
+      email: 'luukyone.app@gmail.com',
+      name: 'Forged',
+      role: 'admin',
+      typ: 'LKU',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 600,
+    })
+  );
+  assert.equal(verifyUserSessionToken(`${headerB64}.${forged}.${sigB64}`), null);
+
+  // Expired token rejected
+  const expired = issueUserSessionToken(
+    {
+      uid: 'traveler-unit-1',
+      email: 'traveler.unit@example.com',
+      name: 'Traveler Unit',
+    },
+    { ttlSeconds: -5 }
+  );
+  assert.equal(verifyUserSessionToken(expired), null);
+});
+
+test('upsertCargoCredential rotates email/password, invalidates old credentials, enforces unique email, and loads offline partners cleanly', async () => {
+  const prevSyncFlag = process.env.DISABLE_FIRESTORE_REST_SYNC;
+  process.env.DISABLE_FIRESTORE_REST_SYNC = '1';
+
+  const trackedFiles = [
+    path.join('/tmp', 'partners.json'),
+    path.join('/tmp', 'cargo_credentials.json'),
+    path.resolve(process.cwd(), 'data', 'partners.json'),
+    path.resolve(process.cwd(), 'data', 'cargo_credentials.json'),
+  ];
+  const fileBackups = new Map<string, string | null>();
+  for (const fp of trackedFiles) {
+    fileBackups.set(fp, fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8') : null);
+  }
+
+  const idA = `unit-cred-a-${Date.now()}`;
+  const idB = `unit-cred-b-${Date.now()}`;
+  const oldEmailA = `${idA}-old@example.com`;
+  const newEmailA = `${idA}-new@example.com`;
+  const emailB = `${idB}@example.com`;
+
+  try {
+    const partnerA = sanitizeCargoPartnerInput({
+      id: idA,
+      name: 'Unit Credential Cargo A',
+      description: 'Test cargo partner A for credential rotation.',
+      subscriptionTier: 'free',
+    }).partner!;
+    const partnerB = sanitizeCargoPartnerInput({
+      id: idB,
+      name: 'Unit Credential Cargo B',
+      description: 'Test cargo partner B for email conflict.',
+      subscriptionTier: 'free',
+    }).partner!;
+
+    await savePartner(partnerA);
+    await savePartner(partnerB);
+
+    const fetched = await getPartnerById(idA);
+    assert.ok(fetched);
+    assert.equal(fetched.id, idA);
+    const list = await getAllPartners();
+    assert.ok(list.some((p) => p.id === idA));
+
+    const createA = await upsertCargoCredential({
+      partnerId: idA,
+      email: oldEmailA,
+      passwordHash: hashAdminPassword('OldPass123!'),
+    });
+    assert.equal(createA.error, undefined);
+    assert.equal(createA.credential?.email, oldEmailA);
+
+    const createB = await upsertCargoCredential({
+      partnerId: idB,
+      email: emailB,
+      passwordHash: hashAdminPassword('OtherPass123!'),
+    });
+    assert.equal(createB.error, undefined);
+
+    // Duplicate email conflict across different partner IDs rejected (409)
+    const conflict = await upsertCargoCredential({
+      partnerId: idA,
+      email: emailB,
+    });
+    assert.equal(conflict.status, 409);
+
+    // Rotate email & password on Partner A -> invalidates old email & password
+    const rotated = await upsertCargoCredential({
+      partnerId: idA,
+      email: newEmailA,
+      passwordHash: hashAdminPassword('NewStrongPass99!'),
+    });
+    assert.equal(rotated.error, undefined);
+    assert.equal(await findCargoCredentialByEmail(oldEmailA), null);
+
+    const storedAfter = await findCargoCredentialByPartnerId(idA);
+    assert.ok(storedAfter);
+    assert.equal(storedAfter.email, newEmailA);
+    assert.equal(verifyAdminPassword('OldPass123!', storedAfter.passwordHash), false);
+    assert.equal(verifyAdminPassword('NewStrongPass99!', storedAfter.passwordHash), true);
+  } finally {
+    await deleteCargoCredentialByPartnerId(idA);
+    await deleteCargoCredentialByPartnerId(idB);
+    await deletePartnerById(idA);
+    await deletePartnerById(idB);
+    for (const [fp, content] of fileBackups.entries()) {
+      if (content === null) {
+        if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      } else {
+        fs.writeFileSync(fp, content, 'utf-8');
+      }
+    }
+    if (prevSyncFlag === undefined) {
+      delete process.env.DISABLE_FIRESTORE_REST_SYNC;
+    } else {
+      process.env.DISABLE_FIRESTORE_REST_SYNC = prevSyncFlag;
+    }
+  }
+});
+
+test('parseFirestoreValue and parseFirestorePartnerDocument decode REST partner documents accurately', () => {
+  assert.equal(parseFirestoreValue({ integerValue: '42' }), 42);
+  assert.equal(parseFirestoreValue({ booleanValue: true }), true);
+  assert.deepEqual(
+    parseFirestoreValue({
+      arrayValue: { values: [{ stringValue: 'Thailand' }, { stringValue: 'Myanmar' }] },
+    }),
+    ['Thailand', 'Myanmar']
+  );
+
+  const parsed = parseFirestorePartnerDocument({
+    name: 'projects/test/databases/(default)/documents/partners/sky-link-cargo',
+    fields: {
+      name: { stringValue: 'Sky Link Express Cargo' },
+      description: { stringValue: 'Regional air freight forwarding.' },
+      subscriptionTier: { stringValue: 'cargo_partner' },
+      isActive: { booleanValue: true },
+      updatedAt: { timestampValue: '2026-12-01T10:00:00.000Z' },
+      serviceRegions: {
+        arrayValue: {
+          values: [
+            {
+              mapValue: {
+                fields: { country: { stringValue: 'Myanmar' } },
+              },
+            },
+          ],
+        },
+      },
+      freightModes: {
+        arrayValue: {
+          values: [
+            {
+              mapValue: {
+                fields: {
+                  mode: { stringValue: 'air' },
+                  title: { stringValue: 'Yangon Priority Air' },
+                  transitTime: { stringValue: '2 Days' },
+                  cutOffSchedule: { stringValue: 'Daily' },
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  assert.ok(parsed);
+  assert.equal(parsed.id, 'sky-link-cargo');
+  assert.equal(parsed.subscriptionTier, 'cargo_partner');
+  assert.equal(parsed.updatedAt, '2026-12-01T10:00:00.000Z');
+  assert.equal(parsed.freightModes.length, 1);
+  assert.equal(parsed.freightModes[0].title, 'Yangon Priority Air');
+});

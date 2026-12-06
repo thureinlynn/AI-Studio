@@ -764,3 +764,53 @@ test('CARGO_DIRECTORY_PAGE_SIZE is 10 and paginateCargoItems slices, clamps, and
   assert.deepEqual(buildPaginationTokens(5, 10), [1, 'ellipsis', 4, 5, 6, 'ellipsis', 10]);
   assert.deepEqual(buildPaginationTokens(10, 10), [1, 'ellipsis', 9, 10]);
 });
+
+test('mergeCargoPartnerLists retains account-protected server partners across authoritative Firestore snapshots and resolves Firestore Timestamp objects', () => {
+  const selfRegisteredServerOnly = {
+    ...CARGO_PARTNERS[0],
+    id: 'self-registered-cargo',
+    name: 'Self Registered Cargo',
+    hasAccount: true,
+    updatedAt: '2026-12-02T08:00:00.000Z',
+  };
+  const unprotectedStaleServer = {
+    ...CARGO_PARTNERS[0],
+    id: 'unprotected-stale-cargo',
+    name: 'Unprotected Stale Cargo',
+    updatedAt: '2026-12-02T08:00:00.000Z',
+  };
+  const firestorePartnerWithTimestampObj = {
+    ...CARGO_PARTNERS[0],
+    id: 'sky-link-cargo',
+    name: 'Sky Link Express Cargo',
+    tagline: 'Newer Firestore Tagline',
+    updatedAt: { seconds: 1796200000, nanoseconds: 0 } as unknown as string,
+  };
+  const olderServerVersion = {
+    ...CARGO_PARTNERS[0],
+    id: 'sky-link-cargo',
+    name: 'Sky Link Express Cargo',
+    tagline: 'Older Server Tagline',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  const merged = mergeCargoPartnerLists({
+    defaults: CARGO_PARTNERS,
+    localPartners: [],
+    serverPartners: [olderServerVersion, selfRegisteredServerOnly, unprotectedStaleServer],
+    firestorePartners: [firestorePartnerWithTimestampObj],
+    deletedIds: [],
+    hasAuthoritativeFirestore: true,
+    protectedServerIds: ['self-registered-cargo'],
+  });
+
+  const ids = merged.map((p) => p.id);
+  assert.ok(ids.includes('khint-power'));
+  assert.ok(ids.includes('sky-link-cargo'));
+  assert.ok(ids.includes('self-registered-cargo'));
+  assert.equal(ids.includes('unprotected-stale-cargo'), false);
+
+  const skyLink = merged.find((p) => p.id === 'sky-link-cargo');
+  assert.equal(skyLink?.tagline, 'Newer Firestore Tagline');
+});
+

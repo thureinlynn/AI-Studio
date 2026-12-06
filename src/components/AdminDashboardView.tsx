@@ -70,6 +70,7 @@ export const AdminDashboardView: React.FC = () => {
   const [editLanguages, setEditLanguages] = useState('');
   const [syncToUserTrips, setSyncToUserTrips] = useState(true);
   const [isSavingUser, setIsSavingUser] = useState(false);
+  const [editUserError, setEditUserError] = useState<string | null>(null);
 
   // Create User account form state
   const [newAccName, setNewAccName] = useState('');
@@ -79,6 +80,7 @@ export const AdminDashboardView: React.FC = () => {
   const [newAccTelegram, setNewAccTelegram] = useState('');
   const [newAccPhone, setNewAccPhone] = useState('');
   const [isCreatingAcc, setIsCreatingAcc] = useState(false);
+  const [createAccError, setCreateAccError] = useState<string | null>(null);
 
   const loadManagedUsers = useCallback(async () => {
     if (!isAdmin) return;
@@ -215,6 +217,7 @@ export const AdminDashboardView: React.FC = () => {
   const paginatedUsers = filteredUsers.slice((safeUserPage - 1) * USERS_PER_PAGE, safeUserPage * USERS_PER_PAGE);
 
   const openEditUserModal = (target: ManagedUserRecord) => {
+    setEditUserError(null);
     setEditingUser(target);
     setEditName(target.name || '');
     setEditBio(target.bio || '');
@@ -229,8 +232,13 @@ export const AdminDashboardView: React.FC = () => {
 
   const handleSaveUserChanges = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingUser || !editName.trim()) return;
+    if (!editingUser) return;
+    if (!editName.trim()) {
+      setEditUserError('Full Name is required.');
+      return;
+    }
 
+    setEditUserError(null);
     setIsSavingUser(true);
     setFeedbackBanner(null);
 
@@ -281,7 +289,7 @@ export const AdminDashboardView: React.FC = () => {
       // 2. Persist via /api/admin/users/:id
       const headers = await getAuthHeaders();
       if (headers.Authorization) {
-        await fetch(`/api/admin/users/${encodeURIComponent(editingUser.id)}`, {
+        const res = await fetch(`/api/admin/users/${encodeURIComponent(editingUser.id)}`, {
           method: 'PATCH',
           headers,
           body: JSON.stringify({
@@ -289,6 +297,10 @@ export const AdminDashboardView: React.FC = () => {
             syncTrips: syncToUserTrips,
           }),
         });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData?.error || 'Failed to save user changes.');
+        }
       }
 
       // 3. Optionally sync updated traveler info across their trips
@@ -304,7 +316,9 @@ export const AdminDashboardView: React.FC = () => {
         message: `Updated ${updatedUser.name}'s profile${syncToUserTrips ? ' and synced to their trip listings' : ''}.`,
       });
     } catch (err: any) {
-      setFeedbackBanner({ type: 'error', message: err?.message || 'Failed to save user changes.' });
+      const msg = err?.message || 'Failed to save user changes.';
+      setEditUserError(msg);
+      setFeedbackBanner({ type: 'error', message: msg });
     } finally {
       setIsSavingUser(false);
     }
@@ -313,11 +327,15 @@ export const AdminDashboardView: React.FC = () => {
   const handleCreateAdminAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedbackBanner(null);
+    setCreateAccError(null);
 
-    if (!newAccName.trim() || !newAccEmail.trim() || newAccPassword.length < 8) {
+    const cleanEmail = newAccEmail.trim().toLowerCase();
+    if (!newAccName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail) || newAccPassword.length < 8) {
+      const msg = 'Full Name, valid email address, and password (at least 8 characters) are required.';
+      setCreateAccError(msg);
       setFeedbackBanner({
         type: 'error',
-        message: 'Name, valid email, and password (at least 8 characters) are required.',
+        message: msg,
       });
       return;
     }
@@ -326,12 +344,13 @@ export const AdminDashboardView: React.FC = () => {
     try {
       const headers = await getAuthHeaders();
       if (!headers.Authorization) {
-        setFeedbackBanner({ type: 'error', message: 'Verified admin authentication token required.' });
+        const msg = 'Verified admin authentication token required.';
+        setCreateAccError(msg);
+        setFeedbackBanner({ type: 'error', message: msg });
         setIsCreatingAcc(false);
         return;
       }
 
-      const cleanEmail = newAccEmail.trim().toLowerCase();
       const res = await fetch('/api/admin/users', {
         method: 'POST',
         headers,
@@ -349,9 +368,12 @@ export const AdminDashboardView: React.FC = () => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setFeedbackBanner({ type: 'error', message: data?.error || 'Could not create account.' });
+        const msg = data?.error || 'Could not create account.';
+        setCreateAccError(msg);
+        setFeedbackBanner({ type: 'error', message: msg });
       } else {
         setIsCreateAdminOpen(false);
+        setCreateAccError(null);
         setNewAccName('');
         setNewAccEmail('');
         setNewAccPassword('');
@@ -365,7 +387,9 @@ export const AdminDashboardView: React.FC = () => {
         });
       }
     } catch {
-      setFeedbackBanner({ type: 'error', message: 'Failed to connect to server.' });
+      const msg = 'Failed to connect to server.';
+      setCreateAccError(msg);
+      setFeedbackBanner({ type: 'error', message: msg });
     } finally {
       setIsCreatingAcc(false);
     }
@@ -779,7 +803,15 @@ export const AdminDashboardView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveUserChanges} className="space-y-3 text-xs">
+            <form noValidate onSubmit={handleSaveUserChanges} className="space-y-3 text-xs">
+              {editUserError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 font-medium"
+                >
+                  {editUserError}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Name *</label>
@@ -923,7 +955,15 @@ export const AdminDashboardView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleCreateAdminAccount} className="space-y-3 text-xs">
+            <form noValidate onSubmit={handleCreateAdminAccount} className="space-y-3 text-xs">
+              {createAccError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 font-medium"
+                >
+                  {createAccError}
+                </div>
+              )}
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Name *</label>
                 <input

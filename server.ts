@@ -59,6 +59,7 @@ import {
   verifyAdminPassword,
   issueAdminSessionToken,
   issueCargoSessionToken,
+  issueUserSessionToken,
 } from './server/adminAuth.ts';
 import { generateSitemapXml, SITE_URL } from './src/utils/seoUtils.ts';
 
@@ -598,7 +599,106 @@ async function startServer() {
   app.delete('/api/users/:id', handleDeleteUser);
   app.delete('/api/users', handleDeleteUser);
 
+  app.post('/api/users/password-login', async (req, res) => {
+    if (!checkRateLimit(req, 'users-login', 20)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    }
+    try {
+      const email = sanitizeText(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email and password are required' });
+      }
+
+      const account = await findUserByEmail(email);
+      if (!account || !account.passwordHash || !verifyAdminPassword(password, account.passwordHash)) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      const isAdminAccount = email === EXCLUSIVE_ADMIN_EMAIL && account.role === 'admin';
+      const token = isAdminAccount
+        ? issueAdminSessionToken({
+            uid: account.id,
+            email: account.email,
+            name: account.name,
+          })
+        : issueUserSessionToken({
+            uid: account.id,
+            email: account.email,
+            name: account.name,
+          });
+
+      return res.json({
+        token,
+        sessionType: isAdminAccount ? 'admin' : 'user',
+        user: sanitizeUserForClient(account),
+      });
+    } catch (err) {
+      console.error('Error in user password login:', err);
+      return res.status(500).json({ error: 'Failed to sign in' });
+    }
+  });
+
+  app.post('/api/users/change-password', async (req, res) => {
+    if (!checkRateLimit(req, 'users-write', 15)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser || authUser.isCargoSession) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({ error: 'Current password and new password are required' });
+      }
+      if (newPassword.length < 8 || newPassword.length > 128) {
+        return res.status(400).json({ error: 'New password must be between 8 and 128 characters' });
+      }
+
+      const account =
+        (await findUserById(authUser.uid)) ||
+        (authUser.email ? await findUserByEmail(authUser.email) : null);
+      if (!account || !account.passwordHash || !verifyAdminPassword(currentPassword, account.passwordHash)) {
+        return res.status(401).json({ error: 'Incorrect current password' });
+      }
+
+      await updateUserById(account.id, {
+        ...account,
+        passwordHash: hashAdminPassword(newPassword),
+      });
+      return res.json({ success: true });
+    } catch (err) {
+      console.error('Error changing user password:', err);
+      return res.status(500).json({ error: 'Failed to update password' });
+    }
+  });
+
   // API Routes: Admin Authentication & User Management
+  app.get('/api/admin/session', async (req, res) => {
+    if (!checkRateLimit(req, 'admin-read', 60)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+    try {
+      const authUser = await verifyRequestAuth(req.headers.authorization);
+      if (!authUser) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      const { storedCaller, isAdmin } = await resolveCallerAdmin(authUser);
+      if (!isAdmin) {
+        return res.status(401).json({ error: 'Invalid or expired admin session' });
+      }
+      return res.json({
+        authenticated: true,
+        user: storedCaller ? sanitizeUserForClient(storedCaller) : null,
+      });
+    } catch (err) {
+      console.error('Error checking admin session:', err);
+      return res.status(500).json({ error: 'Failed to verify admin session' });
+    }
+  });
+
   app.post('/api/admin/login', async (req, res) => {
     if (!checkRateLimit(req, 'admin-login', 10)) {
       return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
@@ -828,8 +928,14 @@ async function startServer() {
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     try {
-      const partners = await getAllPartners();
-      return res.json(partners.map(sanitizeCargoPartnerForPublic));
+      const [partners, creds] = await Promise.all([getAllPartners(), getAllCargoCredentials()]);
+      const credPartnerIds = new Set(creds.map((c) => c.partnerId.toLowerCase()));
+      return res.json(
+        partners.map((p) => ({
+          ...sanitizeCargoPartnerForPublic(p),
+          hasAccount: credPartnerIds.has(p.id.toLowerCase()),
+        }))
+      );
     } catch (err) {
       console.error('Error fetching cargo services:', err);
       return res.status(500).json({ error: 'Failed to fetch cargo services' });
@@ -890,7 +996,7 @@ async function startServer() {
       return res.status(201).json({
         token,
         user,
-        partner: { ...sanitizeCargoPartnerForPublic(savedPartner), accountEmail: email },
+        partner: { ...sanitizeCargoPartnerForPublic(savedPartner), accountEmail: email, hasAccount: true },
       });
     } catch (err) {
       console.error('Error registering cargo service:', err);
@@ -931,7 +1037,7 @@ async function startServer() {
       return res.json({
         token,
         user,
-        partner: { ...sanitizeCargoPartnerForPublic(partner), accountEmail: cred.email },
+        partner: { ...sanitizeCargoPartnerForPublic(partner), accountEmail: cred.email, hasAccount: true },
       });
     } catch (err) {
       console.error('Error signing into cargo service:', err);
@@ -957,7 +1063,7 @@ async function startServer() {
       const accountEmail = cred?.email || authUser.email || '';
       return res.json({
         user: buildCargoUserPayload(partner, accountEmail),
-        partner: { ...sanitizeCargoPartnerForPublic(partner), accountEmail },
+        partner: { ...sanitizeCargoPartnerForPublic(partner), accountEmail, hasAccount: true },
       });
     } catch (err) {
       console.error('Error loading cargo profile:', err);
@@ -993,7 +1099,7 @@ async function startServer() {
       const accountEmail = cred?.email || authUser.email || '';
       return res.json({
         user: buildCargoUserPayload(saved, accountEmail),
-        partner: { ...sanitizeCargoPartnerForPublic(saved), accountEmail },
+        partner: { ...sanitizeCargoPartnerForPublic(saved), accountEmail, hasAccount: true },
       });
     } catch (err) {
       console.error('Error updating own cargo service:', err);
@@ -1177,7 +1283,9 @@ async function startServer() {
         credentialSummary,
         partner: {
           ...sanitizeCargoPartnerForPublic(updatedPartner),
-          ...(credentialSummary?.email ? { accountEmail: credentialSummary.email } : {}),
+          ...(credentialSummary?.email
+            ? { accountEmail: credentialSummary.email, hasAccount: Boolean(credentialSummary.hasPassword) }
+            : {}),
         },
       });
     } catch (err) {
@@ -1223,8 +1331,8 @@ async function startServer() {
 
       const accountEmail = req.body?.accountEmail ? sanitizeText(req.body.accountEmail, 160).toLowerCase() : '';
       const accountPassword = typeof req.body?.accountPassword === 'string' ? req.body.accountPassword : '';
-      if (accountEmail) {
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(accountEmail) || accountEmail === EXCLUSIVE_ADMIN_EMAIL) {
+      if (accountEmail || accountPassword) {
+        if (!accountEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(accountEmail) || accountEmail === EXCLUSIVE_ADMIN_EMAIL) {
           return res.status(400).json({ error: 'Valid non-admin cargo login email is required' });
         }
         if (!accountPassword || accountPassword.length < 8 || accountPassword.length > 128) {
@@ -1237,14 +1345,36 @@ async function startServer() {
       }
 
       const saved = await savePartner(partner);
+      let credentialSummary: {
+        partnerId: string;
+        email: string;
+        hasPassword: boolean;
+        updatedAt?: string;
+      } | null = null;
       if (accountEmail && accountPassword) {
-        await upsertCargoCredential({
+        const credRes = await upsertCargoCredential({
           partnerId: saved.id,
           email: accountEmail,
           passwordHash: hashAdminPassword(accountPassword),
         });
+        if (credRes.credential) {
+          credentialSummary = {
+            partnerId: credRes.credential.partnerId,
+            email: credRes.credential.email,
+            hasPassword: Boolean(credRes.credential.passwordHash),
+            updatedAt: credRes.credential.updatedAt,
+          };
+        }
       }
-      return res.status(201).json(sanitizeCargoPartnerForPublic(saved));
+      return res.status(201).json({
+        partner: {
+          ...sanitizeCargoPartnerForPublic(saved),
+          ...(credentialSummary
+            ? { accountEmail: credentialSummary.email, hasAccount: Boolean(credentialSummary.hasPassword) }
+            : {}),
+        },
+        credentialSummary,
+      });
     } catch (err) {
       console.error('Error creating cargo service:', err);
       return res.status(500).json({ error: 'Failed to create cargo service' });
@@ -1282,7 +1412,11 @@ async function startServer() {
           return res.status(ownerRes.statusCode || 400).json({ error: ownerRes.error || 'Invalid cargo service payload' });
         }
         const saved = await updatePartnerById(id, ownerRes.partner);
-        return res.json(sanitizeCargoPartnerForPublic(saved!));
+        const cred = await findCargoCredentialByPartnerId(id);
+        return res.json({
+          ...sanitizeCargoPartnerForPublic(saved!),
+          ...(cred ? { accountEmail: cred.email, hasAccount: Boolean(cred.passwordHash) } : {}),
+        });
       }
 
       const { partner, error } = sanitizeCargoPartnerInput(
@@ -1294,7 +1428,11 @@ async function startServer() {
       }
 
       const saved = await updatePartnerById(id, partner);
-      return res.json(sanitizeCargoPartnerForPublic(saved!));
+      const cred = await findCargoCredentialByPartnerId(id);
+      return res.json({
+        ...sanitizeCargoPartnerForPublic(saved!),
+        ...(cred ? { accountEmail: cred.email, hasAccount: Boolean(cred.passwordHash) } : {}),
+      });
     } catch (err) {
       console.error('Error updating cargo service:', err);
       return res.status(500).json({ error: 'Failed to update cargo service' });

@@ -101,7 +101,10 @@ interface TripContextType {
   deleteTrip: (id: string) => void;
   removeUserTripsLocally: (userId: string) => void;
   toggleTripStatus: (id: string) => void;
-  saveCargoPartner: (partnerData: Partial<CargoPartner>, isNew?: boolean) => Promise<CargoPartner>;
+  saveCargoPartner: (
+    partnerData: Partial<CargoPartner> & { accountPassword?: string },
+    isNew?: boolean
+  ) => Promise<CargoPartner>;
   deleteCargoPartner: (id: string) => Promise<boolean>;
   getTravelerCompletedCount: (traveler: { name?: string; userId?: string }) => number;
   confirmDialog: ConfirmDialogConfig | null;
@@ -338,6 +341,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const recomputeCargoPartners = useCallback((localOverride?: CargoPartner[]) => {
     const protectedIds = new Set<string>(sessionServerOnlyPartnerIdsRef.current);
+    for (const srvPartner of serverPartnersRef.current) {
+      if (srvPartner?.id && srvPartner.hasAccount && !srvPartner.isDeleted) {
+        protectedIds.add(srvPartner.id.trim().toLowerCase());
+      }
+    }
     if (isCargo && cargoPartnerId) {
       protectedIds.add(cargoPartnerId.trim().toLowerCase());
     }
@@ -638,7 +646,12 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       sessionServerOnlyPartnerIdsRef.current.add(cleanId);
 
       if (options?.syncFirestore && isAdmin && auth.currentUser) {
-        const { accountEmail: _omittedEmail, ...publicSafe } = JSON.parse(JSON.stringify(partner));
+        const {
+          accountEmail: _omittedEmail,
+          hasAccount: _omittedHasAccount,
+          accountPassword: _omittedPassword,
+          ...publicSafe
+        } = JSON.parse(JSON.stringify(partner));
         sessionServerOnlyPartnerIdsRef.current.delete(cleanId);
         firestorePartnersRef.current = [
           ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
@@ -1002,7 +1015,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const saveCargoPartner = useCallback(
-    async (partnerData: Partial<CargoPartner>, isNew: boolean = false): Promise<CargoPartner> => {
+    async (
+      partnerData: Partial<CargoPartner> & { accountPassword?: string },
+      isNew: boolean = false
+    ): Promise<CargoPartner> => {
       const explicitTargetId = (partnerData.id || '').trim().toLowerCase();
       const isAuthorizedOwner =
         Boolean(isCargo && !isNew && cargoPartnerId) &&
@@ -1019,7 +1035,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? explicitTargetId || ensureUniquePartnerId(partnerData.name || 'partner', cargoPartners)
         : explicitTargetId;
 
-      const requestBody: Partial<CargoPartner> = {
+      const requestBody: Partial<CargoPartner> & { accountPassword?: string } = {
         ...partnerData,
         ...(targetId ? { id: targetId } : {}),
         isDeleted: false,
@@ -1056,8 +1072,14 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const nowIso = new Date().toISOString();
         const fallbackId =
           targetId || ensureUniquePartnerId(partnerData.name || 'partner', cargoPartners);
+        const {
+          accountPassword: _omittedPwd,
+          accountEmail: _omittedEmail,
+          hasAccount: _omittedHasAcc,
+          ...cleanFallbackData
+        } = partnerData;
         savedPartner = {
-          ...(partnerData as CargoPartner),
+          ...(cleanFallbackData as CargoPartner),
           id: fallbackId,
           isDeleted: false,
           createdAt: partnerData.createdAt || nowIso,
@@ -1075,9 +1097,12 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ];
 
       if (auth.currentUser && isAdmin) {
-        const { accountEmail: _omittedEmail, ...firestoreSafePartner } = JSON.parse(
-          JSON.stringify(savedPartner)
-        );
+        const {
+          accountEmail: _omittedEmail,
+          hasAccount: _omittedHasAccount,
+          accountPassword: _omittedPassword,
+          ...firestoreSafePartner
+        } = JSON.parse(JSON.stringify(savedPartner));
         sessionServerOnlyPartnerIdsRef.current.delete(cleanId);
         firestorePartnersRef.current = [
           ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),

@@ -78,6 +78,7 @@ export interface CargoPartner {
   isDeleted?: boolean;
   subscriptionTier?: PartnerSubscriptionTier;
   accountEmail?: string;
+  hasAccount?: boolean;
   createdAt?: string;
   updatedAt?: string;
   servicesOffered: string[];

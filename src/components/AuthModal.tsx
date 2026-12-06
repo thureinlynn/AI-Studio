@@ -152,14 +152,19 @@ export const AuthModal: React.FC = () => {
     setAuthError(null);
     setResetSentNotice(null);
 
-    if (!email.trim() || !password) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+    if (!password) {
       setAuthError('Please enter both email and password.');
       return;
     }
 
     setIsLoading(true);
     if (accountType === 'cargo') {
-      const result = await loginWithCargoCredentials(email, password);
+      const result = await loginWithCargoCredentials(cleanEmail, password);
       setIsLoading(false);
       if (result.success) {
         if (result.partner) {
@@ -175,7 +180,7 @@ export const AuthModal: React.FC = () => {
       return;
     }
 
-    const result = await loginWithFirebase(email, password);
+    const result = await loginWithFirebase(cleanEmail, password);
     setIsLoading(false);
 
     if (result.success) {
@@ -190,13 +195,14 @@ export const AuthModal: React.FC = () => {
     setAuthError(null);
     setResetSentNotice(null);
 
+    const cleanEmail = email.trim().toLowerCase();
     if (accountType === 'cargo') {
       if (!cargoName.trim()) {
         setAuthError('Please enter your Cargo Service business name.');
         return;
       }
-      if (!email.trim()) {
-        setAuthError('Please enter your Cargo Service email address.');
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+        setAuthError('Please enter a valid Cargo Service email address.');
         return;
       }
       if (!password || password.length < 8) {
@@ -207,7 +213,7 @@ export const AuthModal: React.FC = () => {
       setIsLoading(true);
       const result = await registerCargoServiceAccount({
         name: cargoName.trim(),
-        email: email.trim().toLowerCase(),
+        email: cleanEmail,
         password,
         country: cargoCountry.trim() || 'Myanmar',
         city: cargoCity.trim() || 'Yangon',
@@ -236,8 +242,8 @@ export const AuthModal: React.FC = () => {
       return;
     }
 
-    if (!email.trim()) {
-      setAuthError('Please enter your email address.');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setAuthError('Please enter a valid email address.');
       return;
     }
 
@@ -247,7 +253,7 @@ export const AuthModal: React.FC = () => {
     }
 
     setIsLoading(true);
-    const result = await signUpWithFirebase(email, password, {
+    const result = await signUpWithFirebase(cleanEmail, password, {
       name: name.trim(),
       whatsapp: whatsapp.trim(),
       viber: viber.trim(),
@@ -929,7 +935,7 @@ export const AuthModal: React.FC = () => {
 
               {mode === 'signin' ? (
                 /* Sign In Form */
-                <form onSubmit={handleSignIn} className="space-y-3.5 text-xs pt-1">
+                <form noValidate onSubmit={handleSignIn} className="space-y-3.5 text-xs pt-1">
                   {accountType === 'traveler' && (
                     <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       Sign in with your account credentials to post trips and manage your community listings.
@@ -1031,7 +1037,7 @@ export const AuthModal: React.FC = () => {
                 </form>
               ) : accountType === 'cargo' ? (
                 /* Cargo Service Email Registration Form (No Social Login) */
-                <form onSubmit={handleRegister} className="space-y-3 text-xs pt-1">
+                <form noValidate onSubmit={handleRegister} className="space-y-3 text-xs pt-1">
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Cargo Service Business Name *
@@ -1198,7 +1204,7 @@ export const AuthModal: React.FC = () => {
                 </form>
               ) : (
                 /* Traveler Registration Form */
-                <form onSubmit={handleRegister} className="space-y-3 text-xs pt-1">
+                <form noValidate onSubmit={handleRegister} className="space-y-3 text-xs pt-1">
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Name *</label>
                     <input

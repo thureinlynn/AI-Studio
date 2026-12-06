@@ -59,7 +59,16 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
       const headers = await getAuthHeaders();
       if (!headers.Authorization) return;
       const res = await fetch('/api/admin/cargo-credentials', { headers });
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          const errData = await res.json().catch(() => ({}));
+          onFeedback({
+            type: 'error',
+            message: errData?.error || 'Admin session expired. Please sign in again to manage cargo logins.',
+          });
+        }
+        return;
+      }
       const list = (await res.json()) as CargoCredentialSummary[];
       if (Array.isArray(list)) {
         const map: Record<string, CargoCredentialSummary> = {};
@@ -71,7 +80,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
         setCredentialsByPartnerId(map);
       }
     } catch {}
-  }, [isAdmin, getAuthHeaders]);
+  }, [isAdmin, getAuthHeaders, onFeedback]);
 
   useEffect(() => {
     loadCredentials();
@@ -210,24 +219,50 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
     }
   ) => {
     onFeedback(null);
-    const saved = await saveCargoPartner(
-      {
-        ...data,
-        ...(credentialPayload ? { subscriptionTier: credentialPayload.subscriptionTier } : {}),
-      },
-      isNew
-    );
+    let saved: CargoPartner;
 
-    if (credentialPayload) {
-      const existingCred = credentialsByPartnerId[saved.id.toLowerCase()];
-      const shouldUpdateCreds =
-        Boolean(credentialPayload.email?.trim()) ||
-        Boolean(credentialPayload.password) ||
-        credentialPayload.subscriptionTier !== saved.subscriptionTier ||
-        Boolean(existingCred);
-      if (shouldUpdateCreds) {
-        await handleSaveCredentialsForPartner(saved.id, credentialPayload, saved);
+    if (isNew) {
+      saved = await saveCargoPartner(
+        {
+          ...data,
+          ...(credentialPayload ? { subscriptionTier: credentialPayload.subscriptionTier } : {}),
+          ...(credentialPayload?.email?.trim()
+            ? { accountEmail: credentialPayload.email.trim().toLowerCase() }
+            : {}),
+          ...(credentialPayload?.password ? { accountPassword: credentialPayload.password } : {}),
+        },
+        true
+      );
+    } else {
+      const targetId = (data.id || editingPartner?.id || '').trim().toLowerCase();
+      if (!targetId) {
+        throw new Error('Cargo service ID is required to save changes.');
       }
+      const existingCred = credentialsByPartnerId[targetId];
+      const shouldUpdateCreds = Boolean(
+        credentialPayload &&
+          (credentialPayload.email?.trim() ||
+            credentialPayload.password ||
+            (existingCred && credentialPayload.subscriptionTier !== editingPartner?.subscriptionTier))
+      );
+
+      if (shouldUpdateCreds && credentialPayload) {
+        const snapshot = {
+          ...(editingPartner || {}),
+          ...data,
+          id: targetId,
+        } as CargoPartner;
+        await handleSaveCredentialsForPartner(targetId, credentialPayload, snapshot);
+      }
+
+      saved = await saveCargoPartner(
+        {
+          ...data,
+          id: targetId,
+          ...(credentialPayload ? { subscriptionTier: credentialPayload.subscriptionTier } : {}),
+        },
+        false
+      );
     }
 
     await loadCredentials();
@@ -464,6 +499,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                 {/* Inline Cargo Service Login Credentials & Subscription Drawer */}
                 {isCredPanelOpen && (
                   <form
+                    noValidate
                     onSubmit={(e) => handleSubmitInlineCredentials(e, partner)}
                     data-testid={`admin-cargo-creds-form-${partner.id}`}
                     className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3 text-xs"

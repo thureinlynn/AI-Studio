@@ -420,6 +420,48 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       return;
     }
 
+    const normalizeOptionalHttpUrl = (raw: string): string | null => {
+      const trimmed = raw.trim();
+      if (!trimmed) return '';
+      if (/^(javascript|data|vbscript):/i.test(trimmed)) return null;
+      const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+      try {
+        const parsed = new URL(withScheme);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+        return parsed.toString();
+      } catch {
+        return null;
+      }
+    };
+
+    const normalizedWebsiteUrl = normalizeOptionalHttpUrl(websiteUrl);
+    if (normalizedWebsiteUrl === null) {
+      setErrorMsg('Please enter a valid Website URL (e.g. https://example.com).');
+      setTab('general');
+      return;
+    }
+
+    const normalizedFacebookList: { label: string; url: string }[] = [];
+    for (const fb of facebookList) {
+      if (!fb.url.trim()) continue;
+      const normalizedFbUrl = normalizeOptionalHttpUrl(fb.url);
+      if (!normalizedFbUrl) {
+        setErrorMsg('Please enter a valid Facebook page URL (e.g. https://facebook.com/yourpage).');
+        setTab('contacts');
+        return;
+      }
+      normalizedFacebookList.push({
+        label: fb.label.trim() || 'Facebook Page',
+        url: normalizedFbUrl,
+      });
+    }
+
+    if (contactEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contactEmail.trim())) {
+      setErrorMsg('Please enter a valid Contact Email address.');
+      setTab('contacts');
+      return;
+    }
+
     if (!isOwnerMode) {
       const cleanEmail = accountEmail.trim().toLowerCase();
       if (initialCredential?.email && !cleanEmail) {
@@ -465,7 +507,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       logoUrl: normalizeImageInputUrl(logoUrl) || '/ads/khint-power-logo.jpg',
       fallbackLogoUrl:
         normalizeImageInputUrl(logoUrl) || initial.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
-      websiteUrl: websiteUrl.trim(),
+      websiteUrl: normalizedWebsiteUrl,
       establishedYear: establishedYear.trim(),
       ...(!isOwnerMode ? { isActive, subscriptionTier } : {}),
       serviceRegions: parsedRegions,
@@ -499,7 +541,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
         viber: viberList
           .map((v) => ({ ...v, value: sanitizePhoneDialInput(v.value) }))
           .filter((v) => v.value),
-        facebook: facebookList.filter((f) => f.url.trim()),
+        facebook: normalizedFacebookList,
         ...(contactEmail.trim() ? { email: contactEmail.trim() } : {}),
       },
       volumetricRule: volumetricRule.trim(),
@@ -581,7 +623,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
         </div>
 
         {/* Form Content */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-xs">
+        <form noValidate onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-xs">
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 font-medium">
               {errorMsg}
@@ -796,7 +838,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                     Website URL (optional)
                   </label>
                   <input
-                    type="url"
+                    type="text"
                     maxLength={300}
                     value={websiteUrl}
                     onChange={(e) => setWebsiteUrl(e.target.value)}
@@ -1713,7 +1755,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         className="w-2/5 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
                       />
                       <input
-                        type="url"
+                        type="text"
                         value={fb.url}
                         onChange={(e) =>
                           setFacebookList((prev) => prev.map((f, i) => (i === idx ? { ...f, url: e.target.value } : f)))

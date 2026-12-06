@@ -211,6 +211,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [adminToken, setAdminToken] = useState<string | null>(() => readStoredAdminSession()?.token || null);
   const [cargoToken, setCargoToken] = useState<string | null>(null);
   const cargoSessionRef = useRef<{ token: string; user: User } | null>(null);
+  const [userSessionToken, setUserSessionToken] = useState<string | null>(null);
+  const userSessionRef = useRef<{ token: string; user: User } | null>(null);
   const [user, setUser] = useState<User | null>(() => {
     const storedAdmin = readStoredAdminSession();
     if (storedAdmin) {
@@ -271,15 +273,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  // Verify any restored admin session against the server on mount so stale tokens after server restarts are cleared
+  useEffect(() => {
+    const storedAdmin = readStoredAdminSession();
+    if (!storedAdmin?.token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/admin/session', {
+          headers: { Authorization: `Bearer ${storedAdmin.token}` },
+        });
+        if (!cancelled && res.status === 401) {
+          try {
+            sessionStorage.removeItem(ADMIN_SESSION_KEY);
+          } catch {}
+          setAdminToken(null);
+          setUser((prev) => (prev?.authProvider === 'admin_token' ? null : prev));
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Sync state with Firebase Auth
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
       if (fbUser) {
-        // Clear any separate server admin or cargo session when signing into Firebase
+        // Clear any separate server admin, cargo, or server-user session when signing into Firebase
         setAdminToken(null);
         setCargoToken(null);
         cargoSessionRef.current = null;
+        setUserSessionToken(null);
+        userSessionRef.current = null;
         try {
           sessionStorage.removeItem(ADMIN_SESSION_KEY);
         } catch {}
@@ -435,7 +463,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(fallbackProfile);
         }
       } else {
-        // Preserve active server-verified admin or in-memory cargo session if present
+        // Preserve active server-verified admin, in-memory cargo, or in-memory server-user session if present
         const storedAdmin = readStoredAdminSession();
         if (storedAdmin) {
           setAdminToken(storedAdmin.token);
@@ -443,6 +471,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else if (cargoSessionRef.current) {
           setCargoToken(cargoSessionRef.current.token);
           setUser(cargoSessionRef.current.user);
+        } else if (userSessionRef.current) {
+          setUserSessionToken(userSessionRef.current.token);
+          setUser(userSessionRef.current.user);
         } else {
           localStorage.removeItem(STORAGE_KEY);
           setUser(null);
@@ -470,9 +501,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const activeCargoToken = cargoToken || cargoSessionRef.current?.token;
     if (activeCargoToken) {
       headers.Authorization = `Bearer ${activeCargoToken}`;
+      return headers;
+    }
+    const activeUserToken = userSessionToken || userSessionRef.current?.token;
+    if (activeUserToken) {
+      headers.Authorization = `Bearer ${activeUserToken}`;
     }
     return headers;
-  }, [adminToken, cargoToken]);
+  }, [adminToken, cargoToken, userSessionToken]);
 
   const loginWithAdminCredentials = useCallback(async (email: string, password: string) => {
     setIsLoadingAuth(true);
@@ -496,6 +532,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       cargoSessionRef.current = null;
       setCargoToken(null);
+      userSessionRef.current = null;
+      setUserSessionToken(null);
       setAdminToken(data.token);
       setUser(adminUser);
       try {
@@ -526,6 +564,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await signOut(auth);
       } catch {}
       setAdminToken(null);
+      userSessionRef.current = null;
+      setUserSessionToken(null);
       try {
         sessionStorage.removeItem(ADMIN_SESSION_KEY);
       } catch {}
@@ -565,6 +605,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await signOut(auth);
       } catch {}
       setAdminToken(null);
+      userSessionRef.current = null;
+      setUserSessionToken(null);
       try {
         sessionStorage.removeItem(ADMIN_SESSION_KEY);
       } catch {}
@@ -735,17 +777,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await signInWithEmailAndPassword(auth, email.trim(), password);
       return { success: true };
     } catch (err: any) {
-      // Fall back to server-verified scrypt admin credentials if this is a server admin account
+      // Fall back to server-verified scrypt password credentials (exclusive admin or admin-created traveler account)
       if (
         err.code === 'auth/configuration-not-found' ||
         err.code === 'auth/operation-not-allowed' ||
         err.code === 'auth/invalid-credential' ||
         err.code === 'auth/user-not-found'
       ) {
-        const adminRes = await loginWithAdminCredentials(email, password);
-        if (adminRes.success) {
-          return { success: true };
-        }
+        try {
+          const res = await fetch('/api/users/password-login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email.trim(), password }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.token && data?.user) {
+            if (data.sessionType === 'admin') {
+              const adminUser: User = {
+                ...data.user,
+                avatarUrl: normalizeAvatarUrl(data.user.avatarUrl, data.user.id, data.user),
+                authProvider: 'admin_token',
+                role: 'admin',
+              };
+              cargoSessionRef.current = null;
+              setCargoToken(null);
+              userSessionRef.current = null;
+              setUserSessionToken(null);
+              setAdminToken(data.token);
+              setUser(adminUser);
+              try {
+                sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ token: data.token, user: adminUser }));
+              } catch {}
+            } else {
+              const serverUser: User = {
+                ...data.user,
+                avatarUrl: normalizeAvatarUrl(data.user.avatarUrl, data.user.id, data.user),
+                authProvider: 'password',
+                role: 'user',
+              };
+              cargoSessionRef.current = null;
+              setCargoToken(null);
+              setAdminToken(null);
+              try {
+                sessionStorage.removeItem(ADMIN_SESSION_KEY);
+              } catch {}
+              userSessionRef.current = { token: data.token, user: serverUser };
+              setUserSessionToken(data.token);
+              setUser(serverUser);
+            }
+            return { success: true };
+          }
+        } catch {}
       }
 
       let message = 'Failed to sign in. Please check your credentials.';
@@ -887,6 +969,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       languages: ['English', 'Myanmar'],
     };
     setAdminToken(null);
+    userSessionRef.current = null;
+    setUserSessionToken(null);
     try {
       sessionStorage.removeItem(ADMIN_SESSION_KEY);
     } catch {}
@@ -931,6 +1015,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
+    if ((userSessionToken || userSessionRef.current?.token) && !auth.currentUser) {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/users/change-password', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { success: false, error: data?.error || 'Failed to update password.' };
+        }
+        return { success: true };
+      } catch {
+        return { success: false, error: 'Unable to reach authentication server.' };
+      }
+    }
+
     const currentUser = auth.currentUser;
     if (!currentUser || !currentUser.email) {
       return { success: false, error: 'You must be signed in with email and password to change your password.' };
@@ -960,6 +1062,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAdminToken(null);
     setCargoToken(null);
     cargoSessionRef.current = null;
+    setUserSessionToken(null);
+    userSessionRef.current = null;
     try {
       sessionStorage.removeItem(ADMIN_SESSION_KEY);
     } catch {}
@@ -1067,6 +1171,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await signOut(auth);
       } catch {}
       setAdminToken(null);
+      userSessionRef.current = null;
+      setUserSessionToken(null);
       try {
         sessionStorage.removeItem(ADMIN_SESSION_KEY);
       } catch {}
@@ -1159,6 +1265,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAdminToken(null);
     setCargoToken(null);
     cargoSessionRef.current = null;
+    setUserSessionToken(null);
+    userSessionRef.current = null;
     setUser(demo);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(demo));
   };
@@ -1190,6 +1298,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       languages: ['English'],
     };
     setAdminToken(null);
+    setUserSessionToken(null);
+    userSessionRef.current = null;
     setUser(localUser);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(localUser));
   };
@@ -1220,6 +1330,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       languages: ['English', 'Myanmar'],
     };
     setAdminToken(null);
+    setUserSessionToken(null);
+    userSessionRef.current = null;
     setUser(newUser);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
   };

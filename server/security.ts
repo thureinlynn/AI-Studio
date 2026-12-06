@@ -8,7 +8,11 @@ import type {
   PartnerServiceRegion,
 } from '../src/types/partner.ts';
 import type { UserAccount } from './storage.ts';
-import { verifyAdminSessionToken, verifyCargoSessionToken } from './adminAuth.ts';
+import {
+  verifyAdminSessionToken,
+  verifyCargoSessionToken,
+  verifyUserSessionToken,
+} from './adminAuth.ts';
 
 export const DEFAULT_FIREBASE_PROJECT_ID = 'luukyone-b17b7';
 export const EXCLUSIVE_ADMIN_EMAIL = 'luukyone.app@gmail.com';
@@ -61,7 +65,11 @@ export function sanitizeUserForClient(user: UserAccount): Omit<UserAccount, 'pas
 }
 
 export function sanitizeCargoPartnerForPublic(partner: CargoPartner): CargoPartner {
-  const { accountEmail: _omittedEmail, ...publicPartner } = partner as CargoPartner & Record<string, unknown>;
+  const {
+    accountEmail: _omittedEmail,
+    hasAccount: _omittedHasAccount,
+    ...publicPartner
+  } = partner as CargoPartner & Record<string, unknown>;
   return {
     ...(publicPartner as CargoPartner),
     subscriptionTier: partner.subscriptionTier === 'cargo_partner' ? 'cargo_partner' : 'free',
@@ -248,6 +256,16 @@ export async function verifyRequestAuth(
       signInProvider: 'cargo_token',
       isCargoSession: true,
       cargoPartnerId: cargoPayload.cargoPartnerId,
+    };
+  }
+  const userPayload = verifyUserSessionToken(authHeaderOrToken);
+  if (userPayload) {
+    return {
+      uid: userPayload.uid,
+      email: userPayload.email,
+      emailVerified: true,
+      name: userPayload.name,
+      signInProvider: 'user_token',
     };
   }
   return verifyFirebaseIdToken(authHeaderOrToken);
