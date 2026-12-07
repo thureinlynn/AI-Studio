@@ -89,6 +89,18 @@ export function parseFirestorePartnerDocument(
 
   return {
     ...partner,
+    ...(typeof rawObj.ownerUid === 'string' && rawObj.ownerUid.trim()
+      ? { ownerUid: rawObj.ownerUid.trim() }
+      : {}),
+    ...(typeof rawObj.loginHash === 'string' && rawObj.loginHash.trim()
+      ? { loginHash: rawObj.loginHash.trim() }
+      : {}),
+    ...(typeof rawObj.authRevision === 'number' && Number.isFinite(rawObj.authRevision)
+      ? { authRevision: rawObj.authRevision }
+      : {}),
+    ...(rawObj.hasAccount === true || (typeof rawObj.ownerUid === 'string' && rawObj.ownerUid.trim())
+      ? { hasAccount: true }
+      : {}),
     createdAt: typeof rawObj.createdAt === 'string' && rawObj.createdAt ? rawObj.createdAt : partner.createdAt,
     updatedAt: typeof rawObj.updatedAt === 'string' && rawObj.updatedAt ? rawObj.updatedAt : partner.updatedAt,
   };

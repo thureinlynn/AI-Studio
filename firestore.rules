@@ -158,15 +158,83 @@ service cloud.firestore {
         && (resource.data.userId == request.auth.uid || isAdmin());
     }
 
-    // Public Cargo Partner Profiles: publicly readable, managed exclusively by primary admin
+    // Public Cargo Partner Profiles: publicly readable, managed by admin OR self-owned Cargo Service vendor
     match /partners/{partnerId} {
       allow read: if true;
-      allow create, update: if isAdmin()
-        && isValidId(partnerId)
+      allow create: if isValidId(partnerId)
         && request.resource.data.id == partnerId
         && isNonEmptyString(request.resource.data.name, 120)
-        && isNonEmptyString(request.resource.data.description, 2000);
+        && isNonEmptyString(request.resource.data.description, 2000)
+        && (
+          isAdmin()
+          || (
+            isAuthenticated()
+            && !exists(/databases/$(database)/documents/partners/$(partnerId))
+            && request.resource.data.ownerUid == request.auth.uid
+            && request.resource.data.subscriptionTier == 'free'
+            && request.resource.data.isDeleted == false
+            && request.resource.data.isActive == true
+            && (!('freightModes' in request.resource.data) || (request.resource.data.freightModes is list && request.resource.data.freightModes.size() == 0))
+          )
+        );
+      allow update: if isValidId(partnerId)
+        && request.resource.data.id == resource.data.id
+        && isNonEmptyString(request.resource.data.name, 120)
+        && isNonEmptyString(request.resource.data.description, 2000)
+        && (
+          isAdmin()
+          || (
+            isAuthenticated()
+            && resource.data.ownerUid == request.auth.uid
+            && request.resource.data.ownerUid == resource.data.ownerUid
+            && (!('subscriptionTier' in request.resource.data) || request.resource.data.subscriptionTier == resource.data.subscriptionTier)
+            && (!('isActive' in request.resource.data) || request.resource.data.isActive == resource.data.isActive)
+            && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted == resource.data.isDeleted)
+            && (!('loginHash' in request.resource.data) || request.resource.data.loginHash == resource.data.loginHash)
+            && (!('authRevision' in request.resource.data) || request.resource.data.authRevision == resource.data.authRevision)
+            && (
+              resource.data.subscriptionTier == 'cargo_partner'
+              || (!('freightModes' in request.resource.data) && !('freightModes' in resource.data))
+              || (
+                ('freightModes' in request.resource.data)
+                && ('freightModes' in resource.data)
+                && request.resource.data.freightModes == resource.data.freightModes
+              )
+            )
+          )
+        );
       allow delete: if isAdmin() && isValidId(partnerId);
+    }
+
+    // Cargo Service Vendor Account Mappings: owner-scoped or admin-managed
+    match /cargo_accounts/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isNonEmptyString(request.resource.data.partnerId, 80)
+        && isValidId(request.resource.data.partnerId)
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'cargo'
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && !exists(/databases/$(database)/documents/cargo_accounts/$(uid))
+            && exists(/databases/$(database)/documents/partners/$(request.resource.data.partnerId))
+            && get(/databases/$(database)/documents/partners/$(request.resource.data.partnerId)).data.ownerUid == request.auth.uid
+          )
+        );
+      allow update: if isValidId(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'cargo'
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && request.resource.data.partnerId == resource.data.partnerId
+          )
+        );
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
     }
 
     // Default deny everything else

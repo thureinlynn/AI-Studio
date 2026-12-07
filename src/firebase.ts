@@ -12,18 +12,14 @@ import {
 import { getAuth } from "firebase/auth";
 import { CookieConsentChoice, isAnalyticsConsented } from "./utils/cookieConsentUtils";
 import { isBrowserOffline } from "./utils/firebaseUtils";
+import { FIREBASE_PUBLIC_CONFIG } from "./config/firebasePublicConfig";
 
 const measurementId =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_MEASUREMENT_ID) ||
   "G-LUUKYONE26";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDIviS3UdFaR851uCvvWq3d0nCmXYALzr0",
-  authDomain: "luukyone-b17b7.firebaseapp.com",
-  projectId: "luukyone-b17b7",
-  storageBucket: "luukyone-b17b7.firebasestorage.app",
-  messagingSenderId: "873286381157",
-  appId: "1:873286381157:web:1d4d8b7bd0d5c17629a08c",
+  ...FIREBASE_PUBLIC_CONFIG,
   measurementId: measurementId,
 };
 

@@ -58,7 +58,7 @@ export interface AuthContextType {
   loginWithFirebase: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   loginWithAdminCredentials: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   loginWithCargoCredentials: (
-    email: string,
+    identifier: string,
     password: string
   ) => Promise<{ success: boolean; partner?: CargoPartner; error?: string }>;
   registerCargoServiceAccount: (
@@ -93,6 +93,7 @@ export interface AuthContextType {
 
 const STORAGE_KEY = 'luukyone_auth_user_v2';
 const ADMIN_SESSION_KEY = 'luukyone_admin_session_v1';
+const CARGO_SESSION_KEY = 'luukyone_cargo_session_v1';
 const ACCOUNT_CREATION_KEY = 'luukyone_account_creation_dates';
 
 export const getOrSetLocalAccountCreationTime = (email: string): string => {
@@ -206,17 +207,45 @@ function readStoredAdminSession(): { token: string; user: User } | null {
   return null;
 }
 
+function readStoredCargoSession(): { token: string; user: User } | null {
+  try {
+    const raw = sessionStorage.getItem(CARGO_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.token === 'string' &&
+      parsed.token.length > 10 &&
+      parsed.user &&
+      parsed.user.role === 'cargo' &&
+      typeof parsed.user.cargoPartnerId === 'string' &&
+      parsed.user.cargoPartnerId.trim().length > 0
+    ) {
+      return {
+        token: parsed.token,
+        user: { ...parsed.user, authProvider: 'cargo_token', role: 'cargo' },
+      };
+    }
+  } catch {}
+  return null;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [adminToken, setAdminToken] = useState<string | null>(() => readStoredAdminSession()?.token || null);
-  const [cargoToken, setCargoToken] = useState<string | null>(null);
-  const cargoSessionRef = useRef<{ token: string; user: User } | null>(null);
+  const [cargoToken, setCargoToken] = useState<string | null>(() => readStoredCargoSession()?.token || null);
+  const cargoSessionRef = useRef<{ token: string; user: User } | null>(readStoredCargoSession());
+  const pendingCargoAuthRef = useRef<{ uid: string; token: string; user: User } | null>(null);
   const [userSessionToken, setUserSessionToken] = useState<string | null>(null);
   const userSessionRef = useRef<{ token: string; user: User } | null>(null);
   const [user, setUser] = useState<User | null>(() => {
     const storedAdmin = readStoredAdminSession();
     if (storedAdmin) {
       return storedAdmin.user;
+    }
+    const storedCargo = readStoredCargoSession();
+    if (storedCargo) {
+      return storedCargo.user;
     }
     try {
       localStorage.removeItem('luggage_share_current_user');
@@ -230,10 +259,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (parsed.role === 'admin' && email !== EXCLUSIVE_ADMIN_EMAIL) {
             parsed.role = 'user';
             localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-          }
-          if (parsed.role === 'cargo' || parsed.authProvider === 'cargo_token') {
-            localStorage.removeItem(STORAGE_KEY);
-            return null;
           }
         }
         return parsed;
@@ -302,10 +327,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
       if (fbUser) {
-        // Clear any separate server admin, cargo, or server-user session when signing into Firebase
+        // Clear any separate server admin or server-user session when signing into Firebase
         setAdminToken(null);
-        setCargoToken(null);
-        cargoSessionRef.current = null;
         setUserSessionToken(null);
         userSessionRef.current = null;
         try {
@@ -319,6 +342,109 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const cleanEmail = (fbUser.email || '').trim().toLowerCase();
         const isPrimaryAdminEmail = Boolean(fbUser.emailVerified && PRIMARY_ADMIN_EMAILS.includes(cleanEmail));
 
+        const savedStr = localStorage.getItem(STORAGE_KEY);
+        let parsedLocalUser: User | null = null;
+        if (savedStr) {
+          try {
+            const parsed = JSON.parse(savedStr);
+            if (parsed && parsed.id === fbUser.uid) {
+              parsedLocalUser = parsed as User;
+            }
+          } catch {}
+        }
+
+        const applyResolvedCargoSession = (token: string, cargoUser: User) => {
+          const normalizedCargo: User = {
+            ...cargoUser,
+            id: fbUser.uid,
+            authProvider: 'cargo_token',
+            role: 'cargo',
+          };
+          cargoSessionRef.current = { token, user: normalizedCargo };
+          setCargoToken(token);
+          setUser(normalizedCargo);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizedCargo));
+          try {
+            sessionStorage.setItem(CARGO_SESSION_KEY, JSON.stringify({ token, user: normalizedCargo }));
+          } catch {}
+          setIsLoadingAuth(false);
+        };
+
+        if (pendingCargoAuthRef.current && pendingCargoAuthRef.current.uid === fbUser.uid) {
+          let activeToken = pendingCargoAuthRef.current.token;
+          try {
+            const freshFbToken = await fbUser.getIdToken();
+            if (freshFbToken) activeToken = freshFbToken;
+          } catch {}
+          applyResolvedCargoSession(activeToken, pendingCargoAuthRef.current.user);
+          return;
+        }
+
+        const resolveCargoFromServerOrFirestore = async (): Promise<boolean> => {
+          try {
+            const idToken = await fbUser.getIdToken();
+            if (!idToken) return false;
+            const res = await fetch('/api/cargo/me', {
+              headers: { Authorization: `Bearer ${idToken}` },
+            });
+            if (res.ok) {
+              const data = await res.json().catch(() => null);
+              if (data?.user && (data.user.cargoPartnerId || data.partner?.id)) {
+                applyResolvedCargoSession(idToken, {
+                  ...data.user,
+                  cargoPartnerId: data.user.cargoPartnerId || data.partner?.id,
+                });
+                return true;
+              }
+            }
+          } catch {}
+          return false;
+        };
+
+        if (!hasGoogleProvider && !isPrimaryAdminEmail) {
+          const isSavedCargoHint = Boolean(
+            parsedLocalUser &&
+              (parsedLocalUser.role === 'cargo' || parsedLocalUser.authProvider === 'cargo_token') &&
+              parsedLocalUser.cargoPartnerId
+          );
+          const isSyntheticCargoEmail = cleanEmail.endsWith('@cargo.luukyone.app');
+
+          if (isSavedCargoHint || isSyntheticCargoEmail) {
+            if (await resolveCargoFromServerOrFirestore()) {
+              return;
+            }
+            if (isSavedCargoHint && parsedLocalUser) {
+              try {
+                const fallbackToken = await fbUser.getIdToken();
+                if (fallbackToken) {
+                  applyResolvedCargoSession(fallbackToken, parsedLocalUser);
+                  return;
+                }
+              } catch {}
+            }
+          } else {
+            // Check Firestore /cargo_accounts/{uid} in case localStorage was cleared for a direct-email vendor
+            try {
+              const cargoAccSnap: any = await Promise.race([
+                getDoc(doc(db, 'cargo_accounts', fbUser.uid)),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500)),
+              ]);
+              if (cargoAccSnap && cargoAccSnap.exists()) {
+                if (await resolveCargoFromServerOrFirestore()) {
+                  return;
+                }
+              }
+            } catch {}
+          }
+        }
+
+        // Clear any leftover cargo token when authenticated as a Traveler or Admin user
+        setCargoToken(null);
+        cargoSessionRef.current = null;
+        try {
+          sessionStorage.removeItem(CARGO_SESSION_KEY);
+        } catch {}
+
         const userMeta = {
           id: fbUser.uid,
           email: fbUser.email || '',
@@ -326,24 +452,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ...(hasGoogleProvider ? { authProvider: 'google' as const, isGoogleVerified: true } : {}),
         };
         const defaultAvatar = normalizeAvatarUrl(fbPhotoUrl, fbUser.uid, userMeta);
-        const savedStr = localStorage.getItem(STORAGE_KEY);
         let existingLocalProfile: User | null = null;
-        if (savedStr) {
-          try {
-            const parsed = JSON.parse(savedStr);
-            if (parsed && parsed.id === fbUser.uid) {
-              const preferredRaw = isAuthenticPhotoUrl(parsed.avatarUrl)
-                ? parsed.avatarUrl
-                : fbPhotoUrl || parsed.avatarUrl;
-              existingLocalProfile = {
-                ...parsed,
-                role: isPrimaryAdminEmail ? 'admin' : 'user',
-                ...(hasGoogleProvider ? { authProvider: 'google' as const, isGoogleVerified: true } : {}),
-                avatarUrl: normalizeAvatarUrl(preferredRaw, fbUser.uid, { ...userMeta, ...parsed }),
-              };
-              setUser(existingLocalProfile);
-            }
-          } catch {}
+        if (parsedLocalUser && parsedLocalUser.role !== 'cargo' && parsedLocalUser.authProvider !== 'cargo_token') {
+          const preferredRaw = isAuthenticPhotoUrl(parsedLocalUser.avatarUrl)
+            ? parsedLocalUser.avatarUrl
+            : fbPhotoUrl || parsedLocalUser.avatarUrl;
+          existingLocalProfile = {
+            ...parsedLocalUser,
+            role: isPrimaryAdminEmail ? 'admin' : 'user',
+            ...(hasGoogleProvider ? { authProvider: 'google' as const, isGoogleVerified: true } : {}),
+            avatarUrl: normalizeAvatarUrl(preferredRaw, fbUser.uid, { ...userMeta, ...parsedLocalUser }),
+          };
+          setUser(existingLocalProfile);
         }
 
         try {
@@ -356,6 +476,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             snap = await Promise.race([getDoc(userDocRef), timeoutPromise]);
           } catch (docErr: any) {
             console.debug('[Firestore] Using offline cache for user profile:', docErr?.message);
+          }
+
+          // Final guard before creating a new /users/{uid}: verify server doesn't recognize fbUser as a Cargo vendor
+          if (snap && !snap.exists() && !hasGoogleProvider && !isPrimaryAdminEmail) {
+            if (await resolveCargoFromServerOrFirestore()) {
+              return;
+            }
           }
 
           const accountCreatedAt =
@@ -463,14 +590,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(fallbackProfile);
         }
       } else {
-        // Preserve active server-verified admin, in-memory cargo, or in-memory server-user session if present
+        // Preserve active server-verified admin, cargo session (in-memory or sessionStorage), or server-user session if present
         const storedAdmin = readStoredAdminSession();
+        const activeCargo = cargoSessionRef.current || readStoredCargoSession();
         if (storedAdmin) {
           setAdminToken(storedAdmin.token);
           setUser(storedAdmin.user);
-        } else if (cargoSessionRef.current) {
-          setCargoToken(cargoSessionRef.current.token);
-          setUser(cargoSessionRef.current.user);
+        } else if (activeCargo) {
+          cargoSessionRef.current = activeCargo;
+          setCargoToken(activeCargo.token);
+          setUser(activeCargo.user);
         } else if (userSessionRef.current) {
           setUserSessionToken(userSessionRef.current.token);
           setUser(userSessionRef.current.user);
@@ -537,6 +666,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAdminToken(data.token);
       setUser(adminUser);
       try {
+        sessionStorage.removeItem(CARGO_SESSION_KEY);
         sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ token: data.token, user: adminUser }));
       } catch {}
       return { success: true };
@@ -547,87 +677,122 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const loginWithCargoCredentials = useCallback(async (email: string, password: string) => {
-    setIsLoadingAuth(true);
-    try {
-      const res = await fetch('/api/cargo/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.token || !data?.user) {
-        return { success: false, error: data?.error || 'Invalid cargo service email or password.' };
-      }
-
-      try {
-        await signOut(auth);
-      } catch {}
+  const activateCargoSession = useCallback(
+    async (
+      data: { token: string; authEmail?: string; firebaseIdToken?: string; user: User; partner?: CargoPartner },
+      password: string
+    ) => {
       setAdminToken(null);
       userSessionRef.current = null;
       setUserSessionToken(null);
       try {
         sessionStorage.removeItem(ADMIN_SESSION_KEY);
       } catch {}
-      localStorage.removeItem(STORAGE_KEY);
 
-      const cargoUser: User = {
+      const baseCargoUser: User = {
         ...data.user,
         authProvider: 'cargo_token',
         role: 'cargo',
         cargoPartnerId: data.user.cargoPartnerId || data.partner?.id,
       };
-      cargoSessionRef.current = { token: data.token, user: cargoUser };
-      setCargoToken(data.token);
-      setUser(cargoUser);
-      return { success: true, partner: data.partner as CargoPartner | undefined };
-    } catch {
-      return { success: false, error: 'Unable to reach authentication server.' };
-    } finally {
-      setIsLoadingAuth(false);
-    }
-  }, []);
+      let resolvedToken = data.firebaseIdToken || data.token;
+      let resolvedUser = baseCargoUser;
 
-  const registerCargoServiceAccount = useCallback(async (payload: CargoRegistrationPayload) => {
-    setIsLoadingAuth(true);
-    try {
-      const res = await fetch('/api/cargo/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.token || !data?.user) {
-        return { success: false, error: data?.error || 'Failed to create cargo service account.' };
+      if (data.authEmail) {
+        pendingCargoAuthRef.current = {
+          uid: baseCargoUser.id,
+          token: resolvedToken,
+          user: baseCargoUser,
+        };
+        cargoSessionRef.current = { token: resolvedToken, user: baseCargoUser };
+        setCargoToken(resolvedToken);
+        setUser(baseCargoUser);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(baseCargoUser));
+        try {
+          const cred = await signInWithEmailAndPassword(auth, data.authEmail, password);
+          const freshIdToken = await cred.user.getIdToken();
+          resolvedUser = { ...baseCargoUser, id: cred.user.uid };
+          if (freshIdToken) {
+            resolvedToken = freshIdToken;
+          }
+        } catch {
+          // Non-fatal fallback: keep server-issued token in sessionStorage
+        } finally {
+          pendingCargoAuthRef.current = null;
+        }
+      } else {
+        try {
+          if (auth.currentUser) {
+            await signOut(auth);
+          }
+        } catch {}
       }
 
+      cargoSessionRef.current = { token: resolvedToken, user: resolvedUser };
+      setCargoToken(resolvedToken);
+      setUser(resolvedUser);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(resolvedUser));
       try {
-        await signOut(auth);
+        sessionStorage.setItem(CARGO_SESSION_KEY, JSON.stringify({ token: resolvedToken, user: resolvedUser }));
       } catch {}
-      setAdminToken(null);
-      userSessionRef.current = null;
-      setUserSessionToken(null);
-      try {
-        sessionStorage.removeItem(ADMIN_SESSION_KEY);
-      } catch {}
-      localStorage.removeItem(STORAGE_KEY);
+      return { user: resolvedUser, token: resolvedToken };
+    },
+    []
+  );
 
-      const cargoUser: User = {
-        ...data.user,
-        authProvider: 'cargo_token',
-        role: 'cargo',
-        cargoPartnerId: data.user.cargoPartnerId || data.partner?.id,
-      };
-      cargoSessionRef.current = { token: data.token, user: cargoUser };
-      setCargoToken(data.token);
-      setUser(cargoUser);
-      return { success: true, partner: data.partner as CargoPartner | undefined };
-    } catch {
-      return { success: false, error: 'Unable to reach authentication server.' };
-    } finally {
-      setIsLoadingAuth(false);
-    }
-  }, []);
+  const loginWithCargoCredentials = useCallback(
+    async (identifier: string, password: string) => {
+      setIsLoadingAuth(true);
+      try {
+        const cleanIdentifier = identifier.trim();
+        const res = await fetch('/api/cargo/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier: cleanIdentifier, email: cleanIdentifier, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.token || !data?.user) {
+          return {
+            success: false,
+            error: data?.error || 'Invalid cargo service login email/username or password.',
+          };
+        }
+
+        await activateCargoSession(data, password);
+        return { success: true, partner: data.partner as CargoPartner | undefined };
+      } catch {
+        return { success: false, error: 'Unable to reach authentication server.' };
+      } finally {
+        setIsLoadingAuth(false);
+      }
+    },
+    [activateCargoSession]
+  );
+
+  const registerCargoServiceAccount = useCallback(
+    async (payload: CargoRegistrationPayload) => {
+      setIsLoadingAuth(true);
+      try {
+        const res = await fetch('/api/cargo/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.token || !data?.user) {
+          return { success: false, error: data?.error || 'Failed to create cargo service account.' };
+        }
+
+        await activateCargoSession(data, payload.password);
+        return { success: true, partner: data.partner as CargoPartner | undefined };
+      } catch {
+        return { success: false, error: 'Unable to reach authentication server.' };
+      } finally {
+        setIsLoadingAuth(false);
+      }
+    },
+    [activateCargoSession]
+  );
 
   const loginWithGoogle = async () => {
     setIsLoadingAuth(true);
@@ -1009,6 +1174,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!res.ok) {
           return { success: false, error: data?.error || 'Failed to update password.' };
         }
+        let refreshedToken: string | null = typeof data?.token === 'string' && data.token ? data.token : null;
+        if (auth.currentUser?.email) {
+          try {
+            pendingCargoAuthRef.current = {
+              uid: auth.currentUser.uid,
+              token: refreshedToken || cargoToken || '',
+              user,
+            };
+            const reCred = await signInWithEmailAndPassword(auth, auth.currentUser.email, newPassword);
+            const idTok = await reCred.user.getIdToken();
+            if (idTok) refreshedToken = idTok;
+          } catch {
+          } finally {
+            pendingCargoAuthRef.current = null;
+          }
+        }
+        if (refreshedToken) {
+          cargoSessionRef.current = { token: refreshedToken, user };
+          setCargoToken(refreshedToken);
+          try {
+            sessionStorage.setItem(CARGO_SESSION_KEY, JSON.stringify({ token: refreshedToken, user }));
+          } catch {}
+        }
         return { success: true };
       } catch {
         return { success: false, error: 'Unable to reach authentication server.' };
@@ -1056,6 +1244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    pendingCargoAuthRef.current = null;
     try {
       await signOut(auth);
     } catch {}
@@ -1066,6 +1255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     userSessionRef.current = null;
     try {
       sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      sessionStorage.removeItem(CARGO_SESSION_KEY);
     } catch {}
     localStorage.removeItem(STORAGE_KEY);
     setUser(null);
@@ -1250,15 +1440,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         if (merged.authProvider === 'admin_token' && adminToken) {
           sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ token: adminToken, user: merged }));
-        } else if (merged.authProvider === 'cargo_token' && cargoSessionRef.current) {
-          cargoSessionRef.current = { ...cargoSessionRef.current, user: merged };
+        } else if (merged.authProvider === 'cargo_token' && (cargoSessionRef.current || cargoToken)) {
+          const activeToken = cargoSessionRef.current?.token || cargoToken || '';
+          cargoSessionRef.current = { token: activeToken, user: merged };
+          if (activeToken) {
+            sessionStorage.setItem(CARGO_SESSION_KEY, JSON.stringify({ token: activeToken, user: merged }));
+          }
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
         } else {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
         }
       } catch {}
       return merged;
     });
-  }, [adminToken]);
+  }, [adminToken, cargoToken]);
 
   const loginAsDemoUser = (preset: 'alex' | 'elena' | 'kenji' = 'alex') => {
     const demo = DEMO_USERS[preset] || DEMO_USERS.alex;

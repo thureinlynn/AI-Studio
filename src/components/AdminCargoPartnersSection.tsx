@@ -6,7 +6,7 @@ import {
 } from '../types/partner';
 import { useTrips } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
-import { hasCargoPartnerSubscription } from '../utils/partnerUtils';
+import { hasCargoPartnerSubscription, normalizeCargoLoginIdentifier } from '../utils/partnerUtils';
 import { CountryFlagByName } from './CountrySelect';
 import { CargoPartnerEditorModal } from './CargoPartnerEditorModal';
 import {
@@ -46,7 +46,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
   // Per-service login credentials & Cargo Partner subscription map
   const [credentialsByPartnerId, setCredentialsByPartnerId] = useState<Record<string, CargoCredentialSummary>>({});
   const [expandedCredPartnerId, setExpandedCredPartnerId] = useState<string | null>(null);
-  const [inlineEmail, setInlineEmail] = useState('');
+  const [inlineIdentifier, setInlineIdentifier] = useState('');
   const [inlinePassword, setInlinePassword] = useState('');
   const [showInlinePassword, setShowInlinePassword] = useState(false);
   const [inlineTier, setInlineTier] = useState<PartnerSubscriptionTier>('free');
@@ -107,7 +107,15 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
     }
     const existingCred = credentialsByPartnerId[cleanId];
     setExpandedCredPartnerId(cleanId);
-    setInlineEmail(existingCred?.email || partner.accountEmail || partner.contacts?.email || '');
+    setInlineIdentifier(
+      existingCred?.identifier ||
+        existingCred?.username ||
+        existingCred?.email ||
+        partner.accountUsername ||
+        partner.accountEmail ||
+        partner.contacts?.email ||
+        ''
+    );
     setInlinePassword('');
     setShowInlinePassword(false);
     setInlineTier(hasCargoPartnerSubscription(partner) ? 'cargo_partner' : 'free');
@@ -116,7 +124,9 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
   const handleSaveCredentialsForPartner = async (
     partnerId: string,
     payload: {
+      identifier?: string;
       email?: string;
+      username?: string;
       password?: string;
       subscriptionTier: PartnerSubscriptionTier;
     },
@@ -153,17 +163,18 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
     e.preventDefault();
     onFeedback(null);
     setInlineCredError(null);
-    const cleanEmail = inlineEmail.trim().toLowerCase();
+    const norm = normalizeCargoLoginIdentifier(inlineIdentifier);
     const existingCred = credentialsByPartnerId[partner.id.toLowerCase()];
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-      setInlineCredError('Please enter a valid login email address.');
+    const hasExistingAuth = Boolean(existingCred?.hasPassword || partner.ownerUid || partner.hasAccount);
+    if (norm.kind === 'invalid') {
+      setInlineCredError(norm.error || 'Please enter a valid login username or email address.');
       return;
     }
     if (inlinePassword && inlinePassword.length < 8) {
       setInlineCredError('Password must be at least 8 characters long.');
       return;
     }
-    if (!inlinePassword && !existingCred?.hasPassword) {
+    if (!inlinePassword && !hasExistingAuth) {
       setInlineCredError('Please enter an initial password (at least 8 characters).');
       return;
     }
@@ -173,7 +184,8 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
       await handleSaveCredentialsForPartner(
         partner.id,
         {
-          email: cleanEmail,
+          identifier: norm.value,
+          ...(norm.kind === 'email' ? { email: norm.value } : { username: norm.value }),
           ...(inlinePassword ? { password: inlinePassword } : {}),
           subscriptionTier: inlineTier,
         },
@@ -213,7 +225,9 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
     data: Partial<CargoPartner>,
     isNew: boolean,
     credentialPayload?: {
+      identifier?: string;
       email?: string;
+      username?: string;
       password?: string;
       subscriptionTier: PartnerSubscriptionTier;
     }
@@ -222,12 +236,21 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
     let saved: CargoPartner;
 
     if (isNew) {
+      const cleanLogin =
+        credentialPayload?.identifier?.trim().toLowerCase() ||
+        credentialPayload?.username?.trim().toLowerCase() ||
+        credentialPayload?.email?.trim().toLowerCase() ||
+        '';
       saved = await saveCargoPartner(
         {
           ...data,
           ...(credentialPayload ? { subscriptionTier: credentialPayload.subscriptionTier } : {}),
+          ...(cleanLogin ? { accountIdentifier: cleanLogin } : {}),
           ...(credentialPayload?.email?.trim()
             ? { accountEmail: credentialPayload.email.trim().toLowerCase() }
+            : {}),
+          ...(credentialPayload?.username?.trim()
+            ? { accountUsername: credentialPayload.username.trim().toLowerCase() }
             : {}),
           ...(credentialPayload?.password ? { accountPassword: credentialPayload.password } : {}),
         },
@@ -239,11 +262,16 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
         throw new Error('Cargo service ID is required to save changes.');
       }
       const existingCred = credentialsByPartnerId[targetId];
+      const tierChanged = Boolean(
+        credentialPayload && credentialPayload.subscriptionTier !== (editingPartner?.subscriptionTier || 'free')
+      );
       const shouldUpdateCreds = Boolean(
         credentialPayload &&
-          (credentialPayload.email?.trim() ||
+          (credentialPayload.identifier?.trim() ||
+            credentialPayload.email?.trim() ||
+            credentialPayload.username?.trim() ||
             credentialPayload.password ||
-            (existingCred && credentialPayload.subscriptionTier !== editingPartner?.subscriptionTier))
+            (existingCred && tierChanged))
       );
 
       if (shouldUpdateCreds && credentialPayload) {
@@ -380,13 +408,25 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                            cred?.hasPassword
+                            cred?.hasPassword || partner.hasAccount || partner.ownerUid
                               ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
                               : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
                           }`}
                         >
                           <KeyRound className="w-2.5 h-2.5" />
-                          <span>{cred?.email ? `Login: ${cred.email}` : 'No Login Set'}</span>
+                          <span>
+                            {cred?.identifier || cred?.username || cred?.email || partner.accountUsername || partner.accountEmail
+                              ? `Login: ${
+                                  cred?.identifier ||
+                                  cred?.username ||
+                                  cred?.email ||
+                                  partner.accountUsername ||
+                                  partner.accountEmail
+                                }`
+                              : partner.hasAccount || partner.ownerUid
+                              ? 'Login Enabled'
+                              : 'No Login Set'}
+                          </span>
                         </span>
                       </div>
 
@@ -510,7 +550,7 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                         <span>Cargo Service Login &amp; Cargo Partner Subscription</span>
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Assign email &amp; password so this service can sign in independently
+                        Assign username or email &amp; password so this service can sign in independently
                       </span>
                     </div>
 
@@ -523,30 +563,30 @@ export const AdminCargoPartnersSection: React.FC<AdminCargoPartnersSectionProps>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Login Email
+                          Login Username or Email
                         </label>
                         <input
-                          type="email"
+                          type="text"
                           required
-                          value={inlineEmail}
-                          onChange={(e) => setInlineEmail(e.target.value)}
-                          placeholder="service@cargo.com"
+                          value={inlineIdentifier}
+                          onChange={(e) => setInlineIdentifier(e.target.value)}
+                          placeholder="cargo_username or service@cargo.com"
                           className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                         />
                       </div>
 
                       <div>
                         <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Password {cred?.hasPassword ? '(leave blank to keep)' : '* (min 8 chars)'}
+                          Password {cred?.hasPassword || partner.ownerUid ? '(leave blank to keep)' : '* (min 8 chars)'}
                         </label>
                         <div className="relative">
                           <input
                             type={showInlinePassword ? 'text' : 'password'}
-                            required={!cred?.hasPassword}
+                            required={!cred?.hasPassword && !partner.ownerUid}
                             minLength={inlinePassword ? 8 : undefined}
                             value={inlinePassword}
                             onChange={(e) => setInlinePassword(e.target.value)}
-                            placeholder={cred?.hasPassword ? '•••••••• (unchanged)' : 'Set password (8+ chars)'}
+                            placeholder={cred?.hasPassword || partner.ownerUid ? '•••••••• (unchanged)' : 'Set password (8+ chars)'}
                             className="w-full pl-3 pr-9 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                           />
                           <button

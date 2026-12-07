@@ -51,6 +51,7 @@ interface TripContextType {
   trips: TripPost[];
   cargoPartners: CargoPartner[];
   isLoadingTrips: boolean;
+  isLoadingPartners: boolean;
   isSearching: boolean;
   setIsSearching: React.Dispatch<React.SetStateAction<boolean>>;
   selectedTripId: string | null;
@@ -103,7 +104,11 @@ interface TripContextType {
   removeUserTripsLocally: (userId: string) => void;
   toggleTripStatus: (id: string) => void;
   saveCargoPartner: (
-    partnerData: Partial<CargoPartner> & { accountPassword?: string },
+    partnerData: Partial<CargoPartner> & {
+      accountPassword?: string;
+      accountUsername?: string;
+      accountIdentifier?: string;
+    },
     isNew?: boolean
   ) => Promise<CargoPartner>;
   deleteCargoPartner: (id: string) => Promise<boolean>;
@@ -201,6 +206,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   });
 
+  const cargoPartnersRef = useRef<CargoPartner[]>(cargoPartners);
+  cargoPartnersRef.current = cargoPartners;
+
   const initialLocation = useMemo(() => {
     try {
       if (typeof window === 'undefined') {
@@ -220,6 +228,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   selectedPartnerIdRef.current = selectedPartnerId;
 
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(true);
+  const [isLoadingPartners, setIsLoadingPartners] = useState<boolean>(true);
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const [editingTrip, setEditingTrip] = useState<TripPost | null>(null);
   const [editingOwnerPartner, setEditingOwnerPartner] = useState<CargoPartner | null>(null);
@@ -404,7 +413,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           serverPartnersRef.current = data;
           recomputeCargoPartners();
         }
-      } catch {}
+      } catch {
+      } finally {
+        if (isMounted) setIsLoadingPartners(false);
+      }
     };
 
     let unsubscribePartners: (() => void) | null = null;
@@ -420,6 +432,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
           firestorePartnersRef.current = list;
           recomputeCargoPartners();
+          setIsLoadingPartners(false);
         },
         () => {
           fetchServerPartners();
@@ -693,6 +706,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (options?.syncFirestore && isAdmin && auth.currentUser) {
         const {
           accountEmail: _omittedEmail,
+          accountUsername: _omittedUsername,
+          accountIdentifier: _omittedIdentifier,
           hasAccount: _omittedHasAccount,
           accountPassword: _omittedPassword,
           ...publicSafe
@@ -706,11 +721,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       recomputeCargoPartners([
-        ...cargoPartners.filter((p) => p.id.toLowerCase() !== cleanId),
+        ...cargoPartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
         partner,
       ]);
     },
-    [cargoPartners, isAdmin, recomputeCargoPartners]
+    [isAdmin, recomputeCargoPartners]
   );
 
   // Refresh the signed-in Cargo Service profile (including any Admin-granted Cargo Partner upgrade)
@@ -1061,7 +1076,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const saveCargoPartner = useCallback(
     async (
-      partnerData: Partial<CargoPartner> & { accountPassword?: string },
+      partnerData: Partial<CargoPartner> & {
+        accountPassword?: string;
+        accountUsername?: string;
+        accountIdentifier?: string;
+      },
       isNew: boolean = false
     ): Promise<CargoPartner> => {
       const explicitTargetId = (partnerData.id || '').trim().toLowerCase();
@@ -1080,7 +1099,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? explicitTargetId || ensureUniquePartnerId(partnerData.name || 'partner', cargoPartners)
         : explicitTargetId;
 
-      const requestBody: Partial<CargoPartner> & { accountPassword?: string } = {
+      const requestBody: Partial<CargoPartner> & {
+        accountPassword?: string;
+        accountUsername?: string;
+        accountIdentifier?: string;
+      } = {
         ...partnerData,
         ...(targetId ? { id: targetId } : {}),
         isDeleted: false,
@@ -1120,6 +1143,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const {
           accountPassword: _omittedPwd,
           accountEmail: _omittedEmail,
+          accountUsername: _omittedUsername,
+          accountIdentifier: _omittedIdentifier,
           hasAccount: _omittedHasAcc,
           ...cleanFallbackData
         } = partnerData;
@@ -1144,6 +1169,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (auth.currentUser && isAdmin) {
         const {
           accountEmail: _omittedEmail,
+          accountUsername: _omittedUsername,
+          accountIdentifier: _omittedIdentifier,
           hasAccount: _omittedHasAccount,
           accountPassword: _omittedPassword,
           ...firestoreSafePartner
@@ -1258,6 +1285,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       trips,
       cargoPartners,
       isLoadingTrips,
+      isLoadingPartners,
       isSearching,
       setIsSearching,
       selectedTripId,
@@ -1321,6 +1349,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       trips,
       cargoPartners,
       isLoadingTrips,
+      isLoadingPartners,
       isSearching,
       selectedTripId,
       selectedTrip,

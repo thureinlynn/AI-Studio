@@ -1794,3 +1794,47 @@ export function paginateCargoItems<T>(
     pageNumbers: buildPaginationTokens(currentPage, totalPages),
   };
 }
+
+const CARGO_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const CARGO_USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{1,58}[a-z0-9]$/;
+
+export interface NormalizedCargoLoginIdentifier {
+  kind: 'email' | 'username' | 'invalid';
+  value: string;
+  error?: string;
+}
+
+export function isValidCargoEmail(raw: string): boolean {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return Boolean(clean && CARGO_EMAIL_REGEX.test(clean) && clean.length <= 160);
+}
+
+export function isValidCargoUsername(raw: string): boolean {
+  const clean = typeof raw === 'string' ? raw.trim().replace(/^@+/, '').toLowerCase() : '';
+  if (!clean || clean.includes('..')) return false;
+  return CARGO_USERNAME_REGEX.test(clean);
+}
+
+export function normalizeCargoLoginIdentifier(raw: string): NormalizedCargoLoginIdentifier {
+  const trimmed = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!trimmed) {
+    return { kind: 'invalid', value: '', error: 'Please enter a valid email address or username.' };
+  }
+  if (trimmed.includes('@') && !trimmed.startsWith('@')) {
+    if (CARGO_EMAIL_REGEX.test(trimmed) && trimmed.length <= 160) {
+      return { kind: 'email', value: trimmed };
+    }
+    return { kind: 'invalid', value: '', error: 'Please enter a valid login email address.' };
+  }
+  const normalizedUsername = trimmed.replace(/^@+/, '');
+  if (!isValidCargoUsername(normalizedUsername)) {
+    return {
+      kind: 'invalid',
+      value: '',
+      error:
+        'Username must be 3–60 characters using lowercase letters, numbers, dots, underscores, or hyphens.',
+    };
+  }
+  return { kind: 'username', value: normalizedUsername };
+}
+

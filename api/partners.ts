@@ -1,19 +1,10 @@
+import { applyCorsHeaders, applySecurityHeaders } from '../server/security.ts';
 import {
-  getAllPartners,
-  getPartnerById,
-  savePartner,
-  updatePartnerById,
-  deletePartnerById,
-} from '../server/storage.ts';
-import {
-  verifyRequestAuth,
-  isServerAdmin,
-  sanitizeCargoPartnerInput,
-  isValidPartnerId,
-  applyCorsHeaders,
-  applySecurityHeaders,
-  checkRateLimit,
-} from '../server/security.ts';
+  handleCreatePartner,
+  handleDeletePartner,
+  handleGetPartners,
+  handleUpdatePartner,
+} from '../server/cargoHandlers.ts';
 
 function parseBody(body: any) {
   if (!body) return {};
@@ -36,75 +27,24 @@ export default async function handler(req: any, res: any) {
 
   try {
     if (req.method === 'GET') {
-      if (!checkRateLimit(req, 'partners-read', 120)) {
-        return res.status(429).json({ error: 'Too many requests. Please try again later.' });
-      }
-      const partners = await getAllPartners();
-      return res.status(200).json(partners);
+      return handleGetPartners(req, res);
     }
 
-    if (!checkRateLimit(req, 'partners-write', 30)) {
-      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
-    }
-
-    const authUser = await verifyRequestAuth(req.headers?.authorization);
-    if (!authUser) {
-      return res.status(401).json({ error: 'Authentication required' });
-    }
-    if (!isServerAdmin(authUser)) {
-      return res.status(403).json({ error: 'Forbidden: admin privileges required' });
-    }
-
-    const body = parseBody(req.body);
+    const body =
+      req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE'
+        ? parseBody(req.body)
+        : {};
 
     if (req.method === 'POST') {
-      const { partner, error } = sanitizeCargoPartnerInput(body);
-      if (error || !partner) {
-        return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
-      }
-      const explicitIdProvided = typeof body?.id === 'string' && body.id.trim().length > 0;
-      const allPartners = await getAllPartners();
-      const existing = allPartners.find((p) => p.id.toLowerCase() === partner.id.toLowerCase()) || null;
-      if (existing && !existing.isDeleted) {
-        if (explicitIdProvided) {
-          return res.status(409).json({ error: `A cargo partner with ID "${partner.id}" already exists` });
-        }
-        const existingIds = new Set(allPartners.filter((p) => !p.isDeleted).map((p) => p.id.toLowerCase()));
-        let suffix = 2;
-        const base = partner.id.slice(0, 54);
-        while (existingIds.has(`${base}-${suffix}`)) {
-          suffix += 1;
-        }
-        partner.id = `${base}-${suffix}`;
-      }
-      const saved = await savePartner(partner);
-      return res.status(201).json(saved);
+      return handleCreatePartner(req, res, body);
     }
 
     if (req.method === 'PUT' || req.method === 'PATCH') {
-      const id = String(req.query?.id || body?.id || '').trim().toLowerCase();
-      if (!isValidPartnerId(id)) {
-        return res.status(400).json({ error: 'Valid partner ID is required' });
-      }
-      const existing = await getPartnerById(id);
-      const { partner, error } = sanitizeCargoPartnerInput({ ...body, id }, existing);
-      if (error || !partner) {
-        return res.status(400).json({ error: error || 'Invalid cargo partner payload' });
-      }
-      const saved = await updatePartnerById(id, partner);
-      return res.status(200).json(saved);
+      return handleUpdatePartner(req, res, body, req.query?.id);
     }
 
     if (req.method === 'DELETE') {
-      const id = String(req.query?.id || body?.id || '').trim().toLowerCase();
-      if (!isValidPartnerId(id)) {
-        return res.status(400).json({ error: 'Valid partner ID is required' });
-      }
-      const deleted = await deletePartnerById(id);
-      if (!deleted) {
-        return res.status(404).json({ error: 'Cargo partner not found' });
-      }
-      return res.status(200).json({ success: true, id });
+      return handleDeletePartner(req, res, body, req.query?.id);
     }
 
     return res.status(405).json({ error: 'Method not allowed' });

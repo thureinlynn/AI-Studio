@@ -85,7 +85,7 @@
     },
     "CargoPartner": {
       "title": "CargoPartner",
-      "description": "Verified international cargo forwarding partner profile managed by admin.",
+      "description": "Verified international cargo forwarding partner profile managed by admin or owned by cargo vendor.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 80 },
@@ -97,9 +97,34 @@
         "description": { "type": "string", "maxLength": 2000 },
         "logoUrl": { "type": "string", "maxLength": 512 },
         "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "subscriptionTier": { "type": "string", "enum": ["free", "cargo_partner"] },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "loginHash": { "type": "string", "maxLength": 128 },
+        "authRevision": { "type": "number" },
+        "hasAccount": { "type": "boolean" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "name", "description"]
+    },
+    "CargoAccount": {
+      "title": "CargoAccount",
+      "description": "Cargo Service vendor login mapping keyed by Firebase Auth UID; readable/writable only by account owner or admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "partnerId": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["cargo"] },
+        "identifier": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 64 },
+        "loginHash": { "type": "string", "maxLength": 128 },
+        "authEmail": { "type": "string", "maxLength": 160 },
+        "authRevision": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "partnerId", "role"]
     }
   },
   "firestore": {
@@ -117,7 +142,11 @@
     },
     "/partners/{partnerId}": {
       "schema": { "$ref": "#/entities/CargoPartner" },
-      "description": "Public cargo partner business profiles; readable by all, writable exclusively by primary admin."
+      "description": "Public cargo partner business profiles; readable by all, writable by admin or owning cargo vendor with subscription gating."
+    },
+    "/cargo_accounts/{uid}": {
+      "schema": { "$ref": "#/entities/CargoAccount" },
+      "description": "Private cargo service vendor login mappings; readable/writable only by the owning cargo vendor or admin."
     }
   }
 }

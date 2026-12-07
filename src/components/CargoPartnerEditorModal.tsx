@@ -45,6 +45,7 @@ import {
   appendServicesFromInput,
   applySanitizedDialPaste,
   hasCargoPartnerSubscription,
+  normalizeCargoLoginIdentifier,
   normalizeServiceItemsList,
   removeServiceItemAt,
   sanitizePhoneDialInput,
@@ -59,7 +60,9 @@ interface CargoPartnerEditorModalProps {
     data: Partial<CargoPartner>,
     isNew: boolean,
     credentialPayload?: {
+      identifier?: string;
       email?: string;
+      username?: string;
       password?: string;
       subscriptionTier: PartnerSubscriptionTier;
     }
@@ -152,17 +155,24 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
     hasCargoPartnerSubscription(initial) ? 'cargo_partner' : 'free'
   );
   const [accountEmail, setAccountEmail] = useState(
-    initialCredential?.email || initial.accountEmail || ''
+    initialCredential?.identifier ||
+      initialCredential?.username ||
+      initialCredential?.email ||
+      initial.accountUsername ||
+      initial.accountEmail ||
+      ''
   );
   const hasEditedAccountEmailRef = useRef(false);
   const [accountPassword, setAccountPassword] = useState('');
   const [showAccountPassword, setShowAccountPassword] = useState(false);
 
   useEffect(() => {
-    if (!hasEditedAccountEmailRef.current && initialCredential?.email) {
-      setAccountEmail(initialCredential.email);
+    const resolvedCredLogin =
+      initialCredential?.identifier || initialCredential?.username || initialCredential?.email || '';
+    if (!hasEditedAccountEmailRef.current && resolvedCredLogin) {
+      setAccountEmail(resolvedCredLogin);
     }
-  }, [initialCredential?.email]);
+  }, [initialCredential?.identifier, initialCredential?.username, initialCredential?.email]);
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -462,25 +472,33 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       return;
     }
 
+    let parsedCredentialLogin: ReturnType<typeof normalizeCargoLoginIdentifier> | null = null;
     if (!isOwnerMode) {
-      const cleanEmail = accountEmail.trim().toLowerCase();
-      if (initialCredential?.email && !cleanEmail) {
-        setErrorMsg('Login email cannot be blank once login access is enabled.');
+      const rawLogin = accountEmail.trim();
+      const existingLogin =
+        initialCredential?.identifier || initialCredential?.username || initialCredential?.email || '';
+      if (existingLogin && !rawLogin) {
+        setErrorMsg('Login username or email cannot be blank once login access is enabled.');
         setTab('general');
         return;
       }
-      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-        setErrorMsg('Please enter a valid Cargo Service login email address.');
-        setTab('general');
-        return;
+      if (rawLogin) {
+        parsedCredentialLogin = normalizeCargoLoginIdentifier(rawLogin);
+        if (parsedCredentialLogin.kind === 'invalid') {
+          setErrorMsg(
+            parsedCredentialLogin.error || 'Please enter a valid Cargo Service login username or email address.'
+          );
+          setTab('general');
+          return;
+        }
       }
       if (accountPassword && accountPassword.length < 8) {
         setErrorMsg('Cargo Service login password must be at least 8 characters long.');
         setTab('general');
         return;
       }
-      if (cleanEmail && !initialCredential?.hasPassword && !accountPassword) {
-        setErrorMsg('Please set an initial password (min 8 characters) for this Cargo Service login email.');
+      if (parsedCredentialLogin && !initialCredential?.hasPassword && !initial.ownerUid && !accountPassword) {
+        setErrorMsg('Please set an initial password (min 8 characters) for this Cargo Service login.');
         setTab('general');
         return;
       }
@@ -550,9 +568,12 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       warehouseLabelingSteps: parseLines(labelingStepsText),
     };
 
+    const cleanLoginIdentifier = parsedCredentialLogin?.value || '';
     const credentialPayload = !isOwnerMode
       ? {
-          ...(accountEmail.trim() ? { email: accountEmail.trim().toLowerCase() } : {}),
+          ...(cleanLoginIdentifier ? { identifier: cleanLoginIdentifier } : {}),
+          ...(parsedCredentialLogin?.kind === 'email' ? { email: cleanLoginIdentifier } : {}),
+          ...(parsedCredentialLogin?.kind === 'username' ? { username: cleanLoginIdentifier } : {}),
           ...(accountPassword ? { password: accountPassword } : {}),
           subscriptionTier,
         }
@@ -866,7 +887,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         <span>Cargo Service Login Credentials &amp; Subscription</span>
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Email/password for direct Cargo Service login
+                        Username or email / password for direct Cargo Service login
                       </span>
                     </div>
 
@@ -886,34 +907,43 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                       </div>
                       <div>
                         <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Account Login Email
+                          Account Login Username or Email
                         </label>
                         <input
-                          type="email"
+                          type="text"
                           value={accountEmail}
                           onChange={(e) => {
                             hasEditedAccountEmailRef.current = true;
                             setAccountEmail(e.target.value);
                           }}
-                          placeholder="service@cargo.com"
+                          placeholder="cargo_username or service@cargo.com"
                           className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                         />
-                        {initialCredential?.email && (
+                        {(initialCredential?.identifier || initialCredential?.username || initialCredential?.email) && (
                           <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                            Current login: {initialCredential.email}
+                            Current login:{' '}
+                            {initialCredential?.identifier ||
+                              initialCredential?.username ||
+                              initialCredential?.email}
                           </p>
                         )}
                       </div>
                       <div>
                         <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          {initialCredential?.hasPassword ? 'New Password (optional)' : 'Login Password (min 8 chars)'}
+                          {initialCredential?.hasPassword || initial.ownerUid
+                            ? 'New Password (optional)'
+                            : 'Login Password (min 8 chars)'}
                         </label>
                         <div className="relative">
                           <input
                             type={showAccountPassword ? 'text' : 'password'}
                             value={accountPassword}
                             onChange={(e) => setAccountPassword(e.target.value)}
-                            placeholder={initialCredential?.hasPassword ? '•••••••• (unchanged)' : 'Min 8 characters'}
+                            placeholder={
+                              initialCredential?.hasPassword || initial.ownerUid
+                                ? '•••••••• (unchanged)'
+                                : 'Min 8 characters'
+                            }
                             className="w-full pl-3 pr-9 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                           />
                           <button

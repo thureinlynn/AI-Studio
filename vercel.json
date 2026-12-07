@@ -19,6 +19,22 @@
       "destination": "/api/partners?id=:id"
     },
     {
+      "source": "/api/cargo/:action",
+      "destination": "/api/cargo?action=:action"
+    },
+    {
+      "source": "/api/admin/partners/:id/credentials",
+      "destination": "/api/admin?action=partner-credentials&id=:id"
+    },
+    {
+      "source": "/api/admin/users/:id",
+      "destination": "/api/admin?action=users&id=:id"
+    },
+    {
+      "source": "/api/admin/:action",
+      "destination": "/api/admin?action=:action"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/:path*"
     },

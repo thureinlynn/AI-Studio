@@ -104,6 +104,7 @@ const AppContent: React.FC = () => {
     editingTrip,
     editingOwnerPartner,
     isLoadingTrips,
+    isLoadingPartners,
     isPostModalOpen,
     isAuthModalOpen,
     isSafetyModalOpen,
@@ -222,19 +223,26 @@ const AppContent: React.FC = () => {
               <CargoPartnerDetail partner={selectedPartner} />
             </Suspense>
           ) : selectedPartnerId ? (
-            <div className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">Cargo service not found</h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                This cargo service page may have moved or is unavailable.
-              </p>
-              <button
-                type="button"
-                onClick={closePartnerDetail}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
-              >
-                Back to all listings
-              </button>
-            </div>
+            isLoadingPartners ? (
+              <div className="max-w-3xl mx-auto px-4 py-24 text-center space-y-3">
+                <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                <p className="text-sm text-slate-500 dark:text-slate-400">Loading cargo service details...</p>
+              </div>
+            ) : (
+              <div className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">Cargo service not found</h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  This cargo service page may have moved or is unavailable.
+                </p>
+                <button
+                  type="button"
+                  onClick={closePartnerDetail}
+                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                >
+                  Back to all listings
+                </button>
+              </div>
+            )
           ) : selectedTrip ? (
             <Suspense fallback={<ViewLoader />}>
               <TripDetail trip={selectedTrip} />

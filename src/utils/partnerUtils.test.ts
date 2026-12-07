@@ -26,6 +26,9 @@ import {
   searchCargoPartnersDirectory,
   sliceCargoItemsForScroll,
   sortCargoPartnersAlphabetically,
+  isValidCargoEmail,
+  isValidCargoUsername,
+  normalizeCargoLoginIdentifier,
 } from './partnerUtils';
 
 test('mergeCargoPartnerLists preserves built-in Khint Power with all original data when Firestore only contains a newly created partner', () => {
@@ -850,6 +853,29 @@ test('CARGO_SCROLL_BATCH_SIZE and scroll slice helpers load 10 initially and adv
   assert.equal(thirdBatch.items.length, 23);
   assert.equal(thirdBatch.hasMore, false);
   assert.equal(thirdBatch.remainingCount, 0);
+});
+
+test('isValidCargoEmail, isValidCargoUsername, and normalizeCargoLoginIdentifier validate cargo credentials properly', () => {
+  assert.equal(isValidCargoEmail('Vendor@Cargo.MM'), true);
+  assert.equal(isValidCargoEmail('not-an-email'), false);
+  assert.equal(isValidCargoEmail('user@localhost'), false);
+
+  assert.equal(isValidCargoUsername('khint_power.01'), true);
+  assert.equal(isValidCargoUsername('@Delta-Cargo'), true);
+  assert.equal(isValidCargoUsername('ab'), false);
+  assert.equal(isValidCargoUsername('bad..dots'), false);
+  assert.equal(isValidCargoUsername('-leadingdash'), false);
+
+  const emailNorm = normalizeCargoLoginIdentifier('  Ops@Cargo.io ');
+  assert.deepEqual(emailNorm, { kind: 'email', value: 'ops@cargo.io' });
+
+  const userNorm = normalizeCargoLoginIdentifier('  @Myanmar_Express.1 ');
+  assert.deepEqual(userNorm, { kind: 'username', value: 'myanmar_express.1' });
+
+  assert.equal(normalizeCargoLoginIdentifier('').kind, 'invalid');
+  assert.equal(normalizeCargoLoginIdentifier('ab').kind, 'invalid');
+  assert.equal(normalizeCargoLoginIdentifier('bad..name').kind, 'invalid');
+  assert.equal(normalizeCargoLoginIdentifier('bad@email').kind, 'invalid');
 });
 
 

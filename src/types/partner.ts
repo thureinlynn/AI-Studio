@@ -58,6 +58,9 @@ export type PartnerSubscriptionTier = 'free' | 'cargo_partner';
 export interface CargoCredentialSummary {
   partnerId: string;
   email: string;
+  username?: string;
+  identifier?: string;
+  uid?: string;
   hasPassword: boolean;
   updatedAt?: string;
 }
@@ -78,7 +81,11 @@ export interface CargoPartner {
   isDeleted?: boolean;
   subscriptionTier?: PartnerSubscriptionTier;
   accountEmail?: string;
+  accountUsername?: string;
   hasAccount?: boolean;
+  ownerUid?: string;
+  loginHash?: string;
+  authRevision?: number;
   createdAt?: string;
   updatedAt?: string;
   servicesOffered: string[];

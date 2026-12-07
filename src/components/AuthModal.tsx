@@ -7,6 +7,7 @@ import { normalizeAvatarUrl, handleAvatarImageError, isGoogleVerifiedUser } from
 import {
   LUUKYONE_FACEBOOK_PAGE_URL,
   hasCargoPartnerSubscription,
+  normalizeCargoLoginIdentifier,
   sanitizePhoneDialInput,
   applySanitizedDialPaste,
 } from '../utils/partnerUtils';
@@ -152,6 +153,34 @@ export const AuthModal: React.FC = () => {
     setAuthError(null);
     setResetSentNotice(null);
 
+    if (accountType === 'cargo') {
+      const norm = normalizeCargoLoginIdentifier(email);
+      if (norm.kind === 'invalid') {
+        setAuthError(norm.error || 'Please enter a valid Cargo Service email address or username.');
+        return;
+      }
+      if (!password) {
+        setAuthError('Please enter both login email/username and password.');
+        return;
+      }
+
+      setIsLoading(true);
+      const result = await loginWithCargoCredentials(norm.value, password);
+      setIsLoading(false);
+      if (result.success) {
+        if (result.partner) {
+          upsertPartnerLocally(result.partner);
+          closeAuthModal();
+          openPartnerDetail(result.partner.id);
+        } else {
+          closeAuthModal();
+        }
+      } else {
+        setAuthError(result.error || 'Invalid cargo service email/username or password.');
+      }
+      return;
+    }
+
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
       setAuthError('Please enter a valid email address.');
@@ -163,22 +192,6 @@ export const AuthModal: React.FC = () => {
     }
 
     setIsLoading(true);
-    if (accountType === 'cargo') {
-      const result = await loginWithCargoCredentials(cleanEmail, password);
-      setIsLoading(false);
-      if (result.success) {
-        if (result.partner) {
-          upsertPartnerLocally(result.partner);
-          closeAuthModal();
-          openPartnerDetail(result.partner.id);
-        } else {
-          closeAuthModal();
-        }
-      } else {
-        setAuthError(result.error || 'Invalid cargo service email or password.');
-      }
-      return;
-    }
 
     const result = await loginWithFirebase(cleanEmail, password);
     setIsLoading(false);
@@ -928,7 +941,7 @@ export const AuthModal: React.FC = () => {
               {accountType === 'cargo' && (
                 <div className="p-3 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/60 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
                   {mode === 'signin'
-                    ? 'Cargo Service accounts sign in strictly with email and password to manage business profiles, branches, contacts, and updates.'
+                    ? 'Cargo Service accounts sign in with their registered email or admin-assigned username and password to manage business profiles, branches, contacts, and updates.'
                     : 'Create a Cargo Service account using email and password only. New accounts can edit all business info except Freight Mode & Schedule (requires a Cargo Partner subscription via our Facebook page).'}
                 </div>
               )}
@@ -944,18 +957,22 @@ export const AuthModal: React.FC = () => {
 
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Email Address *
+                      {accountType === 'cargo' ? 'Email or Username *' : 'Email Address *'}
                     </label>
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                         <Mail className="w-4 h-4" />
                       </div>
                       <input
-                        type="email"
+                        type={accountType === 'cargo' ? 'text' : 'email'}
                         required
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder={accountType === 'cargo' ? 'dispatch@yourcargo.com' : 'traveler@example.com'}
+                        placeholder={
+                          accountType === 'cargo'
+                            ? 'dispatch@yourcargo.com or cargo_username'
+                            : 'traveler@example.com'
+                        }
                         className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                       />
                     </div>

@@ -67,13 +67,64 @@ export function sanitizeUserForClient(user: UserAccount): Omit<UserAccount, 'pas
 export function sanitizeCargoPartnerForPublic(partner: CargoPartner): CargoPartner {
   const {
     accountEmail: _omittedEmail,
+    accountUsername: _omittedUsername,
     hasAccount: _omittedHasAccount,
+    ownerUid: _omittedOwnerUid,
+    loginHash: _omittedLoginHash,
+    authRevision: _omittedAuthRevision,
     ...publicPartner
   } = partner as CargoPartner & Record<string, unknown>;
   return {
     ...(publicPartner as CargoPartner),
     subscriptionTier: partner.subscriptionTier === 'cargo_partner' ? 'cargo_partner' : 'free',
   };
+}
+
+const SERVER_CARGO_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const SERVER_CARGO_USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,58}[a-z0-9]$/;
+
+export interface NormalizedServerCargoIdentifier {
+  kind: 'email' | 'username' | 'invalid';
+  value: string;
+  error?: string;
+}
+
+export function normalizeServerCargoLoginIdentifier(raw: unknown): NormalizedServerCargoIdentifier {
+  const clean = sanitizeText(raw, 160).toLowerCase();
+  if (!clean) {
+    return { kind: 'invalid', value: '', error: 'Valid login email or username is required' };
+  }
+  if (clean.includes('@') && !clean.startsWith('@')) {
+    if (!SERVER_CARGO_EMAIL_RE.test(clean)) {
+      return { kind: 'invalid', value: '', error: 'Valid login email address is required' };
+    }
+    return { kind: 'email', value: clean };
+  }
+  const username = clean.replace(/^@+/, '');
+  if (!username || username.includes('..') || !SERVER_CARGO_USERNAME_RE.test(username)) {
+    return {
+      kind: 'invalid',
+      value: '',
+      error: 'Username must be 3-60 characters using lowercase letters, numbers, dots, underscores, or hyphens',
+    };
+  }
+  return { kind: 'username', value: username };
+}
+
+export function computeCargoLoginHash(identifier: string): string {
+  const clean = identifier.trim().toLowerCase();
+  return crypto.createHash('sha256').update(`luukyone-cargo-login:${clean}`).digest('hex');
+}
+
+export function buildRevisionAuthEmail(partnerId: string, revision: number): string {
+  const safeId = partnerId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 64);
+  const safeRev = Math.max(1, Math.floor(revision));
+  return `cargo-${safeId}-v${safeRev}@cargo.luukyone.app`;
 }
 
 function base64UrlDecodeToBuffer(input: string): Buffer {
@@ -967,6 +1018,16 @@ export function sanitizeCargoPartnerInput(
       ? 'cargo_partner'
       : 'free';
 
+  const resolvedOwnerUid = sanitizeText(body.ownerUid, 128) || existingPartner?.ownerUid;
+  const resolvedLoginHash = sanitizeText(body.loginHash, 128) || existingPartner?.loginHash;
+  const resolvedAuthRevision =
+    typeof body.authRevision === 'number' && Number.isFinite(body.authRevision)
+      ? Math.max(0, Math.floor(body.authRevision))
+      : existingPartner?.authRevision;
+  const resolvedAccountUsername = sanitizeText(body.accountUsername, 80).toLowerCase() || existingPartner?.accountUsername;
+  const resolvedHasAccount =
+    Boolean(body.hasAccount) || Boolean(existingPartner?.hasAccount) || Boolean(resolvedOwnerUid);
+
   const partner: CargoPartner = {
     id,
     name,
@@ -981,6 +1042,11 @@ export function sanitizeCargoPartnerInput(
     ...(sanitizeText(body.establishedYear, 16) ? { establishedYear: sanitizeText(body.establishedYear, 16) } : {}),
     isActive: body.isActive !== false,
     subscriptionTier: resolvedSubscriptionTier,
+    ...(resolvedOwnerUid ? { ownerUid: resolvedOwnerUid } : {}),
+    ...(resolvedLoginHash ? { loginHash: resolvedLoginHash } : {}),
+    ...(resolvedAuthRevision !== undefined ? { authRevision: resolvedAuthRevision } : {}),
+    ...(resolvedAccountUsername ? { accountUsername: resolvedAccountUsername } : {}),
+    ...(resolvedHasAccount ? { hasAccount: true } : {}),
     createdAt: existingPartner?.createdAt || nowIso,
     updatedAt: nowIso,
     servicesOffered: Array.isArray(body.servicesOffered)
@@ -1071,6 +1137,11 @@ export function sanitizeCargoPartnerOwnerUpdate(
     id: existingPartner.id,
     subscriptionTier: existingPartner.subscriptionTier === 'cargo_partner' ? 'cargo_partner' : 'free',
     isActive: existingPartner.isActive !== false,
+    ownerUid: existingPartner.ownerUid,
+    loginHash: existingPartner.loginHash,
+    authRevision: existingPartner.authRevision,
+    accountUsername: existingPartner.accountUsername,
+    hasAccount: existingPartner.hasAccount,
     ...(isSubscribed ? {} : { freightModes: existingPartner.freightModes || [] }),
   };
 

@@ -38,6 +38,11 @@ export interface UserAccount {
 export interface CargoCredentialRecord {
   partnerId: string;
   email: string;
+  username?: string;
+  identifier?: string;
+  uid?: string;
+  authRevision?: number;
+  authEmail?: string;
   passwordHash: string;
   createdAt: string;
   updatedAt: string;
@@ -620,7 +625,12 @@ async function hydratePartnersFromFirestoreIfNeeded(force: boolean = false): Pro
           }
           continue;
         }
-        if (parsePartnerUpdatedTs(remote) > parsePartnerUpdatedTs(existing)) {
+        if (
+          parsePartnerUpdatedTs(remote) > parsePartnerUpdatedTs(existing) ||
+          (parsePartnerUpdatedTs(remote) === parsePartnerUpdatedTs(existing) &&
+            Boolean(remote.ownerUid) &&
+            !existing.ownerUid)
+        ) {
           byId.set(cleanId, remote);
           changed = true;
         }
@@ -762,6 +772,33 @@ export async function findCargoCredentialByEmail(email: string): Promise<CargoCr
   return list.find((c) => c.email.toLowerCase() === cleanEmail) || null;
 }
 
+export async function findCargoCredentialByIdentifier(identifier: string): Promise<CargoCredentialRecord | null> {
+  const clean = identifier.trim().replace(/^@+/, '').toLowerCase();
+  const rawLower = identifier.trim().toLowerCase();
+  if (!clean && !rawLower) return null;
+  const list = await getAllCargoCredentials();
+  return (
+    list.find((c) => {
+      const cEmail = c.email?.toLowerCase() || '';
+      const cUser = c.username?.toLowerCase() || '';
+      const cId = c.identifier?.toLowerCase() || '';
+      return (
+        cEmail === rawLower ||
+        cEmail === clean ||
+        (cUser && cUser === clean) ||
+        (cId && (cId === rawLower || cId === clean))
+      );
+    }) || null
+  );
+}
+
+export async function findCargoCredentialByUid(uid: string): Promise<CargoCredentialRecord | null> {
+  const cleanUid = uid.trim();
+  if (!cleanUid) return null;
+  const list = await getAllCargoCredentials();
+  return list.find((c) => c.uid === cleanUid) || null;
+}
+
 export async function findCargoCredentialByPartnerId(partnerId: string): Promise<CargoCredentialRecord | null> {
   const cleanId = partnerId.trim().toLowerCase();
   if (!cleanId) return null;
@@ -772,25 +809,47 @@ export async function findCargoCredentialByPartnerId(partnerId: string): Promise
 export async function upsertCargoCredential(params: {
   partnerId: string;
   email: string;
+  username?: string;
+  identifier?: string;
+  uid?: string;
+  authRevision?: number;
+  authEmail?: string;
   passwordHash?: string;
+  firebaseManaged?: boolean;
 }): Promise<{ credential?: CargoCredentialRecord; error?: string; status?: number }> {
   await getAllCargoCredentials();
   const cleanId = params.partnerId.trim().toLowerCase();
-  const cleanEmail = params.email.trim().toLowerCase();
-  if (!cleanId || !cleanEmail) {
-    return { error: 'Partner ID and email are required', status: 400 };
+  const cleanIdentifier = (params.identifier || params.username || params.email || '').trim().toLowerCase();
+  const cleanEmail = (params.email || (!cleanIdentifier.includes('@') ? '' : cleanIdentifier) || '').trim().toLowerCase();
+  const cleanUsername = params.username?.trim().replace(/^@+/, '').toLowerCase() || (!cleanIdentifier.includes('@') ? cleanIdentifier.replace(/^@+/, '') : undefined);
+  const lookupToken = cleanEmail || cleanIdentifier || cleanUsername || '';
+  if (!cleanId || !lookupToken) {
+    return { error: 'Partner ID and login email or username are required', status: 400 };
   }
 
-  const emailOwner = inMemoryCargoCredentials.find(
-    (c) => c.email.toLowerCase() === cleanEmail && c.partnerId.toLowerCase() !== cleanId
+  const normalizedCheck = (val?: string) => (val ? val.trim().replace(/^@+/, '').toLowerCase() : '');
+  const candidateTokens = new Set(
+    [cleanEmail, cleanIdentifier, cleanUsername, normalizedCheck(cleanIdentifier)].filter(Boolean) as string[]
   );
-  if (emailOwner) {
-    return { error: 'That email is already assigned to another Cargo Service.', status: 409 };
+
+  const ownerConflict = inMemoryCargoCredentials.find((c) => {
+    if (c.partnerId.toLowerCase() === cleanId) return false;
+    return (
+      candidateTokens.has(c.email.toLowerCase()) ||
+      (c.username ? candidateTokens.has(c.username.toLowerCase()) : false) ||
+      (c.identifier ? candidateTokens.has(c.identifier.toLowerCase()) : false)
+    );
+  });
+  if (ownerConflict) {
+    return { error: 'That login email or username is already assigned to another Cargo Service.', status: 409 };
   }
 
   const existingIdx = inMemoryCargoCredentials.findIndex((c) => c.partnerId.toLowerCase() === cleanId);
   const existing = existingIdx !== -1 ? inMemoryCargoCredentials[existingIdx] : null;
-  const resolvedHash = params.passwordHash || existing?.passwordHash;
+  const resolvedHash =
+    params.passwordHash ||
+    existing?.passwordHash ||
+    (params.firebaseManaged ? '__firebase_auth__' : '');
   if (!resolvedHash) {
     return { error: 'Password (at least 8 characters) is required when setting up login credentials.', status: 400 };
   }
@@ -798,7 +857,16 @@ export async function upsertCargoCredential(params: {
   const nowIso = new Date().toISOString();
   const record: CargoCredentialRecord = {
     partnerId: cleanId,
-    email: cleanEmail,
+    email: cleanEmail || cleanIdentifier,
+    ...(cleanUsername ? { username: cleanUsername } : {}),
+    identifier: cleanIdentifier || cleanEmail,
+    ...(params.uid || existing?.uid ? { uid: params.uid || existing?.uid } : {}),
+    ...(params.authRevision !== undefined
+      ? { authRevision: params.authRevision }
+      : existing?.authRevision !== undefined
+      ? { authRevision: existing.authRevision }
+      : {}),
+    ...(params.authEmail || existing?.authEmail ? { authEmail: (params.authEmail || existing?.authEmail)!.toLowerCase() } : {}),
     passwordHash: resolvedHash,
     createdAt: existing?.createdAt || nowIso,
     updatedAt: nowIso,

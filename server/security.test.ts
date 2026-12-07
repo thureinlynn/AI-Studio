@@ -26,6 +26,9 @@ import {
   resolveAllowedCorsOrigin,
   checkRateLimit,
   findServerDuplicateActiveTrip,
+  normalizeServerCargoLoginIdentifier,
+  computeCargoLoginHash,
+  buildRevisionAuthEmail,
   DEFAULT_FIREBASE_PROJECT_ID,
 } from './security.ts';
 import {
@@ -51,6 +54,7 @@ import {
   deletePartnerById,
   upsertCargoCredential,
   findCargoCredentialByEmail,
+  findCargoCredentialByIdentifier,
   findCargoCredentialByPartnerId,
   deleteCargoCredentialByPartnerId,
 } from './storage.ts';
@@ -1117,4 +1121,180 @@ test('parseFirestoreValue and parseFirestorePartnerDocument decode REST partner 
   assert.equal(parsed.updatedAt, '2026-12-01T10:00:00.000Z');
   assert.equal(parsed.freightModes.length, 1);
   assert.equal(parsed.freightModes[0].title, 'Yangon Priority Air');
+});
+
+test('normalizeServerCargoLoginIdentifier, computeCargoLoginHash, and buildRevisionAuthEmail handle emails and usernames', () => {
+  const emailRes = normalizeServerCargoLoginIdentifier('  Ops.Desk@CargoHub.com ');
+  assert.equal(emailRes.kind, 'email');
+  assert.equal(emailRes.value, 'ops.desk@cargohub.com');
+
+  const userRes = normalizeServerCargoLoginIdentifier('  @Sky_Cargo.01 ');
+  assert.equal(userRes.kind, 'username');
+  assert.equal(userRes.value, 'sky_cargo.01');
+
+  assert.equal(normalizeServerCargoLoginIdentifier('ab').kind, 'invalid');
+  assert.equal(normalizeServerCargoLoginIdentifier('bad..user').kind, 'invalid');
+  assert.equal(normalizeServerCargoLoginIdentifier('bad email@').kind, 'invalid');
+  assert.equal(normalizeServerCargoLoginIdentifier('').kind, 'invalid');
+
+  const hashA = computeCargoLoginHash('Sky_Cargo.01');
+  const hashB = computeCargoLoginHash('  sky_cargo.01 ');
+  assert.equal(hashA, hashB);
+  assert.equal(hashA.length, 64);
+
+  assert.equal(
+    buildRevisionAuthEmail('Khint Power! 01', 2),
+    'cargo-khint-power-01-v2@cargo.luukyone.app'
+  );
+  assert.equal(
+    buildRevisionAuthEmail('delta-cargo', 0),
+    'cargo-delta-cargo-v1@cargo.luukyone.app'
+  );
+});
+
+test('sanitizeCargoPartnerInput preserves auth link metadata and sanitizeCargoPartnerForPublic strips private auth fields', () => {
+  const created = sanitizeCargoPartnerInput({
+    id: 'auth-linked-cargo',
+    name: 'Auth Linked Cargo',
+    description: 'Cross-border freight carrier.',
+    ownerUid: 'firebase-uid-99',
+    loginHash: 'abc123hash',
+    authRevision: 2,
+    accountUsername: 'AuthLinked',
+    hasAccount: true,
+  });
+  assert.equal(created.error, undefined);
+  assert.ok(created.partner);
+  assert.equal(created.partner.ownerUid, 'firebase-uid-99');
+  assert.equal(created.partner.loginHash, 'abc123hash');
+  assert.equal(created.partner.authRevision, 2);
+  assert.equal(created.partner.accountUsername, 'authlinked');
+  assert.equal(created.partner.hasAccount, true);
+
+  const updated = sanitizeCargoPartnerInput(
+    {
+      name: 'Auth Linked Cargo Updated',
+      description: 'Updated description.',
+    },
+    created.partner
+  );
+  assert.equal(updated.error, undefined);
+  assert.equal(updated.partner?.ownerUid, 'firebase-uid-99');
+  assert.equal(updated.partner?.loginHash, 'abc123hash');
+  assert.equal(updated.partner?.authRevision, 2);
+  assert.equal(updated.partner?.accountUsername, 'authlinked');
+
+  const publicView = sanitizeCargoPartnerForPublic({
+    ...updated.partner!,
+    accountEmail: 'private@authlinked.com',
+  }) as unknown as Record<string, unknown>;
+  assert.equal('accountEmail' in publicView, false);
+  assert.equal('accountUsername' in publicView, false);
+  assert.equal('hasAccount' in publicView, false);
+  assert.equal('ownerUid' in publicView, false);
+  assert.equal('loginHash' in publicView, false);
+  assert.equal('authRevision' in publicView, false);
+});
+
+test('upsertCargoCredential and findCargoCredentialByIdentifier support username assignment, conflict detection (409), and rotation', async () => {
+  const prevSyncFlag = process.env.DISABLE_FIRESTORE_REST_SYNC;
+  process.env.DISABLE_FIRESTORE_REST_SYNC = '1';
+
+  const trackedFiles = [
+    path.join('/tmp', 'partners.json'),
+    path.join('/tmp', 'cargo_credentials.json'),
+    path.resolve(process.cwd(), 'data', 'partners.json'),
+    path.resolve(process.cwd(), 'data', 'cargo_credentials.json'),
+  ];
+  const fileBackups = new Map<string, string | null>();
+  for (const fp of trackedFiles) {
+    fileBackups.set(fp, fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8') : null);
+  }
+
+  const idA = `unit-user-a-${Date.now()}`;
+  const idB = `unit-user-b-${Date.now()}`;
+  const usernameA1 = `cargo_alpha_${Date.now()}`;
+  const usernameA2 = `cargo_alpha_v2_${Date.now()}`;
+  const usernameB = `cargo_beta_${Date.now()}`;
+
+  try {
+    await savePartner(
+      sanitizeCargoPartnerInput({
+        id: idA,
+        name: 'Alpha Cargo',
+        description: 'Alpha description.',
+      }).partner!
+    );
+    await savePartner(
+      sanitizeCargoPartnerInput({
+        id: idB,
+        name: 'Beta Cargo',
+        description: 'Beta description.',
+      }).partner!
+    );
+
+    const resA = await upsertCargoCredential({
+      partnerId: idA,
+      email: usernameA1,
+      username: usernameA1,
+      identifier: usernameA1,
+      passwordHash: hashAdminPassword('AlphaPass123!'),
+    });
+    assert.equal(resA.error, undefined);
+
+    const foundA = await findCargoCredentialByIdentifier(`@${usernameA1.toUpperCase()}`);
+    assert.ok(foundA);
+    assert.equal(foundA.partnerId, idA);
+    assert.equal(foundA.username, usernameA1);
+
+    const resB = await upsertCargoCredential({
+      partnerId: idB,
+      email: usernameB,
+      username: usernameB,
+      identifier: usernameB,
+      passwordHash: hashAdminPassword('BetaPass123!'),
+    });
+    assert.equal(resB.error, undefined);
+
+    // Duplicate username across different partner IDs returns 409
+    const dupConflict = await upsertCargoCredential({
+      partnerId: idA,
+      email: usernameB,
+      username: usernameB,
+      identifier: usernameB,
+    });
+    assert.equal(dupConflict.status, 409);
+
+    // Rotate username on Partner A -> old username lookup clears, new username succeeds
+    const rotated = await upsertCargoCredential({
+      partnerId: idA,
+      email: usernameA2,
+      username: usernameA2,
+      identifier: usernameA2,
+      passwordHash: hashAdminPassword('AlphaPass456!'),
+    });
+    assert.equal(rotated.error, undefined);
+    assert.equal(await findCargoCredentialByIdentifier(usernameA1), null);
+    const foundRotated = await findCargoCredentialByIdentifier(usernameA2);
+    assert.ok(foundRotated);
+    assert.equal(foundRotated.partnerId, idA);
+    assert.equal(verifyAdminPassword('AlphaPass456!', foundRotated.passwordHash), true);
+  } finally {
+    await deleteCargoCredentialByPartnerId(idA);
+    await deleteCargoCredentialByPartnerId(idB);
+    await deletePartnerById(idA);
+    await deletePartnerById(idB);
+    for (const [fp, content] of fileBackups.entries()) {
+      if (content === null) {
+        if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      } else {
+        fs.writeFileSync(fp, content, 'utf-8');
+      }
+    }
+    if (prevSyncFlag === undefined) {
+      delete process.env.DISABLE_FIRESTORE_REST_SYNC;
+    } else {
+      process.env.DISABLE_FIRESTORE_REST_SYNC = prevSyncFlag;
+    }
+  }
 });
