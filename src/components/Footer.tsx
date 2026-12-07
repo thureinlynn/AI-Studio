@@ -8,14 +8,12 @@ const LIGHT_LOGO_SRC = '/assets/aistudio/1793174899099_3f8af047.png';
 const DARK_LOGO_SRC = '/assets/aistudio/Gemini_Generated_Image_7rcasw7rcasw7rca_f11ea2e8.png';
 
 export const Footer: React.FC = () => {
-  const { openSafetyModal, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
+  const { openSafetyModal, setActiveTab } = useTrips();
   const { t } = useLanguage();
   const { isDark } = useTheme();
   const logoSrc = isDark ? DARK_LOGO_SRC : LIGHT_LOGO_SRC;
 
   const handleTab = (tab: AppTab) => {
-    closeTripDetail();
-    closePartnerDetail();
     setActiveTab(tab);
   };
 

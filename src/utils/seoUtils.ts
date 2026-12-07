@@ -34,15 +34,151 @@ export function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
+const RESERVED_ROOT_PATHS = new Set([
+  'api',
+  'assets',
+  'ads',
+  'icons',
+  'health',
+  'healthz',
+  '_ah',
+  'robots.txt',
+  'sitemap.xml',
+  'manifest.webmanifest',
+  'sw.js',
+  'registersw.js',
+  'favicon.ico',
+  'apple-touch-icon.png',
+  'index.html',
+]);
+
+const APP_TAB_SLUGS = new Set([
+  'browse',
+  'cargo',
+  'how_it_works',
+  'safety',
+  'my_trips',
+  'settings',
+  'admin',
+]);
+
+function safeDecodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function buildPartnerPublicUrl(partnerId: string, siteUrl: string = SITE_URL): string {
+  const cleanId = partnerId.trim();
+  if (!cleanId) return `${siteUrl}/`;
+  return `${siteUrl}/${encodeURIComponent(cleanId)}`;
+}
+
+export function buildTripPublicUrl(tripId: string, siteUrl: string = SITE_URL): string {
+  const cleanId = tripId.trim();
+  if (!cleanId) return `${siteUrl}/`;
+  return `${siteUrl}/trip/${encodeURIComponent(cleanId)}`;
+}
+
+export function buildAppUrlPath(options: {
+  tripId?: string | null;
+  partnerId?: string | null;
+  tab?: string | null;
+}): string {
+  if (options.partnerId && options.partnerId.trim()) {
+    return `/${encodeURIComponent(options.partnerId.trim())}`;
+  }
+  if (options.tripId && options.tripId.trim()) {
+    return `/trip/${encodeURIComponent(options.tripId.trim())}`;
+  }
+  if (options.tab && options.tab.trim() && options.tab.trim() !== 'browse') {
+    return `/?tab=${encodeURIComponent(options.tab.trim())}`;
+  }
+  return '/';
+}
+
+export function parseAppLocation(
+  pathname: string = '/',
+  search: string = ''
+): { tripId: string | null; partnerId: string | null; tab: string | null } {
+  let queryPartner: string | null = null;
+  let queryTrip: string | null = null;
+  let queryTab: string | null = null;
+
+  try {
+    const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+    queryPartner = params.get('partner')?.trim() || null;
+    queryTrip = params.get('trip')?.trim() || null;
+    const rawTab = params.get('tab')?.trim() || null;
+    if (rawTab && APP_TAB_SLUGS.has(rawTab)) {
+      queryTab = rawTab;
+    }
+  } catch {}
+
+  if (queryPartner) {
+    return { partnerId: queryPartner, tripId: null, tab: queryTab };
+  }
+  if (queryTrip) {
+    return { tripId: queryTrip, partnerId: null, tab: queryTab };
+  }
+
+  const cleanPath = (pathname || '/').split('?')[0].split('#')[0];
+  const segments = cleanPath.split('/').filter(Boolean).map(safeDecodeSegment);
+
+  if (segments.length === 2 && segments[0].toLowerCase() === 'trip' && segments[1].trim()) {
+    return {
+      tripId: segments[1].trim(),
+      partnerId: null,
+      tab: null,
+    };
+  }
+
+  if (segments.length === 1) {
+    const slug = segments[0].trim();
+    const lowerSlug = slug.toLowerCase();
+
+    if (APP_TAB_SLUGS.has(lowerSlug)) {
+      return {
+        tripId: null,
+        partnerId: null,
+        tab: lowerSlug,
+      };
+    }
+
+    const isReservedOrAsset =
+      !slug ||
+      lowerSlug === 'trip' ||
+      RESERVED_ROOT_PATHS.has(lowerSlug) ||
+      (lowerSlug.startsWith('google') && lowerSlug.endsWith('.html')) ||
+      /\.[a-z0-9]{1,8}$/i.test(lowerSlug);
+
+    if (!isReservedOrAsset) {
+      return {
+        tripId: null,
+        partnerId: slug,
+        tab: null,
+      };
+    }
+  }
+
+  return {
+    tripId: null,
+    partnerId: null,
+    tab: queryTab,
+  };
+}
+
 /**
- * Returns a standardized canonical URL for search engines
+ * Returns a standardized canonical URL for search engines and public sharing
  */
 export function formatCanonicalUrl(tripId?: string | null, tab?: string | null, partnerId?: string | null): string {
   if (partnerId && partnerId.trim()) {
-    return `${SITE_URL}/?partner=${encodeURIComponent(partnerId.trim())}`;
+    return buildPartnerPublicUrl(partnerId, SITE_URL);
   }
   if (tripId && tripId.trim()) {
-    return `${SITE_URL}/?trip=${encodeURIComponent(tripId.trim())}`;
+    return buildTripPublicUrl(tripId, SITE_URL);
   }
   if (tab && tab.trim() && tab !== 'browse') {
     return `${SITE_URL}/?tab=${encodeURIComponent(tab.trim())}`;
@@ -95,7 +231,7 @@ export function generateOrganizationSchema(siteUrl: string = SITE_URL) {
  * Combines TravelAction, Service, and Offer for rich Google Search indexing
  */
 export function generateTripJsonLd(trip: TripPost, siteUrl: string = SITE_URL) {
-  const tripUrl = `${siteUrl}/?trip=${encodeURIComponent(trip.id)}`;
+  const tripUrl = buildTripPublicUrl(trip.id, siteUrl);
   const tripTitle = `${trip.departureCity} to ${trip.arrivalCity} (${trip.weightAvailableKg}kg Luggage Space)`;
   const description =
     trip.announcement ||
@@ -210,15 +346,39 @@ export function generateBreadcrumbJsonLd(items: Array<{ name: string; url: strin
 /**
  * Generates standard XML sitemap
  */
-export function generateSitemapXml(trips: TripPost[] = [], siteUrl: string = SITE_URL): string {
+export function generateSitemapXml(
+  trips: TripPost[] = [],
+  siteUrl: string = SITE_URL,
+  partners: CargoPartner[] = []
+): string {
   const today = new Date().toISOString().split('T')[0];
 
   const staticUrls = [
     { loc: `${siteUrl}/`, priority: '1.0', changefreq: 'daily', lastmod: today },
+    { loc: `${siteUrl}/?tab=cargo`, priority: '0.9', changefreq: 'daily', lastmod: today },
     { loc: `${siteUrl}/?tab=how_it_works`, priority: '0.8', changefreq: 'weekly', lastmod: today },
     { loc: `${siteUrl}/?tab=safety`, priority: '0.8', changefreq: 'weekly', lastmod: today },
-    { loc: `${siteUrl}/?tab=my_trips`, priority: '0.5', changefreq: 'monthly', lastmod: today },
   ];
+
+  const partnerUrls = (partners || [])
+    .filter((partner) => partner && !partner.isDeleted && partner.isActive !== false && partner.id)
+    .map((partner) => {
+      let lastmod = today;
+      const rawDate = partner.updatedAt || partner.createdAt;
+      if (rawDate) {
+        try {
+          lastmod = new Date(rawDate).toISOString().split('T')[0];
+        } catch {
+          lastmod = today;
+        }
+      }
+      return {
+        loc: buildPartnerPublicUrl(partner.id, siteUrl),
+        priority: '0.9',
+        changefreq: 'daily',
+        lastmod,
+      };
+    });
 
   const tripUrls = trips.map((trip) => {
     let lastmod = today;
@@ -230,14 +390,14 @@ export function generateSitemapXml(trips: TripPost[] = [], siteUrl: string = SIT
       }
     }
     return {
-      loc: `${siteUrl}/?trip=${encodeURIComponent(trip.id)}`,
+      loc: buildTripPublicUrl(trip.id, siteUrl),
       priority: trip.status === 'active' ? '0.9' : '0.6',
       changefreq: 'daily',
       lastmod,
     };
   });
 
-  const allUrls = [...staticUrls, ...tripUrls];
+  const allUrls = [...staticUrls, ...partnerUrls, ...tripUrls];
 
   const urlElements = allUrls
     .map(
@@ -264,7 +424,7 @@ ${urlElements}
  * Generates Schema.org Organization & Freight Service JSON-LD for a Cargo Partner page
  */
 export function generatePartnerJsonLd(partner: CargoPartner, siteUrl: string = SITE_URL) {
-  const partnerUrl = `${siteUrl}/?partner=${encodeURIComponent(partner.id)}`;
+  const partnerUrl = buildPartnerPublicUrl(partner.id, siteUrl);
   const sameAs = partner.contacts.facebook.map((fb) => fb.url).filter(Boolean);
 
   return {

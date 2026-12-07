@@ -78,7 +78,7 @@ export function consumeNextAdRotationOffset(totalAds: number = CUSTOM_FEED_ADS.l
 
 export function cargoPartnerToCustomFeedAd(partner: CargoPartner): CustomFeedAd {
   const firstFb = partner.contacts?.facebook?.[0]?.url;
-  const href = firstFb || partner.websiteUrl || `/?partner=${encodeURIComponent(partner.id)}`;
+  const href = firstFb || partner.websiteUrl || `/${encodeURIComponent(partner.id)}`;
   const countries = (partner.serviceRegions || [])
     .map((r) => r.country)
     .filter(Boolean);
@@ -111,7 +111,7 @@ export function cargoPartnerFreightModeToFeedAd(
   modeIndex: number
 ): CustomFeedAd {
   const firstFb = partner.contacts?.facebook?.[0]?.url;
-  const href = firstFb || partner.websiteUrl || `/?partner=${encodeURIComponent(partner.id)}`;
+  const href = firstFb || partner.websiteUrl || `/${encodeURIComponent(partner.id)}`;
   const countries = (partner.serviceRegions || [])
     .map((r) => r.country)
     .filter(Boolean);

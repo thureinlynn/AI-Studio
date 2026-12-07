@@ -5,13 +5,11 @@ import { useLanguage } from '../context/LanguageContext';
 import { Home, Plane, User, Settings, Truck, Pencil } from 'lucide-react';
 
 export const MobileNav: React.FC = () => {
-  const { activeTab, setActiveTab, openAuthModal, openCargoOwnerEditor, closeTripDetail, closePartnerDetail } = useTrips();
+  const { activeTab, setActiveTab, openAuthModal, openCargoOwnerEditor } = useTrips();
   const { isAuthenticated, isCargo } = useAuth();
   const { t } = useLanguage();
 
   const handleTab = (tab: AppTab) => {
-    closeTripDetail();
-    closePartnerDetail();
     setActiveTab(tab);
   };
 

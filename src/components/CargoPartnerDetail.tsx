@@ -10,6 +10,7 @@ import {
 } from '../utils/supabaseStorage';
 import { SEO } from './SEO';
 import { formatCanonicalUrl, generatePartnerJsonLd } from '../utils/seoUtils';
+import { copyTextToClipboard, sharePublicPage } from '../utils/shareUtils';
 import {
   formatDateDisplay,
   formatFacebookUrl,
@@ -109,34 +110,38 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
     .map((part) => part[0]?.toUpperCase() || '')
     .join('');
 
+  const [shareFeedbackUrl, setShareFeedbackUrl] = useState<string | null>(null);
+
   const copyToClipboard = (text: string, key: string) => {
     if (!text) return;
-    navigator.clipboard?.writeText(text).catch(() => {});
+    void copyTextToClipboard(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2200);
-  };
-
-  const handleShare = () => {
-    trackConversion('share_partner', { partnerId: partner.id, name: partner.name });
-    const url = formatCanonicalUrl(null, null, partner.id);
-    if (navigator.share) {
-      navigator
-        .share({
-          title: `${partner.name} - ${partner.categoryLabel}`,
-          text: `${partner.name} — ${partner.tagline}. Served regions: ${partner.serviceRegions
-            .map((r) => r.country)
-            .join(', ')}.`,
-          url: window.location.href,
-        })
-        .catch(() => {});
-    } else {
-      copyToClipboard(window.location.href || url, 'share');
-    }
   };
 
   const prefilledInquiry = `Hello ${partner.shortName || partner.name}, I found your Cargo Service profile on LuuKyone and would like to inquire about shipping rates and warehouse drop-off.`;
   const canonicalUrl = formatCanonicalUrl(null, null, partner.id);
   const partnerJsonLd = generatePartnerJsonLd(partner);
+
+  const handleShare = () => {
+    const sharePromise = sharePublicPage({
+      title: `${partner.name} - ${partner.categoryLabel}`,
+      text: `${partner.name} — ${partner.tagline}. Served regions: ${partner.serviceRegions
+        .map((r) => r.country)
+        .join(', ')}.`,
+      url: canonicalUrl,
+    });
+    trackConversion('share_partner', { partnerId: partner.id, name: partner.name });
+    void sharePromise.then((result) => {
+      if (result.copied) {
+        setCopiedKey('share');
+        setTimeout(() => setCopiedKey(null), 2500);
+      }
+      if (!result.cancelled) {
+        setShareFeedbackUrl(canonicalUrl);
+      }
+    });
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-10 animate-scaleIn">
@@ -149,7 +154,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
       />
 
       {/* Top Back & Share Bar */}
-      <div className="flex items-center justify-between gap-3 mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <button
           type="button"
           onClick={closePartnerDetail}
@@ -161,6 +166,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
 
         <button
           type="button"
+          data-testid="share-partner-btn"
           onClick={handleShare}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white py-2 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
@@ -172,6 +178,36 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
           <span>{copiedKey === 'share' ? t('linkCopied') || 'Link Copied' : t('sharePartnerPage')}</span>
         </button>
       </div>
+
+      {shareFeedbackUrl && (
+        <div
+          data-testid="share-partner-link-bar"
+          className="mb-6 px-4 py-2.5 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="font-semibold text-emerald-900 dark:text-emerald-200 shrink-0">
+              Shareable link:
+            </span>
+            <a
+              href={shareFeedbackUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-emerald-800 dark:text-emerald-300 underline truncate"
+            >
+              {shareFeedbackUrl}
+            </a>
+          </div>
+          <button
+            type="button"
+            onClick={() => copyToClipboard(shareFeedbackUrl, 'share')}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-100/60 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer shrink-0"
+          >
+            {copiedKey === 'share' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+            <span>{copiedKey === 'share' ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
+      )}
 
       {isPartnerOwner && (
         <div

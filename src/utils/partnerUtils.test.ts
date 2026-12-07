@@ -8,11 +8,13 @@ import {
   buildPaginationTokens,
   buildPartnerMatchGroupKey,
   CARGO_DIRECTORY_PAGE_SIZE,
+  CARGO_SCROLL_BATCH_SIZE,
   ensureUniquePartnerId,
   filterMatchingCargoPartners,
   findDidYouMeanPartnerSuggestion,
   getCargoPartnerSearchSuggestions,
   getMatchingFreightModesForPartner,
+  getNextCargoVisibleCount,
   getRelevantFreightModesForSearch,
   isContinuingSearchQuery,
   mergeCargoPartnerLists,
@@ -22,6 +24,7 @@ import {
   removeServiceItemAt,
   sanitizePhoneDialInput,
   searchCargoPartnersDirectory,
+  sliceCargoItemsForScroll,
   sortCargoPartnersAlphabetically,
 } from './partnerUtils';
 
@@ -813,4 +816,40 @@ test('mergeCargoPartnerLists retains account-protected server partners across au
   const skyLink = merged.find((p) => p.id === 'sky-link-cargo');
   assert.equal(skyLink?.tagline, 'Newer Firestore Tagline');
 });
+
+test('CARGO_SCROLL_BATCH_SIZE and scroll slice helpers load 10 initially and advance by 10 until complete', () => {
+  assert.equal(CARGO_SCROLL_BATCH_SIZE, 10);
+
+  const empty = sliceCargoItemsForScroll([], 10);
+  assert.deepEqual(empty, {
+    items: [],
+    visibleCount: 0,
+    totalItems: 0,
+    hasMore: false,
+    remainingCount: 0,
+  });
+
+  const twentyThree = Array.from({ length: 23 }, (_, i) => `Cargo-${i + 1}`);
+  const firstBatch = sliceCargoItemsForScroll(twentyThree, 10);
+  assert.equal(firstBatch.items.length, 10);
+  assert.equal(firstBatch.visibleCount, 10);
+  assert.equal(firstBatch.totalItems, 23);
+  assert.equal(firstBatch.hasMore, true);
+  assert.equal(firstBatch.remainingCount, 13);
+
+  const nextCount1 = getNextCargoVisibleCount(firstBatch.visibleCount, twentyThree.length);
+  assert.equal(nextCount1, 20);
+  const secondBatch = sliceCargoItemsForScroll(twentyThree, nextCount1);
+  assert.equal(secondBatch.items.length, 20);
+  assert.equal(secondBatch.hasMore, true);
+  assert.equal(secondBatch.remainingCount, 3);
+
+  const nextCount2 = getNextCargoVisibleCount(secondBatch.visibleCount, twentyThree.length);
+  assert.equal(nextCount2, 23);
+  const thirdBatch = sliceCargoItemsForScroll(twentyThree, nextCount2);
+  assert.equal(thirdBatch.items.length, 23);
+  assert.equal(thirdBatch.hasMore, false);
+  assert.equal(thirdBatch.remainingCount, 0);
+});
+
 

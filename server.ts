@@ -273,10 +273,10 @@ async function startServer() {
     }
   });
 
-  app.get('/sitemap.xml', async (req, res) => {
+  app.get('/sitemap.xml', async (_req, res) => {
     try {
-      const trips = await getAllTrips();
-      const xml = generateSitemapXml(trips, SITE_URL);
+      const [trips, partners] = await Promise.all([getAllTrips(), getAllPartners()]);
+      const xml = generateSitemapXml(trips, SITE_URL, partners);
       res.type('application/xml').send(xml);
     } catch (err) {
       console.error('Error generating live sitemap:', err);

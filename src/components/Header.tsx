@@ -11,7 +11,7 @@ const LIGHT_LOGO_SRC = '/assets/aistudio/1793174899099_3f8af047.png';
 const DARK_LOGO_SRC = '/assets/aistudio/Gemini_Generated_Image_7rcasw7rcasw7rca_f11ea2e8.png';
 
 export const Header: React.FC = () => {
-  const { openPostModal, openAuthModal, openSafetyModal, openCalculatorModal, openCargoOwnerEditor, activeTab, setActiveTab, closeTripDetail, closePartnerDetail } = useTrips();
+  const { openPostModal, openAuthModal, openSafetyModal, openCalculatorModal, openCargoOwnerEditor, activeTab, setActiveTab } = useTrips();
   const { user, isAuthenticated, isAdmin, isCargo } = useAuth();
   const { t } = useLanguage();
   const { isDark } = useTheme();
@@ -20,8 +20,6 @@ export const Header: React.FC = () => {
   const headerAvatar = user ? normalizeAvatarUrl(user.avatarUrl, user.id, user) : '';
 
   const handleNavClick = (tab: AppTab) => {
-    closeTripDetail();
-    closePartnerDetail();
     setActiveTab(tab);
   };
 

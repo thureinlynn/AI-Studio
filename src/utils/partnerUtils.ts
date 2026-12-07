@@ -1681,6 +1681,54 @@ export function hasCargoPartnerSubscription(
 }
 
 export const CARGO_DIRECTORY_PAGE_SIZE = 10;
+export const CARGO_SCROLL_BATCH_SIZE = 10;
+
+export interface CargoScrollSliceResult<T> {
+  items: T[];
+  visibleCount: number;
+  totalItems: number;
+  hasMore: boolean;
+  remainingCount: number;
+}
+
+export function sliceCargoItemsForScroll<T>(
+  items: readonly T[],
+  requestedVisibleCount: number = CARGO_SCROLL_BATCH_SIZE
+): CargoScrollSliceResult<T> {
+  const safeList = Array.isArray(items) ? items : [];
+  const totalItems = safeList.length;
+  const clampedCount =
+    totalItems === 0
+      ? 0
+      : Math.min(
+          totalItems,
+          Math.max(
+            CARGO_SCROLL_BATCH_SIZE,
+            Number.isFinite(requestedVisibleCount) ? Math.floor(requestedVisibleCount) : CARGO_SCROLL_BATCH_SIZE
+          )
+        );
+  const sliced = safeList.slice(0, clampedCount);
+  const remainingCount = Math.max(0, totalItems - sliced.length);
+
+  return {
+    items: sliced,
+    visibleCount: sliced.length,
+    totalItems,
+    hasMore: remainingCount > 0,
+    remainingCount,
+  };
+}
+
+export function getNextCargoVisibleCount(
+  currentVisibleCount: number,
+  totalItems: number,
+  batchSize: number = CARGO_SCROLL_BATCH_SIZE
+): number {
+  if (!Number.isFinite(totalItems) || totalItems <= 0) return 0;
+  const safeBatch = Number.isFinite(batchSize) && batchSize >= 1 ? Math.floor(batchSize) : CARGO_SCROLL_BATCH_SIZE;
+  const safeCurrent = Number.isFinite(currentVisibleCount) && currentVisibleCount >= 0 ? Math.floor(currentVisibleCount) : 0;
+  return Math.min(Math.floor(totalItems), safeCurrent + safeBatch);
+}
 
 export interface CargoPaginationResult<T> {
   items: T[];

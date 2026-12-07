@@ -22,6 +22,7 @@ import {
 } from '../utils/partnerUtils';
 import { useAuth } from './AuthContext';
 import { consumeRecoveryTab } from '../utils/lazyWithRetry';
+import { buildAppUrlPath, parseAppLocation } from '../utils/seoUtils';
 
 export interface PublicTravelerInfo {
   name: string;
@@ -200,22 +201,24 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   });
 
-  const [selectedTripId, setSelectedTripId] = useState<string | null>(() => {
+  const initialLocation = useMemo(() => {
     try {
-      const params = new URLSearchParams(window.location.search);
-      return params.get('trip');
+      if (typeof window === 'undefined') {
+        return { tripId: null, partnerId: null, tab: null };
+      }
+      return parseAppLocation(window.location.pathname, window.location.search);
     } catch {
-      return null;
+      return { tripId: null, partnerId: null, tab: null };
     }
-  });
-  const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return params.get('partner');
-    } catch {
-      return null;
-    }
-  });
+  }, []);
+
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(() => initialLocation.tripId);
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(() => initialLocation.partnerId);
+  const selectedTripIdRef = useRef<string | null>(selectedTripId);
+  selectedTripIdRef.current = selectedTripId;
+  const selectedPartnerIdRef = useRef<string | null>(selectedPartnerId);
+  selectedPartnerIdRef.current = selectedPartnerId;
+
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(true);
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const [editingTrip, setEditingTrip] = useState<TripPost | null>(null);
@@ -249,13 +252,37 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (recovered && (allowed as readonly string[]).includes(recovered)) {
       return recovered as AppTab;
     }
+    if (initialLocation.tab && (allowed as readonly string[]).includes(initialLocation.tab)) {
+      return initialLocation.tab as AppTab;
+    }
     return 'browse';
   });
+  const activeTabRef = useRef<AppTab>(activeTab);
+  activeTabRef.current = activeTab;
 
-  const setActiveTab = useCallback((tab: AppTab) => {
-    setActiveTabState(tab);
-    trackPageView(`LuuKyone - ${tab.replace(/_/g, ' ')}`, `/${tab}`);
+  const pushBrowserUrl = useCallback((nextPath: string) => {
+    try {
+      if (typeof window === 'undefined') return;
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      if (currentPath !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+    } catch {}
   }, []);
+
+  const setActiveTab = useCallback(
+    (tab: AppTab) => {
+      selectedTripIdRef.current = null;
+      selectedPartnerIdRef.current = null;
+      setSelectedTripId(null);
+      setSelectedPartnerId(null);
+      activeTabRef.current = tab;
+      setActiveTabState(tab);
+      pushBrowserUrl(buildAppUrlPath({ tab }));
+      trackPageView(`LuuKyone - ${tab.replace(/_/g, ' ')}`, `/${tab}`);
+    },
+    [pushBrowserUrl]
+  );
 
   useEffect(() => {
     trackPageView('LuuKyone - Peer Baggage Sharing', '/browse');
@@ -554,6 +581,17 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
       .catch(() => {});
 
+    fetch('/api/trips')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((list) => {
+        if (!isMounted || !Array.isArray(list)) return;
+        const matched = (list as TripPost[]).find((t) => t.id === selectedTripId);
+        if (matched) {
+          setTrips((prev) => (prev.some((t) => t.id === matched.id) ? prev : [matched, ...prev]));
+        }
+      })
+      .catch(() => {});
+
     return () => {
       isMounted = false;
     };
@@ -562,10 +600,21 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const handlePopState = () => {
       try {
-        const params = new URLSearchParams(window.location.search);
-        setSelectedTripId(params.get('trip'));
-        setSelectedPartnerId(params.get('partner'));
+        const parsed = parseAppLocation(window.location.pathname, window.location.search);
+        selectedTripIdRef.current = parsed.tripId;
+        selectedPartnerIdRef.current = parsed.partnerId;
+        setSelectedTripId(parsed.tripId);
+        setSelectedPartnerId(parsed.partnerId);
+        if (parsed.tab) {
+          activeTabRef.current = parsed.tab as AppTab;
+          setActiveTabState(parsed.tab as AppTab);
+        } else if (!parsed.tripId && !parsed.partnerId) {
+          activeTabRef.current = 'browse';
+          setActiveTabState('browse');
+        }
       } catch {
+        selectedTripIdRef.current = null;
+        selectedPartnerIdRef.current = null;
         setSelectedTripId(null);
         setSelectedPartnerId(null);
       }
@@ -574,49 +623,45 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const openTripDetail = useCallback((id: string) => {
-    setSelectedPartnerId(null);
-    setSelectedTripId(id);
-    trackEvent('view_trip', { tripId: id });
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('partner');
-      url.searchParams.set('trip', id);
-      window.history.pushState({}, '', url.toString());
-    } catch {}
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const openTripDetail = useCallback(
+    (id: string) => {
+      selectedPartnerIdRef.current = null;
+      selectedTripIdRef.current = id;
+      setSelectedPartnerId(null);
+      setSelectedTripId(id);
+      trackEvent('view_trip', { tripId: id });
+      pushBrowserUrl(buildAppUrlPath({ tripId: id }));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushBrowserUrl]
+  );
 
   const closeTripDetail = useCallback(() => {
+    if (!selectedTripIdRef.current) return;
+    selectedTripIdRef.current = null;
     setSelectedTripId(null);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('trip');
-      window.history.pushState({}, '', url.toString());
-    } catch {}
-  }, []);
+    pushBrowserUrl(buildAppUrlPath({ tab: activeTabRef.current }));
+  }, [pushBrowserUrl]);
 
-  const openPartnerDetail = useCallback((id: string) => {
-    setSelectedTripId(null);
-    setSelectedPartnerId(id);
-    trackEvent('view_cargo_partner', { partnerId: id });
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('trip');
-      url.searchParams.set('partner', id);
-      window.history.pushState({}, '', url.toString());
-    } catch {}
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const openPartnerDetail = useCallback(
+    (id: string) => {
+      selectedTripIdRef.current = null;
+      selectedPartnerIdRef.current = id;
+      setSelectedTripId(null);
+      setSelectedPartnerId(id);
+      trackEvent('view_cargo_partner', { partnerId: id });
+      pushBrowserUrl(buildAppUrlPath({ partnerId: id }));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushBrowserUrl]
+  );
 
   const closePartnerDetail = useCallback(() => {
+    if (!selectedPartnerIdRef.current) return;
+    selectedPartnerIdRef.current = null;
     setSelectedPartnerId(null);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('partner');
-      window.history.pushState({}, '', url.toString());
-    } catch {}
-  }, []);
+    pushBrowserUrl(buildAppUrlPath({ tab: activeTabRef.current }));
+  }, [pushBrowserUrl]);
 
   const updateFilterField = useCallback(<K extends keyof TripFilters>(field: K, value: TripFilters[K]) => {
     setFilters((prev) => ({ ...prev, [field]: value }));
@@ -987,14 +1032,14 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem('luggage_share_current_user');
       localStorage.removeItem('luggage_share_user');
-      const url = new URL(window.location.href);
-      url.searchParams.delete('trip');
-      url.searchParams.delete('partner');
-      window.history.pushState({}, '', url.toString());
+      pushBrowserUrl('/');
     } catch (e) {
       console.error('Error clearing storage on reset', e);
     }
     setTrips(INITIAL_TRIPS);
+    selectedTripIdRef.current = null;
+    selectedPartnerIdRef.current = null;
+    activeTabRef.current = 'browse';
     setSelectedTripId(null);
     setSelectedPartnerId(null);
     setEditingTrip(null);
@@ -1005,7 +1050,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsSafetyModalOpen(false);
     setIsMyTripsModalOpen(false);
     setIsCalculatorModalOpen(false);
-  }, []);
+  }, [pushBrowserUrl]);
 
   const completedTripsIndex = useMemo(() => buildCompletedTripsCountMap(trips), [trips]);
 
@@ -1185,9 +1230,26 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const selectedPartner = useMemo(() => {
     if (!selectedPartnerId) return null;
     const cleanId = selectedPartnerId.trim().toLowerCase();
+    const slugify = (val: string) =>
+      val
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    const normalizedSlug = slugify(selectedPartnerId);
+
     return (
       cargoPartners.find((p) => p.id.toLowerCase() === cleanId) ||
-      getCargoPartnerById(selectedPartnerId)
+      getCargoPartnerById(selectedPartnerId) ||
+      cargoPartners.find(
+        (p) =>
+          p.name.trim().toLowerCase() === cleanId ||
+          (p.shortName && p.shortName.trim().toLowerCase() === cleanId) ||
+          (normalizedSlug &&
+            (slugify(p.name) === normalizedSlug ||
+              (p.shortName && slugify(p.shortName) === normalizedSlug)))
+      ) ||
+      null
     );
   }, [cargoPartners, selectedPartnerId]);
 

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { SEO } from './SEO';
 import { generateTripJsonLd, formatCanonicalUrl } from '../utils/seoUtils';
+import { copyTextToClipboard, sharePublicPage } from '../utils/shareUtils';
 import {
   formatDateDisplay,
   getDropOffStatus,
@@ -89,23 +90,13 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
   const viberUrl = formatViberUrl(contacts.viber);
   const telUrl = formatTelUrl(contacts.phone || '');
 
+  const [shareFeedbackUrl, setShareFeedbackUrl] = useState<string | null>(null);
+
   const copyToClipboard = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
+    if (!text) return;
+    void copyTextToClipboard(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2500);
-  };
-
-  const handleShare = () => {
-    trackConversion('share_trip', { tripId: trip.id, route: `${trip.departureCity}-${trip.arrivalCity}` });
-    if (navigator.share) {
-      navigator.share({
-        title: `LuuKyone: ${trip.departureCity} to ${trip.arrivalCity}`,
-        text: `Traveler ${trip.traveler.name} has ${trip.weightAvailableKg}kg luggage space from ${trip.departureCity} to ${trip.arrivalCity}.`,
-        url: window.location.href,
-      }).catch(() => {});
-    } else {
-      copyToClipboard(window.location.href, 'share');
-    }
   };
 
   const tripTitle = `${trip.departureCity} to ${trip.arrivalCity} (${trip.weightAvailableKg}kg Luggage Space)`;
@@ -114,6 +105,24 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
     `Traveler ${trip.traveler.name} is offering ${trip.weightAvailableKg}kg extra luggage capacity from ${trip.departureCity} to ${trip.arrivalCity}. Handover deadline: ${trip.lastDropOffDate}. Delivery: ${trip.checkOutDate}.`;
   const canonicalUrl = formatCanonicalUrl(trip.id);
   const tripJsonLd = generateTripJsonLd(trip);
+
+  const handleShare = () => {
+    const sharePromise = sharePublicPage({
+      title: `LuuKyone: ${trip.departureCity} to ${trip.arrivalCity}`,
+      text: `Traveler ${trip.traveler.name} has ${trip.weightAvailableKg}kg luggage space from ${trip.departureCity} to ${trip.arrivalCity}.`,
+      url: canonicalUrl,
+    });
+    trackConversion('share_trip', { tripId: trip.id, route: `${trip.departureCity}-${trip.arrivalCity}` });
+    void sharePromise.then((result) => {
+      if (result.copied) {
+        setCopiedKey('share');
+        setTimeout(() => setCopiedKey(null), 2500);
+      }
+      if (!result.cancelled) {
+        setShareFeedbackUrl(canonicalUrl);
+      }
+    });
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 animate-scaleIn">
@@ -125,7 +134,7 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
         jsonLd={tripJsonLd}
       />
       {/* Top back button & share */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <button
           onClick={closeTripDetail}
           className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white py-2 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
@@ -135,13 +144,45 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip }) => {
         </button>
 
         <button
+          type="button"
+          data-testid="share-trip-btn"
           onClick={handleShare}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
           {copiedKey === 'share' ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Share2 className="w-3.5 h-3.5" />}
           <span>{copiedKey === 'share' ? t('detailLinkCopied') : t('detailShare')}</span>
         </button>
       </div>
+
+      {shareFeedbackUrl && (
+        <div
+          data-testid="share-trip-link-bar"
+          className="mb-6 px-4 py-2.5 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="font-semibold text-emerald-900 dark:text-emerald-200 shrink-0">
+              Shareable link:
+            </span>
+            <a
+              href={shareFeedbackUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-emerald-800 dark:text-emerald-300 underline truncate"
+            >
+              {shareFeedbackUrl}
+            </a>
+          </div>
+          <button
+            type="button"
+            onClick={() => copyToClipboard(shareFeedbackUrl, 'share')}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-100/60 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer shrink-0"
+          >
+            {copiedKey === 'share' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+            <span>{copiedKey === 'share' ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         

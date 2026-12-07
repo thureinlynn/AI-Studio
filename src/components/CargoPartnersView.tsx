@@ -2,19 +2,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTrips } from '../context/TripContext';
 import { useAuth } from '../context/AuthContext';
 import {
+  CARGO_SCROLL_BATCH_SIZE,
   findDidYouMeanPartnerSuggestion,
   getCargoPartnerSearchSuggestions,
+  getNextCargoVisibleCount,
   loadRecentPartnerSearches,
-  paginateCargoItems,
   removeRecentPartnerSearch,
   saveRecentPartnerSearch,
   searchCargoPartnersDirectory,
+  sliceCargoItemsForScroll,
   sortCargoPartnersAlphabetically,
 } from '../utils/partnerUtils';
 import { PartnerLogoImg } from './PartnerLogoImg';
 import { CountryFlagByName } from './CountrySelect';
 import {
-  ChevronLeft,
+  ChevronDown,
   ChevronRight,
   Clock,
   Globe2,
@@ -47,12 +49,13 @@ export const CargoPartnersView: React.FC = () => {
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
     loadRecentPartnerSearches()
   );
-  const [currentPage, setCurrentPage] = useState(1);
+  const [visibleCount, setVisibleCount] = useState(CARGO_SCROLL_BATCH_SIZE);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -82,26 +85,53 @@ export const CargoPartnersView: React.FC = () => {
     return searchCargoPartnersDirectory(sortedPartners, committedQuery);
   }, [sortedPartners, committedQuery]);
 
-  const pagination = useMemo(() => {
-    return paginateCargoItems(searchResults, currentPage);
-  }, [searchResults, currentPage]);
+  const scrollSlice = useMemo(() => {
+    return sliceCargoItemsForScroll(searchResults, visibleCount);
+  }, [searchResults, visibleCount]);
+
+  const loadMoreCargo = useCallback(() => {
+    setVisibleCount((prev) => getNextCargoVisibleCount(prev, searchResults.length, CARGO_SCROLL_BATCH_SIZE));
+  }, [searchResults.length]);
 
   useEffect(() => {
-    if (currentPage !== pagination.currentPage) {
-      setCurrentPage(pagination.currentPage);
-    }
-  }, [currentPage, pagination.currentPage]);
+    if (!scrollSlice.hasMore) return;
 
-  const goToPage = useCallback((targetPage: number) => {
-    setCurrentPage(targetPage);
-    if (typeof window !== 'undefined') {
-      if (sectionRef.current && typeof sectionRef.current.scrollIntoView === 'function') {
-        sectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          loadMoreCargo();
+        }
+      },
+      {
+        root: null,
+        rootMargin: '250px',
+        threshold: 0.05,
       }
+    );
+
+    const currentSentinel = sentinelRef.current;
+    if (currentSentinel) {
+      observer.observe(currentSentinel);
     }
-  }, []);
+
+    const handleScroll = () => {
+      const el = sentinelRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= window.innerHeight + 250) {
+        loadMoreCargo();
+      }
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      if (currentSentinel) {
+        observer.unobserve(currentSentinel);
+      }
+      observer.disconnect();
+      window.removeEventListener('scroll', handleScroll);
+    };
+  }, [scrollSlice.hasMore, loadMoreCargo]);
 
   const suggestions = useMemo(() => {
     return getCargoPartnerSearchSuggestions(sortedPartners, inputQuery, recentSearches);
@@ -147,7 +177,7 @@ export const CargoPartnersView: React.FC = () => {
         setHighlightedIndex(-1);
       }
       setCommittedQuery(nextQuery);
-      setCurrentPage(1);
+      setVisibleCount(CARGO_SCROLL_BATCH_SIZE);
       setIsSearching(false);
     },
     []
@@ -263,8 +293,8 @@ export const CargoPartnersView: React.FC = () => {
                   : searchResults.length === 1
                     ? 'service · A–Z'
                     : 'services · A–Z'}
-                {pagination.totalPages > 1
-                  ? ` · Page ${pagination.currentPage} of ${pagination.totalPages}`
+                {scrollSlice.totalItems > CARGO_SCROLL_BATCH_SIZE
+                  ? ` · Showing ${scrollSlice.visibleCount} of ${scrollSlice.totalItems}`
                   : ''}
               </span>
               {isSearching && (
@@ -606,7 +636,7 @@ export const CargoPartnersView: React.FC = () => {
               isSearching ? 'opacity-65' : 'opacity-100'
             }`}
           >
-            {pagination.items.map(({ partner, matchedReasons }) => {
+            {scrollSlice.items.map(({ partner, matchedReasons }) => {
             const initials = partner.name
               .split(/\s+/)
               .filter(Boolean)
@@ -736,77 +766,39 @@ export const CargoPartnersView: React.FC = () => {
           })}
           </div>
 
-          {pagination.totalPages > 1 && (
-            <nav
-              aria-label="Cargo services pagination"
-              data-testid="cargo-pagination-controls"
-              className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
+          <div
+            ref={sentinelRef}
+            data-testid="cargo-scroll-sentinel"
+            className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
+          >
+            <span
+              data-testid="cargo-scroll-summary"
+              className="text-xs text-slate-500 dark:text-slate-400 tabular-nums"
             >
-              <span
-                data-testid="cargo-pagination-summary"
-                className="text-xs text-slate-500 dark:text-slate-400 tabular-nums"
+              Showing {scrollSlice.visibleCount} of {scrollSlice.totalItems} cargo{' '}
+              {scrollSlice.totalItems === 1 ? 'service' : 'services'}
+            </span>
+
+            {scrollSlice.hasMore ? (
+              <button
+                type="button"
+                data-testid="cargo-load-more-btn"
+                onClick={loadMoreCargo}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs transition-colors cursor-pointer"
               >
-                Showing {pagination.startIndex + 1}–{pagination.endIndex} of {pagination.totalItems}{' '}
-                cargo services
-              </span>
-
-              <div className="flex items-center gap-1.5 flex-wrap justify-center">
-                <button
-                  type="button"
-                  data-testid="cargo-pagination-prev"
-                  aria-label="Previous page"
-                  onClick={() => goToPage(Math.max(1, pagination.currentPage - 1))}
-                  disabled={pagination.currentPage === 1}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer font-semibold text-xs"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>Prev</span>
-                </button>
-
-                <div className="flex items-center gap-1">
-                  {pagination.pageNumbers.map((token, idx) =>
-                    token === 'ellipsis' ? (
-                      <span
-                        key={`ellipsis-${idx}`}
-                        aria-hidden="true"
-                        className="px-1.5 text-slate-400 dark:text-slate-500 select-none"
-                      >
-                        ...
-                      </span>
-                    ) : (
-                      <button
-                        key={token}
-                        type="button"
-                        data-testid={`cargo-pagination-page-${token}`}
-                        aria-label={`Page ${token}`}
-                        aria-current={pagination.currentPage === token ? 'page' : undefined}
-                        onClick={() => goToPage(token)}
-                        className={`w-8 h-8 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center tabular-nums ${
-                          pagination.currentPage === token
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700'
-                        }`}
-                      >
-                        {token}
-                      </button>
-                    )
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="cargo-pagination-next"
-                  aria-label="Next page"
-                  onClick={() => goToPage(Math.min(pagination.totalPages, pagination.currentPage + 1))}
-                  disabled={pagination.currentPage === pagination.totalPages}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer font-semibold text-xs"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </nav>
-          )}
+                <span>
+                  Scroll or tap to load next {Math.min(CARGO_SCROLL_BATCH_SIZE, scrollSlice.remainingCount)} more
+                </span>
+                <ChevronDown className="w-4 h-4" />
+              </button>
+            ) : (
+              scrollSlice.totalItems > CARGO_SCROLL_BATCH_SIZE && (
+                <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+                  All {scrollSlice.totalItems} cargo services loaded
+                </span>
+              )
+            )}
+          </div>
         </>
       )}
     </section>
