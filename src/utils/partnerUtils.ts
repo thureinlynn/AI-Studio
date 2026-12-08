@@ -1654,7 +1654,7 @@ export function applySanitizedDialPaste(
   };
 }
 
-const DEFAULT_LUUKYONE_FACEBOOK_URL = 'https://www.facebook.com/luukyone';
+const DEFAULT_LUUKYONE_FACEBOOK_URL = 'https://www.facebook.com/luukyone.page';
 
 export function getLuuKyoneFacebookPageUrl(): string {
   try {

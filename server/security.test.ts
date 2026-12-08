@@ -62,6 +62,12 @@ import {
   parseFirestoreValue,
   parseFirestorePartnerDocument,
 } from './firestorePartners.ts';
+import {
+  hasDurableServerStorage,
+  handleCargoRegister,
+  handleCargoLogin,
+} from './cargoHandlers.ts';
+import { handleAdminPutPartnerCredentials } from './adminHandlers.ts';
 
 function base64UrlEncode(input: Buffer | string): string {
   return Buffer.from(input)
@@ -1298,3 +1304,158 @@ test('upsertCargoCredential and findCargoCredentialByIdentifier support username
     }
   }
 });
+
+test('hasDurableServerStorage detects local disk or KV persistence properly', () => {
+  const prevVercel = process.env.VERCEL;
+  const prevKvUrl = process.env.KV_REST_API_URL;
+  const prevKvTok = process.env.KV_REST_API_TOKEN;
+  try {
+    delete process.env.VERCEL;
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    assert.equal(hasDurableServerStorage(), true);
+
+    process.env.VERCEL = '1';
+    assert.equal(hasDurableServerStorage(), false);
+
+    process.env.KV_REST_API_URL = 'https://kv.example.com';
+    process.env.KV_REST_API_TOKEN = 'tok-123';
+    assert.equal(hasDurableServerStorage(), true);
+  } finally {
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+    if (prevKvUrl === undefined) delete process.env.KV_REST_API_URL;
+    else process.env.KV_REST_API_URL = prevKvUrl;
+    if (prevKvTok === undefined) delete process.env.KV_REST_API_TOKEN;
+    else process.env.KV_REST_API_TOKEN = prevKvTok;
+  }
+});
+
+test('handleCargoRegister, handleAdminPutPartnerCredentials, and handleCargoLogin support email & username flows cleanly', async () => {
+  const prevSyncFlag = process.env.DISABLE_FIRESTORE_REST_SYNC;
+  process.env.DISABLE_FIRESTORE_REST_SYNC = '1';
+
+  const trackedFiles = [
+    path.join('/tmp', 'partners.json'),
+    path.join('/tmp', 'cargo_credentials.json'),
+    path.resolve(process.cwd(), 'data', 'partners.json'),
+    path.resolve(process.cwd(), 'data', 'cargo_credentials.json'),
+  ];
+  const fileBackups = new Map<string, string | null>();
+  for (const fp of trackedFiles) {
+    fileBackups.set(fp, fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8') : null);
+  }
+
+  const uniqueSuffix = Date.now();
+  const regEmail = `unitcargo_${uniqueSuffix}@example.com`;
+  const regPass = 'StrongCargo123!';
+  const assignedUsername = `unit_cargo_${uniqueSuffix}`;
+  const assignedPass = 'AdminSetPass456!';
+  let registeredId = '';
+
+  const makeRes = () => {
+    const state = { statusCode: 200, body: null as any };
+    return {
+      state,
+      status(code: number) {
+        state.statusCode = code;
+        return this;
+      },
+      json(payload: any) {
+        state.body = payload;
+        return this;
+      },
+    };
+  };
+
+  try {
+    const regReq = { ip: `198.51.100.${uniqueSuffix % 200}`, headers: {} };
+    const regRes = makeRes();
+    await handleCargoRegister(regReq, regRes, {
+      name: `Unit Handler Cargo ${uniqueSuffix}`,
+      email: regEmail,
+      password: regPass,
+      country: 'Myanmar',
+      city: 'Yangon',
+    });
+    assert.equal(regRes.state.statusCode, 201);
+    assert.ok(regRes.state.body?.token);
+    assert.equal(regRes.state.body?.partner?.hasAccount, true);
+    registeredId = regRes.state.body.partner.id;
+
+    // Cargo login with registered email works and omits misleading authEmail when local-only
+    const loginEmailRes = makeRes();
+    await handleCargoLogin(
+      { ip: `198.51.101.${uniqueSuffix % 200}`, headers: {} },
+      loginEmailRes,
+      { identifier: regEmail, password: regPass }
+    );
+    assert.equal(loginEmailRes.state.statusCode, 200);
+    assert.equal(loginEmailRes.state.body?.partner?.id, registeredId);
+    assert.equal(loginEmailRes.state.body?.authEmail, undefined);
+
+    // Admin assigns new username + password + subscriptionTier to the cargo partner
+    const adminToken = issueAdminSessionToken({
+      uid: 'admin-unit-test',
+      email: 'luukyone.app@gmail.com',
+      name: 'Primary Admin',
+    });
+    const adminRes = makeRes();
+    await handleAdminPutPartnerCredentials(
+      {
+        ip: `198.51.102.${uniqueSuffix % 200}`,
+        headers: { authorization: `Bearer ${adminToken}` },
+        params: { id: registeredId },
+      },
+      adminRes,
+      {
+        identifier: assignedUsername,
+        username: assignedUsername,
+        password: assignedPass,
+        subscriptionTier: 'cargo_partner',
+      },
+      registeredId
+    );
+    assert.equal(adminRes.state.statusCode, 200);
+    assert.equal(adminRes.state.body?.credentialSummary?.username, assignedUsername);
+    assert.equal(adminRes.state.body?.partner?.subscriptionTier, 'cargo_partner');
+
+    // Old password rejected, new username + admin-assigned password succeeds
+    const wrongPassRes = makeRes();
+    await handleCargoLogin(
+      { ip: `198.51.103.${uniqueSuffix % 200}`, headers: {} },
+      wrongPassRes,
+      { identifier: assignedUsername, password: regPass }
+    );
+    assert.equal(wrongPassRes.state.statusCode, 401);
+
+    const usernameLoginRes = makeRes();
+    await handleCargoLogin(
+      { ip: `198.51.104.${uniqueSuffix % 200}`, headers: {} },
+      usernameLoginRes,
+      { identifier: `@${assignedUsername}`, password: assignedPass }
+    );
+    assert.equal(usernameLoginRes.state.statusCode, 200);
+    assert.equal(usernameLoginRes.state.body?.user?.role, 'cargo');
+    assert.equal(usernameLoginRes.state.body?.partner?.accountUsername, assignedUsername);
+    assert.equal(usernameLoginRes.state.body?.partner?.subscriptionTier, 'cargo_partner');
+  } finally {
+    if (registeredId) {
+      await deleteCargoCredentialByPartnerId(registeredId);
+      await deletePartnerById(registeredId);
+    }
+    for (const [fp, content] of fileBackups.entries()) {
+      if (content === null) {
+        if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      } else {
+        fs.writeFileSync(fp, content, 'utf-8');
+      }
+    }
+    if (prevSyncFlag === undefined) {
+      delete process.env.DISABLE_FIRESTORE_REST_SYNC;
+    } else {
+      process.env.DISABLE_FIRESTORE_REST_SYNC = prevSyncFlag;
+    }
+  }
+});
+

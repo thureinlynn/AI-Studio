@@ -6,6 +6,7 @@ import { formatDateDisplay, formatMemberSince, countCompletedTripsForTraveler, i
 import { normalizeAvatarUrl, handleAvatarImageError, isGoogleVerifiedUser } from '../utils/userUtils';
 import {
   LUUKYONE_FACEBOOK_PAGE_URL,
+  buildPaginationTokens,
   hasCargoPartnerSubscription,
   normalizeCargoLoginIdentifier,
   sanitizePhoneDialInput,
@@ -308,8 +309,17 @@ export const AuthModal: React.FC = () => {
   };
 
   const totalPages = Math.max(1, Math.ceil(userTrips.length / ITEMS_PER_PAGE));
+
+  useEffect(() => {
+    setCurrentPage((prev) => Math.min(prev, totalPages));
+  }, [totalPages]);
+
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
   const paginatedUserTrips = userTrips.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  const paginationTokens = useMemo(
+    () => buildPaginationTokens(currentPage, totalPages),
+    [currentPage, totalPages]
+  );
 
   const completedUserTrips = user && !isCargo ? countCompletedTripsForTraveler(trips, { name: user.name, userId: user.id }) : 0;
 
@@ -686,44 +696,55 @@ export const AuthModal: React.FC = () => {
                     </div>
 
                     {totalPages > 1 && (
-                      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs">
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs w-full max-w-full">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums text-center sm:text-left">
                           Showing {startIndex + 1}–{Math.min(startIndex + ITEMS_PER_PAGE, userTrips.length)} of {userTrips.length} trips
                         </span>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 w-full sm:w-auto max-w-full">
                           <button
                             type="button"
                             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                             disabled={currentPage === 1}
-                            className="px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer font-semibold text-xs"
+                            className="px-2 sm:px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-0.5 sm:gap-1 cursor-pointer font-semibold text-xs shrink-0"
                           >
                             <ChevronLeft className="w-3.5 h-3.5" />
                             <span>Prev</span>
                           </button>
 
-                          <div className="flex items-center gap-1">
-                            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                              <button
-                                key={pageNum}
-                                type="button"
-                                onClick={() => setCurrentPage(pageNum)}
-                                className={`w-7 h-7 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center tabular-nums ${
-                                  currentPage === pageNum
-                                    ? 'bg-blue-600 text-white shadow-xs'
-                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700'
-                                }`}
-                              >
-                                {pageNum}
-                              </button>
-                            ))}
+                          <div className="flex flex-wrap items-center justify-center gap-1 max-w-full">
+                            {paginationTokens.map((token, idx) =>
+                              token === 'ellipsis' ? (
+                                <span
+                                  key={`ellipsis-${idx}`}
+                                  aria-hidden="true"
+                                  className="px-1 text-slate-400 dark:text-slate-500 select-none text-xs"
+                                >
+                                  …
+                                </span>
+                              ) : (
+                                <button
+                                  key={token}
+                                  type="button"
+                                  onClick={() => setCurrentPage(token)}
+                                  aria-current={currentPage === token ? 'page' : undefined}
+                                  className={`min-w-[1.75rem] h-7 px-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center tabular-nums shrink-0 ${
+                                    currentPage === token
+                                      ? 'bg-blue-600 text-white shadow-xs'
+                                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700'
+                                  }`}
+                                >
+                                  {token}
+                                </button>
+                              )
+                            )}
                           </div>
 
                           <button
                             type="button"
                             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                             disabled={currentPage === totalPages}
-                            className="px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer font-semibold text-xs"
+                            className="px-2 sm:px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-0.5 sm:gap-1 cursor-pointer font-semibold text-xs shrink-0"
                           >
                             <span>Next</span>
                             <ChevronRight className="w-3.5 h-3.5" />

@@ -407,32 +407,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               (parsedLocalUser.role === 'cargo' || parsedLocalUser.authProvider === 'cargo_token') &&
               parsedLocalUser.cargoPartnerId
           );
-          const isSyntheticCargoEmail = cleanEmail.endsWith('@cargo.luukyone.app');
 
-          if (isSavedCargoHint || isSyntheticCargoEmail) {
-            if (await resolveCargoFromServerOrFirestore()) {
-              return;
-            }
-            if (isSavedCargoHint && parsedLocalUser) {
-              try {
-                const fallbackToken = await fbUser.getIdToken();
-                if (fallbackToken) {
-                  applyResolvedCargoSession(fallbackToken, parsedLocalUser);
-                  return;
-                }
-              } catch {}
-            }
-          } else {
-            // Check Firestore /cargo_accounts/{uid} in case localStorage was cleared for a direct-email vendor
+          if (await resolveCargoFromServerOrFirestore()) {
+            return;
+          }
+
+          if (isSavedCargoHint && parsedLocalUser) {
             try {
-              const cargoAccSnap: any = await Promise.race([
-                getDoc(doc(db, 'cargo_accounts', fbUser.uid)),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500)),
-              ]);
-              if (cargoAccSnap && cargoAccSnap.exists()) {
-                if (await resolveCargoFromServerOrFirestore()) {
-                  return;
-                }
+              const fallbackToken = await fbUser.getIdToken();
+              if (fallbackToken) {
+                applyResolvedCargoSession(fallbackToken, parsedLocalUser);
+                return;
               }
             } catch {}
           }

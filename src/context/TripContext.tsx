@@ -1186,7 +1186,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       recomputeCargoPartners([
-        ...cargoPartners.filter((p) => p.id.toLowerCase() !== cleanId),
+        ...cargoPartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
         savedPartner,
       ]);
 
@@ -1196,7 +1196,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return savedPartner;
     },
-    [isAdmin, isCargo, cargoPartnerId, getAuthHeaders, cargoPartners, recomputeCargoPartners, updateLocalUserIfMatching]
+    [isAdmin, isCargo, cargoPartnerId, getAuthHeaders, recomputeCargoPartners, updateLocalUserIfMatching]
   );
 
   const deleteCargoPartner = useCallback(

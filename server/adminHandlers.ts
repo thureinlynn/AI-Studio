@@ -27,6 +27,7 @@ import {
 } from './firebaseCargo.ts';
 import {
   buildAuthenticatedCargoPartnerResponse,
+  hasDurableServerStorage,
   provisionFirebaseAuthForPartner,
 } from './cargoHandlers.ts';
 import {
@@ -540,10 +541,16 @@ export async function handleAdminPutPartnerCredentials(req: any, res: any, body:
       if (writePartnerToken) {
         const fsPartnerRes = await writePartnerToFirestoreRest(updatedPartnerPayload, writePartnerToken);
         if (!fsPartnerRes.ok && isFirebaseJwtToken(adminBearer) && vendorIdToken) {
-          await firebaseDeleteUserWithIdToken(vendorIdToken);
-          return res.status(fsPartnerRes.status >= 400 ? fsPartnerRes.status : 500).json({
-            error: fsPartnerRes.error || 'Failed to persist Cargo Service updates to Firestore',
-          });
+          if (hasDurableServerStorage()) {
+            console.warn(
+              `[admin/credentials] Firestore partners write failed (${fsPartnerRes.code || fsPartnerRes.status}); keeping provisioned auth & persisting "${id}" via server storage.`
+            );
+          } else {
+            await firebaseDeleteUserWithIdToken(vendorIdToken);
+            return res.status(fsPartnerRes.status >= 400 ? fsPartnerRes.status : 500).json({
+              error: fsPartnerRes.error || 'Failed to persist Cargo Service updates to Firestore',
+            });
+          }
         }
       }
 

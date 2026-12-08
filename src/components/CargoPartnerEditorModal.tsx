@@ -497,7 +497,13 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
         setTab('general');
         return;
       }
-      if (parsedCredentialLogin && !initialCredential?.hasPassword && !initial.ownerUid && !accountPassword) {
+      if (
+        parsedCredentialLogin &&
+        !initialCredential?.hasPassword &&
+        !initial.ownerUid &&
+        !initial.hasAccount &&
+        !accountPassword
+      ) {
         setErrorMsg('Please set an initial password (min 8 characters) for this Cargo Service login.');
         setTab('general');
         return;

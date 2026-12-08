@@ -93,6 +93,10 @@ function hasKvStorageConfigured(): boolean {
   );
 }
 
+export function hasDurableServerStorage(): boolean {
+  return hasKvStorageConfigured() || process.env.VERCEL !== '1';
+}
+
 /**
  * Provisions a fresh Firebase Auth user for a Cargo Service using revisioned synthetic emails
  * when needed so usernames, email changes, or password resets never collide on stale Firebase users.
@@ -240,35 +244,49 @@ export async function handleCargoRegister(req: any, res: any, body: any) {
     if (!isFirestoreRestSyncDisabled() && firebaseIdToken) {
       const fsPartnerRes = await writePartnerToFirestoreRest(partnerToSave, firebaseIdToken);
       if (!fsPartnerRes.ok) {
-        await firebaseDeleteUserWithIdToken(firebaseIdToken);
-        return res.status(fsPartnerRes.status >= 400 ? fsPartnerRes.status : 500).json({
-          error:
-            fsPartnerRes.code === 'PERMISSION_DENIED'
-              ? 'Registration blocked by Firestore security rules. Please deploy updated firestore.rules and try again.'
-              : fsPartnerRes.error || 'Failed to save cargo service profile in Firestore.',
-        });
+        if ((fsPartnerRes.status === 403 || fsPartnerRes.code === 'PERMISSION_DENIED') && hasDurableServerStorage()) {
+          console.warn(
+            `[cargo/register] Firestore partners write returned PERMISSION_DENIED; persisting "${partnerToSave.id}" via server storage.`
+          );
+        } else {
+          await firebaseDeleteUserWithIdToken(firebaseIdToken);
+          return res.status(fsPartnerRes.status >= 400 ? fsPartnerRes.status : 500).json({
+            error:
+              fsPartnerRes.code === 'PERMISSION_DENIED'
+                ? 'Registration blocked by Firestore security rules. Please deploy updated firestore.rules and try again.'
+                : fsPartnerRes.error || 'Failed to save cargo service profile in Firestore.',
+          });
+        }
       }
 
-      const fsAccountRes = await writeCargoAccountToFirestoreRest(
-        {
-          uid: ownerUid,
-          partnerId: partnerToSave.id,
-          identifier: email,
-          email,
-          loginHash,
-          authRevision,
-          authEmail,
-          role: 'cargo',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        firebaseIdToken
-      );
-      if (!fsAccountRes.ok && fsAccountRes.code === 'PERMISSION_DENIED') {
-        await firebaseDeleteUserWithIdToken(firebaseIdToken);
-        return res.status(403).json({
-          error: 'Cargo account registration blocked by Firestore security rules. Please deploy updated firestore.rules.',
-        });
+      if (fsPartnerRes.ok) {
+        const fsAccountRes = await writeCargoAccountToFirestoreRest(
+          {
+            uid: ownerUid,
+            partnerId: partnerToSave.id,
+            identifier: email,
+            email,
+            loginHash,
+            authRevision,
+            authEmail,
+            role: 'cargo',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          firebaseIdToken
+        );
+        if (!fsAccountRes.ok && fsAccountRes.code === 'PERMISSION_DENIED') {
+          if (hasDurableServerStorage()) {
+            console.warn(
+              `[cargo/register] Firestore cargo_accounts write returned PERMISSION_DENIED; persisting "${partnerToSave.id}" via server storage.`
+            );
+          } else {
+            await firebaseDeleteUserWithIdToken(firebaseIdToken);
+            return res.status(403).json({
+              error: 'Cargo account registration blocked by Firestore security rules. Please deploy updated firestore.rules.',
+            });
+          }
+        }
       }
     }
 
@@ -427,7 +445,7 @@ export async function handleCargoLogin(req: any, res: any, body: any) {
 
     return res.status(200).json({
       token,
-      ...(authEmail ? { authEmail } : {}),
+      ...(firebaseIdToken && authEmail ? { authEmail } : {}),
       ...(firebaseIdToken ? { firebaseIdToken } : {}),
       user,
       partner: buildAuthenticatedCargoPartnerResponse(partner, {
@@ -489,7 +507,7 @@ export async function handlePatchCargoMe(req: any, res: any, body: any) {
 
     if (!isFirestoreRestSyncDisabled() && isFirebaseJwtToken(bearerToken)) {
       const fsRes = await writePartnerToFirestoreRest(partner, bearerToken);
-      if (!fsRes.ok && fsRes.status === 403 && !hasKvStorageConfigured()) {
+      if (!fsRes.ok && fsRes.status === 403 && !hasDurableServerStorage()) {
         return res.status(403).json({
           error: fsRes.error || 'Permission denied updating Cargo Service in Firestore.',
         });
@@ -647,26 +665,28 @@ export async function handleCreatePartner(req: any, res: any, body: any) {
     let vendorIdToken = '';
     let nowIso = new Date().toISOString();
 
-    if (hasLoginInput && normIdentifier && normIdentifier.kind !== 'invalid' && !isFirestoreRestSyncDisabled()) {
-      const prov = await provisionFirebaseAuthForPartner({
-        partnerId: partner.id,
-        preferredKind: normIdentifier.kind,
-        preferredValue: normIdentifier.value,
-        password: accountPassword,
-        startingRevision: 1,
-        allowDirectEmail: true,
-      });
-      if (!prov.ok) {
-        return res.status(prov.status).json({ error: prov.error });
-      }
-      partner.ownerUid = prov.uid;
+    if (hasLoginInput && normIdentifier && normIdentifier.kind !== 'invalid') {
       partner.loginHash = loginHash;
-      partner.authRevision = prov.authRevision;
       partner.hasAccount = true;
       if (normIdentifier.kind === 'username') {
         partner.accountUsername = normIdentifier.value;
       }
-      vendorIdToken = prov.idToken;
+      if (!isFirestoreRestSyncDisabled()) {
+        const prov = await provisionFirebaseAuthForPartner({
+          partnerId: partner.id,
+          preferredKind: normIdentifier.kind,
+          preferredValue: normIdentifier.value,
+          password: accountPassword,
+          startingRevision: 1,
+          allowDirectEmail: true,
+        });
+        if (!prov.ok) {
+          return res.status(prov.status).json({ error: prov.error });
+        }
+        partner.ownerUid = prov.uid;
+        partner.authRevision = prov.authRevision;
+        vendorIdToken = prov.idToken;
+      }
     }
 
     if (!isFirestoreRestSyncDisabled()) {

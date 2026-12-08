@@ -28,6 +28,7 @@ import {
   sortCargoPartnersAlphabetically,
   isValidCargoEmail,
   isValidCargoUsername,
+  LUUKYONE_FACEBOOK_PAGE_URL,
   normalizeCargoLoginIdentifier,
 } from './partnerUtils';
 
@@ -878,4 +879,18 @@ test('isValidCargoEmail, isValidCargoUsername, and normalizeCargoLoginIdentifier
   assert.equal(normalizeCargoLoginIdentifier('bad@email').kind, 'invalid');
 });
 
+test('LUUKYONE_FACEBOOK_PAGE_URL points to the official LuuKyone Facebook Page', () => {
+  assert.equal(LUUKYONE_FACEBOOK_PAGE_URL, 'https://www.facebook.com/luukyone.page');
+});
 
+test('buildPaginationTokens caps rendered tokens to avoid mobile overflow on large trip counts', () => {
+  for (const totalPages of [8, 12, 25, 100]) {
+    for (let page = 1; page <= totalPages; page += Math.max(1, Math.floor(totalPages / 5))) {
+      const tokens = buildPaginationTokens(page, totalPages);
+      assert.ok(tokens.length <= 7, `Expected <= 7 tokens for page ${page}/${totalPages}, got ${tokens.length}`);
+      assert.equal(tokens[0], 1);
+      assert.equal(tokens[tokens.length - 1], totalPages);
+      assert.ok(tokens.includes(page));
+    }
+  }
+});
