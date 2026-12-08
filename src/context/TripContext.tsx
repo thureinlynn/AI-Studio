@@ -5,13 +5,14 @@ import { CargoPartner } from '../types/partner';
 import { CARGO_PARTNERS, getCargoPartnerById } from '../data/cargoPartners';
 import { INITIAL_TRIPS } from '../data/mockTrips';
 import { auth, db, trackPageView, trackConversion, trackEvent } from '../firebase';
-import { collection, onSnapshot, doc, getDoc, setDoc, deleteDoc, updateDoc } from 'firebase/firestore';
+import { collection, onSnapshot, doc, getDoc, setDoc, deleteDoc, updateDoc, query, where } from 'firebase/firestore';
 import {
   formatMemberSince,
   buildCompletedTripsCountMap,
   getCompletedTripsCount,
   areTripListsEquivalent,
   findDuplicateActiveTrip,
+  mergeTripLists,
 } from '../utils/tripUtils';
 import { getCachedAccountDate, normalizeAvatarUrl } from '../utils/userUtils';
 import { isTransientFirestoreError } from '../utils/firebaseUtils';
@@ -156,7 +157,8 @@ const defaultFilters: TripFilters = {
 const TripContext = createContext<TripContextType | undefined>(undefined);
 
 export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAdmin, isCargo, cargoPartnerId, getAuthHeaders, updateLocalUserIfMatching } = useAuth();
+  const { user, firebaseUser, isAdmin, isCargo, cargoPartnerId, getAuthHeaders, updateLocalUserIfMatching } = useAuth();
+  const firebaseAuthUid = firebaseUser?.uid || null;
   const initialHydrationRef = useRef(true);
   const lastPersistedRef = useRef<TripPost[] | null>(null);
 
@@ -180,6 +182,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const tripsRef = useRef<TripPost[]>(trips);
   tripsRef.current = trips;
+  const serverTripsRef = useRef<TripPost[]>([]);
 
   const serverPartnersRef = useRef<CargoPartner[]>([]);
   const firestorePartnersRef = useRef<CargoPartner[]>([]);
@@ -403,6 +406,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Real-time Firestore + Server sync for Cargo Partners (always merged, never overwriting defaults)
   useEffect(() => {
     let isMounted = true;
+    let unsubscribePartners: (() => void) | null = null;
 
     const fetchServerPartners = async () => {
       try {
@@ -419,36 +423,48 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    let unsubscribePartners: (() => void) | null = null;
-    try {
-      unsubscribePartners = onSnapshot(
-        collection(db, 'partners'),
-        (snapshot) => {
-          if (!isMounted) return;
-          hasFirestorePartnerSnapshotRef.current = true;
-          const list: CargoPartner[] = [];
-          snapshot.forEach((docSnap) => {
-            list.push({ ...(docSnap.data() as CargoPartner), id: docSnap.id });
-          });
-          firestorePartnersRef.current = list;
-          recomputeCargoPartners();
-          setIsLoadingPartners(false);
-        },
-        () => {
-          fetchServerPartners();
+    const startPartnersListener = async () => {
+      try {
+        if (typeof (auth as any).authStateReady === 'function') {
+          await Promise.race([
+            (auth as any).authStateReady(),
+            new Promise((resolve) => setTimeout(resolve, 1200)),
+          ]);
         }
-      );
-    } catch {
-      fetchServerPartners();
-    }
+      } catch {}
+      if (!isMounted) return;
 
+      try {
+        unsubscribePartners = onSnapshot(
+          collection(db, 'partners'),
+          (snapshot) => {
+            if (!isMounted) return;
+            hasFirestorePartnerSnapshotRef.current = true;
+            const list: CargoPartner[] = [];
+            snapshot.forEach((docSnap) => {
+              list.push({ ...(docSnap.data() as CargoPartner), id: docSnap.id });
+            });
+            firestorePartnersRef.current = list;
+            recomputeCargoPartners();
+            setIsLoadingPartners(false);
+          },
+          () => {
+            fetchServerPartners();
+          }
+        );
+      } catch {
+        fetchServerPartners();
+      }
+    };
+
+    startPartnersListener();
     fetchServerPartners();
 
     return () => {
       isMounted = false;
       if (unsubscribePartners) unsubscribePartners();
     };
-  }, [recomputeCargoPartners]);
+  }, [recomputeCargoPartners, firebaseAuthUid]);
 
   // Ensure built-in default partners (like Khint Power) are present in Firestore when admin is connected,
   // without ever auto-uploading stale server/local partners back into Firestore.
@@ -480,11 +496,13 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [isAdmin, cargoPartners]);
 
-  // Real-time Firestore listener with server API sync/fallback
+  // Real-time Firestore listener (auth-aware + owner-scoped fallback) with server API sync/fallback
   useEffect(() => {
     let isMounted = true;
     let hasFirestoreSnapshot = false;
     let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+    let unsubscribeFirestore: (() => void) | null = null;
+    let unsubscribeOwnerTrips: (() => void) | null = null;
     const abortController = new AbortController();
 
     const fetchServerTrips = async () => {
@@ -496,28 +514,25 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const res = await fetch('/api/trips', { signal: abortController.signal });
         if (!res.ok) return;
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0 && isMounted) {
-          setTrips((prev) => {
-            if (!hasFirestoreSnapshot) {
-              const existingIds = new Set(data.map((d: TripPost) => d.id));
-              const localUnsynced = prev.filter((p) => !existingIds.has(p.id));
-              const merged = [...localUnsynced, ...data];
+        if (Array.isArray(data) && isMounted) {
+          serverTripsRef.current = data as TripPost[];
+          if (data.length > 0) {
+            setTrips((prev) => {
+              if (!hasFirestoreSnapshot) {
+                const existingIds = new Set(data.map((d: TripPost) => d.id));
+                const localUnsynced = prev.filter((p) => !existingIds.has(p.id));
+                const merged = [...localUnsynced, ...data];
+                return areTripListsEquivalent(prev, merged) ? prev : merged;
+              }
+              const merged = mergeTripLists({
+                existingTrips: prev,
+                serverTrips: data as TripPost[],
+                firestoreTrips: prev,
+                ownerOnlyFirestore: false,
+              });
               return areTripListsEquivalent(prev, merged) ? prev : merged;
-            }
-            // If Firestore is active, overlay only matching IDs whose server updatedAt is strictly newer
-            const serverById = new Map<string, TripPost>();
-            for (const item of data as TripPost[]) {
-              serverById.set(item.id, item);
-            }
-            const overlaid = prev.map((localItem) => {
-              const srv = serverById.get(localItem.id);
-              if (!srv?.updatedAt) return localItem;
-              const localTime = localItem.updatedAt ? new Date(localItem.updatedAt).getTime() : 0;
-              const srvTime = new Date(srv.updatedAt).getTime();
-              return srvTime > localTime ? srv : localItem;
             });
-            return areTripListsEquivalent(prev, overlaid) ? prev : overlaid;
-          });
+          }
         }
       } catch {
         // Ignore abort / offline
@@ -526,44 +541,94 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    let unsubscribeFirestore: (() => void) | null = null;
-    try {
-      unsubscribeFirestore = onSnapshot(
-        collection(db, 'trips'),
-        (snapshot) => {
-          if (!isMounted) return;
-          hasFirestoreSnapshot = true;
-          if (fallbackInterval) {
-            clearInterval(fallbackInterval);
-            fallbackInterval = null;
-          }
-          if (!snapshot.empty) {
-            const firestoreTrips: TripPost[] = [];
-            snapshot.forEach((docSnap) => {
-              const data = docSnap.data() as TripPost;
-              firestoreTrips.push({ ...data, id: docSnap.id });
-            });
-            firestoreTrips.sort((a, b) => new Date(b.createdAt || '').getTime() - new Date(a.createdAt || '').getTime());
-            setTrips((prev) => (areTripListsEquivalent(prev, firestoreTrips) ? prev : firestoreTrips));
-          }
-          setIsLoadingTrips(false);
-        },
-        (error) => {
-          if (!isTransientFirestoreError(error)) {
-            console.warn('[Firestore] Sync warning (using server API fallback):', error.message);
-          }
-          if (isMounted) {
-            setIsLoadingTrips(false);
-            fetchServerTrips();
-          }
+    const startTripsListeners = async () => {
+      try {
+        if (typeof (auth as any).authStateReady === 'function') {
+          await Promise.race([
+            (auth as any).authStateReady(),
+            new Promise((resolve) => setTimeout(resolve, 1200)),
+          ]);
         }
-      );
-    } catch (e) {
-      if (!isTransientFirestoreError(e)) {
-        console.warn('[Firestore] Initialization error:', e);
+      } catch {}
+      if (!isMounted) return;
+
+      const subscribeOwnerTripsFallback = () => {
+        const activeUid = auth.currentUser?.uid || firebaseAuthUid;
+        if (!activeUid || unsubscribeOwnerTrips || !isMounted) return;
+        try {
+          unsubscribeOwnerTrips = onSnapshot(
+            query(collection(db, 'trips'), where('userId', '==', activeUid)),
+            (ownerSnapshot) => {
+              if (!isMounted || ownerSnapshot.empty) return;
+              const ownerTrips: TripPost[] = [];
+              ownerSnapshot.forEach((docSnap) => {
+                ownerTrips.push({ ...(docSnap.data() as TripPost), id: docSnap.id });
+              });
+              setTrips((prev) => {
+                const merged = mergeTripLists({
+                  existingTrips: prev,
+                  serverTrips: serverTripsRef.current,
+                  firestoreTrips: ownerTrips,
+                  ownerOnlyFirestore: true,
+                });
+                return areTripListsEquivalent(prev, merged) ? prev : merged;
+              });
+              setIsLoadingTrips(false);
+            },
+            () => {}
+          );
+        } catch {}
+      };
+
+      try {
+        unsubscribeFirestore = onSnapshot(
+          collection(db, 'trips'),
+          (snapshot) => {
+            if (!isMounted) return;
+            hasFirestoreSnapshot = true;
+            if (fallbackInterval) {
+              clearInterval(fallbackInterval);
+              fallbackInterval = null;
+            }
+            if (!snapshot.empty) {
+              const firestoreTrips: TripPost[] = [];
+              snapshot.forEach((docSnap) => {
+                const data = docSnap.data() as TripPost;
+                firestoreTrips.push({ ...data, id: docSnap.id });
+              });
+              setTrips((prev) => {
+                const merged = mergeTripLists({
+                  existingTrips: prev,
+                  serverTrips: serverTripsRef.current,
+                  firestoreTrips,
+                  ownerOnlyFirestore: false,
+                });
+                return areTripListsEquivalent(prev, merged) ? prev : merged;
+              });
+            }
+            setIsLoadingTrips(false);
+          },
+          (error) => {
+            if (!isTransientFirestoreError(error)) {
+              console.warn('[Firestore] Sync warning (using server API fallback):', error.message);
+            }
+            if (isMounted) {
+              setIsLoadingTrips(false);
+              fetchServerTrips();
+              subscribeOwnerTripsFallback();
+            }
+          }
+        );
+      } catch (e) {
+        if (!isTransientFirestoreError(e)) {
+          console.warn('[Firestore] Initialization error:', e);
+        }
+        setIsLoadingTrips(false);
+        subscribeOwnerTripsFallback();
       }
-      setIsLoadingTrips(false);
-    }
+    };
+
+    startTripsListeners();
 
     const initialFallbackTimer = setTimeout(() => {
       fetchServerTrips();
@@ -578,8 +643,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearTimeout(initialFallbackTimer);
       if (fallbackInterval) clearInterval(fallbackInterval);
       if (unsubscribeFirestore) unsubscribeFirestore();
+      if (unsubscribeOwnerTrips) unsubscribeOwnerTrips();
     };
-  }, []);
+  }, [firebaseAuthUid]);
 
   useEffect(() => {
     if (!selectedTripId) return;
@@ -810,6 +876,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     tripsRef.current = [newTrip, ...tripsRef.current.filter((t) => t.id !== newTrip.id)];
+    serverTripsRef.current = [newTrip, ...serverTripsRef.current.filter((t) => t.id !== newTrip.id)];
     setTrips((prev) => {
       const prevDup = findDuplicateActiveTrip(prev, newTrip);
       if (prevDup) return prev;
@@ -846,6 +913,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (saved?.id && saved.id !== newTrip.id) {
           // Server found an existing duplicate trip and kept only one; remove our optimistic duplicate
           tripsRef.current = tripsRef.current.filter((t) => t.id !== newTrip.id);
+          const serverWithoutOpt = serverTripsRef.current.filter((t) => t.id !== newTrip.id);
+          serverTripsRef.current = serverWithoutOpt.some((t) => t.id === saved.id)
+            ? serverWithoutOpt
+            : [saved, ...serverWithoutOpt];
           setTrips((prev) => {
             const withoutOptimistic = prev.filter((t) => t.id !== newTrip.id);
             const hasSaved = withoutOptimistic.some((t) => t.id === saved.id);
@@ -886,6 +957,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       },
     };
 
+    serverTripsRef.current = serverTripsRef.current.map((t) => (t.id === id ? updatedTrip : t));
     setTrips((prev) => prev.map((t) => (t.id === id ? updatedTrip : t)));
 
     if (auth.currentUser) {
@@ -941,6 +1013,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
 
+    serverTripsRef.current = serverTripsRef.current.map((t) => updatedById.get(t.id) || t);
     setTrips((prev) => prev.map((t) => updatedById.get(t.id) || t));
 
     if (auth.currentUser) {
@@ -957,6 +1030,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: 'Delete Listing',
       message: `Are you sure you want to delete the trip from ${label}? This action cannot be undone.`,
       onConfirm: () => {
+        serverTripsRef.current = serverTripsRef.current.filter((t) => t.id !== id);
+        tripsRef.current = tripsRef.current.filter((t) => t.id !== id);
         setTrips((prev) => prev.filter((t) => t.id !== id));
         if (selectedTripId === id) {
           closeTripDetail();
@@ -991,6 +1066,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!userId) return;
       const next = tripsRef.current.filter((t) => t.userId !== userId);
       tripsRef.current = next;
+      serverTripsRef.current = serverTripsRef.current.filter((t) => t.userId !== userId);
       setTrips(next);
       if (selectedTripId && !next.some((t) => t.id === selectedTripId)) {
         closeTripDetail();
@@ -1007,12 +1083,16 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: 'Update Listing Status',
       message: `Are you sure you want to ${actionLabel}?`,
       onConfirm: () => {
-        let nextStatus: 'active' | 'fully_booked' = 'fully_booked';
+        let nextStatus: 'active' | 'fully_booked' = currentStatus === 'active' ? 'fully_booked' : 'active';
+        const nowIso = new Date().toISOString();
+        serverTripsRef.current = serverTripsRef.current.map((t) =>
+          t.id === id ? { ...t, status: nextStatus, updatedAt: nowIso } : t
+        );
         setTrips((prev) =>
           prev.map((t) => {
             if (t.id === id) {
               nextStatus = t.status === 'active' ? 'fully_booked' : 'active';
-              return { ...t, status: nextStatus, updatedAt: new Date().toISOString() };
+              return { ...t, status: nextStatus, updatedAt: nowIso };
             }
             return t;
           })

@@ -881,5 +881,45 @@ export function deduplicateActiveTrips(
   return result;
 }
 
+export function mergeTripLists(params: {
+  existingTrips?: readonly TripPost[];
+  firestoreTrips?: readonly TripPost[];
+  serverTrips?: readonly TripPost[];
+  ownerOnlyFirestore?: boolean;
+}): TripPost[] {
+  const existing = Array.isArray(params.existingTrips) ? params.existingTrips : [];
+  const firestore = Array.isArray(params.firestoreTrips) ? params.firestoreTrips : [];
+  const server = Array.isArray(params.serverTrips) ? params.serverTrips : [];
+
+  const byId = new Map<string, TripPost>();
+  const pickPreferred = (current: TripPost | undefined, incoming: TripPost): TripPost => {
+    if (!current) return incoming;
+    return getTripTimestamp(incoming) >= getTripTimestamp(current) ? incoming : current;
+  };
+
+  if (params.ownerOnlyFirestore) {
+    for (const trip of existing) {
+      if (trip?.id) byId.set(trip.id, trip);
+    }
+    for (const trip of server) {
+      if (trip?.id) byId.set(trip.id, pickPreferred(byId.get(trip.id), trip));
+    }
+    for (const trip of firestore) {
+      if (trip?.id) byId.set(trip.id, pickPreferred(byId.get(trip.id), trip));
+    }
+  } else {
+    for (const trip of server) {
+      if (trip?.id) byId.set(trip.id, trip);
+    }
+    for (const trip of firestore) {
+      if (trip?.id) byId.set(trip.id, pickPreferred(byId.get(trip.id), trip));
+    }
+  }
+
+  return Array.from(byId.values()).sort(
+    (a, b) => new Date(b.createdAt || '').getTime() - new Date(a.createdAt || '').getTime()
+  );
+}
+
 
 

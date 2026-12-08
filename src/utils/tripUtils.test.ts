@@ -18,6 +18,7 @@ import {
   findDuplicateActiveTrip,
   deduplicateActiveTrips,
   matchesExactTripDate,
+  mergeTripLists,
 } from './tripUtils';
 import { safeJsonLdStringify, escapeXml } from './seoUtils';
 import type { TripPost } from '../types/trip';
@@ -606,6 +607,55 @@ test('matchesExactTripDate and filterAndSortTrips match exact trip dates accurat
     { hideExpired: true, hideFullyBooked: true, referenceDate: refDate }
   );
   assert.deepEqual(noMatchResults, []);
+});
+
+test('mergeTripLists combines Firestore and server trips without dropping server-only or owner-scoped trips', () => {
+  const makeTrip = (id: string, userId: string, createdAt: string, updatedAt?: string): TripPost => ({
+    id,
+    userId,
+    traveler: { name: 'Traveler', avatarUrl: '', bio: '', isVerified: false, rating: 5, reviewCount: 0, memberSince: '2026', tripsCompleted: 0, languages: ['English'] },
+    departureCity: 'Bangkok',
+    departureCountry: 'Thailand',
+    arrivalCity: 'Yangon',
+    arrivalCountry: 'Myanmar',
+    departureDate: '2026-12-20',
+    arrivalDate: '2026-12-20',
+    lastDropOffDate: '2026-12-19',
+    checkOutDate: '2026-12-21',
+    dropOffLocationNote: 'Siam',
+    pickUpLocationNote: 'Downtown',
+    weightAvailableKg: 10,
+    weightCapacityKg: 20,
+    serviceFeeType: 'free',
+    announcement: 'Details',
+    acceptedItems: [],
+    prohibitedItems: [],
+    contacts: { whatsapp: '', viber: '', telegram: '', preferred: 'whatsapp' },
+    createdAt,
+    ...(updatedAt ? { updatedAt } : {}),
+    status: 'active',
+  });
+
+  const srvOnly = makeTrip('srv-1', 'u1', '2026-12-01T00:00:00.000Z');
+  const sharedSrv = makeTrip('shared-1', 'u2', '2026-12-02T00:00:00.000Z', '2026-12-02T01:00:00.000Z');
+  const sharedFsNewer = makeTrip('shared-1', 'u2', '2026-12-02T00:00:00.000Z', '2026-12-02T05:00:00.000Z');
+  const fsOnly = makeTrip('fs-1', 'u3', '2026-12-03T00:00:00.000Z');
+
+  const mergedFull = mergeTripLists({
+    serverTrips: [srvOnly, sharedSrv],
+    firestoreTrips: [sharedFsNewer, fsOnly],
+    ownerOnlyFirestore: false,
+  });
+  assert.deepEqual(mergedFull.map((t) => t.id), ['fs-1', 'shared-1', 'srv-1']);
+  assert.equal(mergedFull.find((t) => t.id === 'shared-1')?.updatedAt, '2026-12-02T05:00:00.000Z');
+
+  const mergedOwner = mergeTripLists({
+    existingTrips: [srvOnly],
+    serverTrips: [sharedSrv],
+    firestoreTrips: [fsOnly],
+    ownerOnlyFirestore: true,
+  });
+  assert.deepEqual(mergedOwner.map((t) => t.id), ['fs-1', 'shared-1', 'srv-1']);
 });
 
 
