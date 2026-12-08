@@ -3,7 +3,24 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
+    // =========================================================
+    // Global Safety Net (Default-Deny)
+    // =========================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // Helper Functions
+    // =========================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -16,6 +33,7 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Strictly enforce verified email claim for the exclusive platform administrator
     function isPrimaryAdminEmail() {
       return isAuthenticated()
         && request.auth.token.email_verified == true
@@ -46,15 +64,35 @@ service cloud.firestore {
       return role in ['user', 'admin'];
     }
 
+    function isValidAuthProvider(provider) {
+      return provider in ['google', 'password', 'demo', 'admin_token', 'cargo_token'];
+    }
+
+    function isValidSubscriptionTier(tier) {
+      return tier in ['free', 'cargo_partner'];
+    }
+
+    // =========================================================
+    // Validation Blueprints
+    // =========================================================
     function isValidUserFields(data) {
       return (!('id' in data) || isNonEmptyString(data.id, 128))
         && (!('name' in data) || isOptionalString(data.name, 80))
         && (!('bio' in data) || isOptionalString(data.bio, 400))
         && (!('email' in data) || isOptionalString(data.email, 160))
-        && (!('avatarUrl' in data) || isOptionalString(data.avatarUrl, 512))
+        && (!('avatarUrl' in data) || isOptionalString(data.avatarUrl, 2048))
         && (!('role' in data) || isValidRole(data.role))
         && (!('isVerified' in data) || data.isVerified is bool)
-        && (!('languages' in data) || (data.languages is list && data.languages.size() <= 12));
+        && (!('isGoogleVerified' in data) || data.isGoogleVerified is bool)
+        && (!('authProvider' in data) || isValidAuthProvider(data.authProvider))
+        && (!('contacts' in data) || data.contacts is map)
+        && (!('tripsCount' in data) || (data.tripsCount is number && data.tripsCount >= 0))
+        && (!('tripsCompleted' in data) || (data.tripsCompleted is number && data.tripsCompleted >= 0))
+        && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('languages' in data) || (data.languages is list && data.languages.size() <= 12 && (data.languages.size() == 0 || data.languages[0] is string)))
+        && (!('createdAt' in data) || isOptionalString(data.createdAt, 64))
+        && (!('updatedAt' in data) || isOptionalString(data.updatedAt, 64))
+        && (!('memberSince' in data) || isOptionalString(data.memberSince, 64));
     }
 
     function isValidTripDoc(data) {
@@ -73,12 +111,45 @@ service cloud.firestore {
           'status',
           'traveler'
         ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'departureCity',
+          'departureCountry',
+          'departureAirportCode',
+          'arrivalCity',
+          'arrivalCountry',
+          'arrivalAirportCode',
+          'departureDate',
+          'arrivalDate',
+          'lastDropOffDate',
+          'checkOutDate',
+          'weightCapacityKg',
+          'weightAvailableKg',
+          'serviceFeeType',
+          'feeDescription',
+          'announcement',
+          'flightNumber',
+          'dropOffLocationNote',
+          'pickUpLocationNote',
+          'acceptedItems',
+          'prohibitedItems',
+          'contacts',
+          'traveler',
+          'createdAt',
+          'updatedAt',
+          'status'
+        ])
         && isNonEmptyString(data.id, 128)
         && isNonEmptyString(data.userId, 128)
         && isNonEmptyString(data.departureCity, 100)
         && isNonEmptyString(data.departureCountry, 100)
+        && (!('departureAirportCode' in data) || isOptionalString(data.departureAirportCode, 16))
         && isNonEmptyString(data.arrivalCity, 100)
         && isNonEmptyString(data.arrivalCountry, 100)
+        && (!('arrivalAirportCode' in data) || isOptionalString(data.arrivalAirportCode, 16))
+        && (!('departureDate' in data) || isOptionalString(data.departureDate, 40))
+        && (!('arrivalDate' in data) || isOptionalString(data.arrivalDate, 40))
         && isNonEmptyString(data.lastDropOffDate, 40)
         && isNonEmptyString(data.checkOutDate, 40)
         && data.weightCapacityKg is number
@@ -94,152 +165,304 @@ service cloud.firestore {
         && (!('dropOffLocationNote' in data) || isOptionalString(data.dropOffLocationNote, 500))
         && (!('pickUpLocationNote' in data) || isOptionalString(data.pickUpLocationNote, 500))
         && (!('feeDescription' in data) || isOptionalString(data.feeDescription, 200))
-        && (!('acceptedItems' in data) || (data.acceptedItems is list && data.acceptedItems.size() <= 25))
-        && (!('prohibitedItems' in data) || (data.prohibitedItems is list && data.prohibitedItems.size() <= 25))
+        && (!('acceptedItems' in data) || (data.acceptedItems is list && data.acceptedItems.size() <= 25 && (data.acceptedItems.size() == 0 || data.acceptedItems[0] is string)))
+        && (!('prohibitedItems' in data) || (data.prohibitedItems is list && data.prohibitedItems.size() <= 25 && (data.prohibitedItems.size() == 0 || data.prohibitedItems[0] is string)))
+        && (!('contacts' in data) || data.contacts is map)
+        && (!('createdAt' in data) || isOptionalString(data.createdAt, 64))
+        && (!('updatedAt' in data) || isOptionalString(data.updatedAt, 64))
         && data.traveler is map
         && isNonEmptyString(data.traveler.name, 80);
     }
 
-    // Legacy admin grants collection disabled: exclusively luukyone.app@gmail.com is admin
+    function isValidPartnerDoc(data) {
+      return data.keys().hasAll(['id', 'name'])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'shortName',
+          'categoryLabel',
+          'tagline',
+          'feedText',
+          'description',
+          'logoUrl',
+          'fallbackLogoUrl',
+          'websiteUrl',
+          'establishedYear',
+          'isActive',
+          'isDeleted',
+          'subscriptionTier',
+          'accountUsername',
+          'hasAccount',
+          'ownerUid',
+          'loginHash',
+          'authRevision',
+          'createdAt',
+          'updatedAt',
+          'servicesOffered',
+          'serviceRegions',
+          'freightModes',
+          'addresses',
+          'businessHours',
+          'announcements',
+          'contacts',
+          'volumetricRule',
+          'warehouseLabelingSteps',
+          'acceptedCargo',
+          'restrictedCargo'
+        ])
+        && isNonEmptyString(data.id, 80)
+        && isNonEmptyString(data.name, 120)
+        && (!('shortName' in data) || isOptionalString(data.shortName, 80))
+        && (!('categoryLabel' in data) || isOptionalString(data.categoryLabel, 60))
+        && (!('tagline' in data) || isOptionalString(data.tagline, 160))
+        && (!('feedText' in data) || isOptionalString(data.feedText, 120))
+        && (!('description' in data) || isOptionalString(data.description, 2000))
+        && (!('logoUrl' in data) || isOptionalString(data.logoUrl, 2048))
+        && (!('fallbackLogoUrl' in data) || isOptionalString(data.fallbackLogoUrl, 2048))
+        && (!('websiteUrl' in data) || isOptionalString(data.websiteUrl, 300))
+        && (!('establishedYear' in data) || isOptionalString(data.establishedYear, 16))
+        && (!('isActive' in data) || data.isActive is bool)
+        && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('subscriptionTier' in data) || isValidSubscriptionTier(data.subscriptionTier))
+        && (!('accountUsername' in data) || isOptionalString(data.accountUsername, 80))
+        && (!('hasAccount' in data) || data.hasAccount is bool)
+        && (!('ownerUid' in data) || isOptionalString(data.ownerUid, 128))
+        && (!('loginHash' in data) || isOptionalString(data.loginHash, 128))
+        && (!('authRevision' in data) || (data.authRevision is number && data.authRevision >= 0))
+        && (!('createdAt' in data) || isOptionalString(data.createdAt, 64))
+        && (!('updatedAt' in data) || isOptionalString(data.updatedAt, 64))
+        && (!('servicesOffered' in data) || (data.servicesOffered is list && data.servicesOffered.size() <= 25 && (data.servicesOffered.size() == 0 || data.servicesOffered[0] is string)))
+        && (!('serviceRegions' in data) || (data.serviceRegions is list && data.serviceRegions.size() <= 50))
+        && (!('freightModes' in data) || (data.freightModes is list && data.freightModes.size() <= 25))
+        && (!('addresses' in data) || (data.addresses is list && data.addresses.size() <= 20))
+        && (!('businessHours' in data) || data.businessHours is map)
+        && (!('announcements' in data) || (data.announcements is list && data.announcements.size() <= 20))
+        && (!('contacts' in data) || data.contacts is map)
+        && (!('volumetricRule' in data) || isOptionalString(data.volumetricRule, 500))
+        && (!('warehouseLabelingSteps' in data) || (data.warehouseLabelingSteps is list && data.warehouseLabelingSteps.size() <= 15 && (data.warehouseLabelingSteps.size() == 0 || data.warehouseLabelingSteps[0] is string)))
+        && (!('acceptedCargo' in data) || (data.acceptedCargo is list && data.acceptedCargo.size() <= 30 && (data.acceptedCargo.size() == 0 || data.acceptedCargo[0] is string)))
+        && (!('restrictedCargo' in data) || (data.restrictedCargo is list && data.restrictedCargo.size() <= 30 && (data.restrictedCargo.size() == 0 || data.restrictedCargo[0] is string)));
+    }
+
+    function isValidCargoAccountDoc(data) {
+      return data.keys().hasAll(['uid', 'partnerId', 'role'])
+        && data.keys().hasOnly([
+          'uid',
+          'partnerId',
+          'role',
+          'identifier',
+          'email',
+          'username',
+          'loginHash',
+          'authEmail',
+          'authRevision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isNonEmptyString(data.uid, 128)
+        && isNonEmptyString(data.partnerId, 80)
+        && isValidId(data.partnerId)
+        && data.role == 'cargo'
+        && (!('identifier' in data) || isOptionalString(data.identifier, 160))
+        && (!('email' in data) || isOptionalString(data.email, 160))
+        && (!('username' in data) || isOptionalString(data.username, 80))
+        && (!('loginHash' in data) || isOptionalString(data.loginHash, 128))
+        && (!('authEmail' in data) || isOptionalString(data.authEmail, 160))
+        && (!('authRevision' in data) || (data.authRevision is number && data.authRevision >= 0))
+        && (!('createdAt' in data) || isOptionalString(data.createdAt, 64))
+        && (!('updatedAt' in data) || isOptionalString(data.updatedAt, 64));
+    }
+
+    // =========================================================
+    // Legacy Admin Grants Collection (Disabled: exclusive email claim only)
+    // =========================================================
     match /admins/{adminId} {
       allow read, write: if false;
     }
 
-    // Private User Profiles: owner-scoped or admin-managed, with strict anti-role-escalation
+    // =========================================================
+    // Private User Profiles (/users/{userId})
+    // Readable/writable only by profile owner or verified admin.
+    // =========================================================
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isPrimaryAdminEmail() || (isAuthenticated() && resource.data.id == request.auth.uid);
+      allow list: if isAdmin() || (isAuthenticated() && existing().id == request.auth.uid);
+
       allow create: if isValidId(userId)
-        && isOwner(userId)
-        && isValidUserFields(request.resource.data)
-        && (!('id' in request.resource.data) || request.resource.data.id == userId)
-        && (!('isVerified' in request.resource.data) || request.resource.data.isVerified == false || isAdmin())
-        && (!('role' in request.resource.data) || request.resource.data.role == 'user' || isAdmin());
+        && (isOwner(userId) || isAdmin())
+        && incoming().keys().hasOnly([
+          'id',
+          'name',
+          'bio',
+          'email',
+          'avatarUrl',
+          'role',
+          'isVerified',
+          'isGoogleVerified',
+          'authProvider',
+          'contacts',
+          'tripsCount',
+          'tripsCompleted',
+          'rating',
+          'languages',
+          'createdAt',
+          'updatedAt',
+          'memberSince'
+        ])
+        && isValidUserFields(incoming())
+        && (!('id' in incoming()) || incoming().id == userId)
+        && (!('isVerified' in incoming()) || incoming().isVerified == false || isAdmin())
+        && (!('role' in incoming()) || incoming().role == 'user' || isAdmin());
+
       allow update: if isValidId(userId)
-        && isValidUserFields(request.resource.data)
-        && (!('id' in request.resource.data) || request.resource.data.id == userId)
+        && isValidUserFields(incoming())
+        && (!('id' in incoming()) || incoming().id == userId)
         && (
           isAdmin()
           || (
             isOwner(userId)
-            && (!('isVerified' in request.resource.data) || !('isVerified' in resource.data) || request.resource.data.isVerified == resource.data.isVerified)
-            && (!('role' in request.resource.data)
-                || (('role' in resource.data) && request.resource.data.role == resource.data.role)
-                || (!('role' in resource.data) && request.resource.data.role == 'user'))
-            && (!('email' in request.resource.data) || !('email' in resource.data) || request.resource.data.email == resource.data.email)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'bio',
+              'avatarUrl',
+              'contacts',
+              'languages',
+              'isGoogleVerified',
+              'authProvider',
+              'createdAt',
+              'updatedAt',
+              'memberSince',
+              'tripsCount',
+              'role'
+            ])
+            && (!('isVerified' in incoming()) || (('isVerified' in existing()) && incoming().isVerified == existing().isVerified) || (!('isVerified' in existing()) && incoming().isVerified == false))
+            && (!('role' in incoming()) || incoming().role == 'user' || (('role' in existing()) && incoming().role == existing().role))
+            && (!('email' in incoming()) || !('email' in existing()) || incoming().email == existing().email)
           )
         );
+
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // Public Trip Listings: publicly readable, editable & deletable by owner or admin
+    // =========================================================
+    // Public Trip Listings (/trips/{tripId})
+    // Publicly readable by all visitors; writable by owner or admin.
+    // =========================================================
     match /trips/{tripId} {
       allow read: if true;
+
       allow create: if isAuthenticated()
         && isValidId(tripId)
-        && isValidTripDoc(request.resource.data)
-        && request.resource.data.id == tripId
-        && (request.resource.data.userId == request.auth.uid || isAdmin())
-        && (!('isVerified' in request.resource.data.traveler) || request.resource.data.traveler.isVerified == false || isAdmin());
+        && isValidTripDoc(incoming())
+        && incoming().id == tripId
+        && (incoming().userId == request.auth.uid || isAdmin())
+        && (!('isVerified' in incoming().traveler) || incoming().traveler.isVerified == false || isAdmin());
+
       allow update: if isAuthenticated()
         && isValidId(tripId)
-        && isValidTripDoc(request.resource.data)
-        && request.resource.data.id == resource.data.id
-        && request.resource.data.userId == resource.data.userId
+        && isValidTripDoc(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
         && (
           isAdmin()
           || (
-            resource.data.userId == request.auth.uid
-            && (!('isVerified' in request.resource.data.traveler) || !('isVerified' in resource.data.traveler) || request.resource.data.traveler.isVerified == resource.data.traveler.isVerified)
+            existing().userId == request.auth.uid
+            && (!('isVerified' in incoming().traveler) || !('isVerified' in existing().traveler) || incoming().traveler.isVerified == existing().traveler.isVerified)
           )
         );
+
       allow delete: if isAuthenticated()
         && isValidId(tripId)
-        && (resource.data.userId == request.auth.uid || isAdmin());
+        && (existing().userId == request.auth.uid || isAdmin());
     }
 
-    // Public Cargo Partner Profiles: publicly readable, managed by admin OR self-owned Cargo Service vendor
+    // =========================================================
+    // Public Cargo Partner Profiles (/partners/{partnerId})
+    // Publicly readable; self-registrable by Cargo vendors at free tier;
+    // Admin can manage all tiers, credentials metadata, and Freight Modes.
+    // =========================================================
     match /partners/{partnerId} {
       allow read: if true;
+
       allow create: if isValidId(partnerId)
-        && request.resource.data.id == partnerId
-        && isNonEmptyString(request.resource.data.name, 120)
-        && isNonEmptyString(request.resource.data.description, 2000)
+        && isValidPartnerDoc(incoming())
+        && incoming().id == partnerId
+        && isNonEmptyString(incoming().description, 2000)
         && (
           isAdmin()
           || (
             isAuthenticated()
             && !exists(/databases/$(database)/documents/partners/$(partnerId))
-            && request.resource.data.ownerUid == request.auth.uid
-            && request.resource.data.subscriptionTier == 'free'
-            && request.resource.data.isDeleted == false
-            && request.resource.data.isActive == true
-            && (!('freightModes' in request.resource.data) || (request.resource.data.freightModes is list && request.resource.data.freightModes.size() == 0))
+            && ('ownerUid' in incoming())
+            && incoming().ownerUid == request.auth.uid
+            && (!('subscriptionTier' in incoming()) || incoming().subscriptionTier == 'free')
+            && (!('isDeleted' in incoming()) || incoming().isDeleted == false)
+            && (!('isActive' in incoming()) || incoming().isActive == true)
+            && (!('freightModes' in incoming()) || (incoming().freightModes is list && incoming().freightModes.size() == 0))
           )
         );
+
       allow update: if isValidId(partnerId)
-        && request.resource.data.id == resource.data.id
-        && isNonEmptyString(request.resource.data.name, 120)
-        && isNonEmptyString(request.resource.data.description, 2000)
+        && isValidPartnerDoc(incoming())
+        && incoming().id == existing().id
         && (
           isAdmin()
           || (
             isAuthenticated()
-            && resource.data.ownerUid == request.auth.uid
-            && request.resource.data.ownerUid == resource.data.ownerUid
-            && (!('subscriptionTier' in request.resource.data) || request.resource.data.subscriptionTier == resource.data.subscriptionTier)
-            && (!('isActive' in request.resource.data) || request.resource.data.isActive == resource.data.isActive)
-            && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted == resource.data.isDeleted)
-            && (!('loginHash' in request.resource.data) || request.resource.data.loginHash == resource.data.loginHash)
-            && (!('authRevision' in request.resource.data) || request.resource.data.authRevision == resource.data.authRevision)
+            && ('ownerUid' in existing())
+            && existing().ownerUid == request.auth.uid
+            && ('ownerUid' in incoming())
+            && incoming().ownerUid == existing().ownerUid
+            && (!('subscriptionTier' in incoming()) || (('subscriptionTier' in existing()) && incoming().subscriptionTier == existing().subscriptionTier))
+            && (!('isActive' in incoming()) || (('isActive' in existing()) && incoming().isActive == existing().isActive) || (!('isActive' in existing()) && incoming().isActive == true))
+            && (!('isDeleted' in incoming()) || (('isDeleted' in existing()) && incoming().isDeleted == existing().isDeleted) || (!('isDeleted' in existing()) && incoming().isDeleted == false))
+            && (!('loginHash' in incoming()) || (('loginHash' in existing()) && incoming().loginHash == existing().loginHash))
+            && (!('authRevision' in incoming()) || (('authRevision' in existing()) && incoming().authRevision == existing().authRevision))
             && (
-              resource.data.subscriptionTier == 'cargo_partner'
-              || (!('freightModes' in request.resource.data) && !('freightModes' in resource.data))
-              || (
-                ('freightModes' in request.resource.data)
-                && ('freightModes' in resource.data)
-                && request.resource.data.freightModes == resource.data.freightModes
-              )
+              (('subscriptionTier' in existing()) && existing().subscriptionTier == 'cargo_partner')
+              || (!('freightModes' in incoming()) && !('freightModes' in existing()))
+              || (!('freightModes' in existing()) && incoming().freightModes is list && incoming().freightModes.size() == 0)
+              || (('freightModes' in incoming()) && ('freightModes' in existing()) && incoming().freightModes == existing().freightModes)
             )
           )
         );
+
       allow delete: if isAdmin() && isValidId(partnerId);
     }
 
-    // Cargo Service Vendor Account Mappings: owner-scoped or admin-managed
+    // =========================================================
+    // Cargo Service Vendor Account Mappings (/cargo_accounts/{uid})
+    // Private vendor auth routing; readable & writable by owner or admin.
+    // =========================================================
     match /cargo_accounts/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin();
+      allow list: if isAdmin() || (isAuthenticated() && existing().uid == request.auth.uid);
+
       allow create: if isValidId(uid)
-        && isNonEmptyString(request.resource.data.partnerId, 80)
-        && isValidId(request.resource.data.partnerId)
-        && request.resource.data.uid == uid
-        && request.resource.data.role == 'cargo'
+        && isValidCargoAccountDoc(incoming())
+        && incoming().uid == uid
         && (
           isAdmin()
           || (
             isOwner(uid)
             && !exists(/databases/$(database)/documents/cargo_accounts/$(uid))
-            && exists(/databases/$(database)/documents/partners/$(request.resource.data.partnerId))
-            && get(/databases/$(database)/documents/partners/$(request.resource.data.partnerId)).data.ownerUid == request.auth.uid
+            && exists(/databases/$(database)/documents/partners/$(incoming().partnerId))
+            && get(/databases/$(database)/documents/partners/$(incoming().partnerId)).data.ownerUid == request.auth.uid
           )
         );
+
       allow update: if isValidId(uid)
-        && request.resource.data.uid == uid
-        && request.resource.data.role == 'cargo'
+        && isValidCargoAccountDoc(incoming())
+        && incoming().uid == uid
         && (
           isAdmin()
           || (
             isOwner(uid)
-            && request.resource.data.partnerId == resource.data.partnerId
+            && incoming().partnerId == existing().partnerId
           )
         );
-      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
-    }
 
-    // Default deny everything else
-    match /{document=**} {
-      allow read, write: if false;
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
     }
   }
 }
