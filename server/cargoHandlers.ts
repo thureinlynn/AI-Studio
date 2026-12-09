@@ -507,10 +507,14 @@ export async function handlePatchCargoMe(req: any, res: any, body: any) {
 
     if (!isFirestoreRestSyncDisabled() && isFirebaseJwtToken(bearerToken)) {
       const fsRes = await writePartnerToFirestoreRest(partner, bearerToken);
-      if (!fsRes.ok && fsRes.status === 403 && !hasDurableServerStorage()) {
-        return res.status(403).json({
-          error: fsRes.error || 'Permission denied updating Cargo Service in Firestore.',
-        });
+      if (!fsRes.ok) {
+        if (!hasDurableServerStorage()) {
+          const status = fsRes.status === 403 || fsRes.status === 400 ? fsRes.status : 502;
+          return res.status(status).json({
+            error: fsRes.error || 'Failed to update Cargo Service in Firestore.',
+          });
+        }
+        console.warn('[Firestore] Cargo self-update sync warning:', fsRes.status, fsRes.error);
       }
     }
 
@@ -692,7 +696,16 @@ export async function handleCreatePartner(req: any, res: any, body: any) {
     if (!isFirestoreRestSyncDisabled()) {
       const writeToken = isFirebaseJwtToken(adminBearer) ? adminBearer : vendorIdToken;
       if (writeToken) {
-        await writePartnerToFirestoreRest(partner, writeToken);
+        const fsRes = await writePartnerToFirestoreRest(partner, writeToken);
+        if (!fsRes.ok) {
+          if (!hasDurableServerStorage()) {
+            const status = fsRes.status === 403 || fsRes.status === 400 ? fsRes.status : 502;
+            return res.status(status).json({
+              error: fsRes.error || 'Failed to create Cargo Service in Firestore.',
+            });
+          }
+          console.warn('[Firestore] Create partner sync warning:', fsRes.status, fsRes.error);
+        }
       }
       if (partner.ownerUid && normIdentifier && (isFirebaseJwtToken(adminBearer) || vendorIdToken)) {
         await writeCargoAccountToFirestoreRest(
@@ -803,7 +816,16 @@ export async function handleUpdatePartner(req: any, res: any, body: any, rawIdPa
         return res.status(ownerRes.statusCode || 400).json({ error: ownerRes.error || 'Invalid cargo service payload' });
       }
       if (!isFirestoreRestSyncDisabled() && isFirebaseJwtToken(rawHeader)) {
-        await writePartnerToFirestoreRest(ownerRes.partner, rawHeader);
+        const fsRes = await writePartnerToFirestoreRest(ownerRes.partner, rawHeader);
+        if (!fsRes.ok) {
+          if (!hasDurableServerStorage()) {
+            const status = fsRes.status === 403 || fsRes.status === 400 ? fsRes.status : 502;
+            return res.status(status).json({
+              error: fsRes.error || 'Failed to save Cargo Service in Firestore.',
+            });
+          }
+          console.warn('[Firestore] Owner partner update sync warning:', fsRes.status, fsRes.error);
+        }
       }
       const saved = (await updatePartnerById(id, ownerRes.partner)) || ownerRes.partner;
       const cred = await findCargoCredentialByPartnerId(id);
@@ -822,7 +844,16 @@ export async function handleUpdatePartner(req: any, res: any, body: any, rawIdPa
     }
 
     if (!isFirestoreRestSyncDisabled() && isFirebaseJwtToken(rawHeader)) {
-      await writePartnerToFirestoreRest(partner, rawHeader);
+      const fsRes = await writePartnerToFirestoreRest(partner, rawHeader);
+      if (!fsRes.ok) {
+        if (!hasDurableServerStorage()) {
+          const status = fsRes.status === 403 || fsRes.status === 400 ? fsRes.status : 502;
+          return res.status(status).json({
+            error: fsRes.error || 'Failed to save Cargo Service update in Firestore.',
+          });
+        }
+        console.warn('[Firestore] Admin partner update sync warning:', fsRes.status, fsRes.error);
+      }
     }
     const saved = (await updatePartnerById(id, partner)) || partner;
     const cred = await findCargoCredentialByPartnerId(id);

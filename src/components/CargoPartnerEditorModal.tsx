@@ -148,6 +148,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
   const [tab, setTab] = useState<EditorTab>('general');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [uploadNote, setUploadNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Admin-only Cargo login credentials & subscription tier
@@ -179,16 +180,19 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
     e.target.value = '';
     if (!file) return;
     if (file.size >= 5 * 1024 * 1024) {
+      setUploadNote(null);
       setErrorMsg('Image file size must be less than 5 MB.');
       return;
     }
     setErrorMsg(null);
+    setUploadNote(null);
     setIsUploadingLogo(true);
     try {
       if (isSupabaseConfigured) {
         try {
           const publicUrl = await uploadCargoPartnerAvatar(file, id.trim() || 'cargo-partner');
           setLogoUrl(publicUrl);
+          setUploadNote('Logo uploaded to storage. Click Save Changes below to apply.');
           return;
         } catch (err: any) {
           console.warn('Supabase upload fallback to compressed image:', err);
@@ -196,6 +200,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       }
       const compressedDataUrl = await compressImageToDataUrl(file);
       setLogoUrl(compressedDataUrl);
+      setUploadNote('Image compressed & ready — click Save Cargo Service below to apply.');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to read selected image file.');
     } finally {
@@ -529,8 +534,14 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       feedText: feedText.trim() || tagline.trim() || 'Cargo & Logistics',
       description: description.trim(),
       logoUrl: normalizeImageInputUrl(logoUrl) || '/ads/khint-power-logo.jpg',
-      fallbackLogoUrl:
-        normalizeImageInputUrl(logoUrl) || initial.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
+      fallbackLogoUrl: (() => {
+        const normalizedLogo = normalizeImageInputUrl(logoUrl) || '/ads/khint-power-logo.jpg';
+        const compactInitialFallback =
+          initial.fallbackLogoUrl && !initial.fallbackLogoUrl.startsWith('data:')
+            ? initial.fallbackLogoUrl
+            : '/ads/khint-power-logo.jpg';
+        return normalizedLogo.startsWith('data:') ? compactInitialFallback : normalizedLogo;
+      })(),
       websiteUrl: normalizedWebsiteUrl,
       establishedYear: establishedYear.trim(),
       ...(!isOwnerMode ? { isActive, subscriptionTier } : {}),
@@ -597,7 +608,12 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isNew ? 'Create New Cargo Service' : 'Edit Cargo Service'}
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+    >
       <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
@@ -829,7 +845,8 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         type="file"
                         accept="image/*"
                         disabled={isUploadingLogo}
-                        className="hidden"
+                        aria-label="Upload cargo service logo image"
+                        className="sr-only"
                         onChange={handleImageFileChange}
                       />
                     </label>
@@ -839,7 +856,10 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                       type="text"
                       maxLength={500000}
                       value={logoUrl}
-                      onChange={(e) => setLogoUrl(e.target.value)}
+                      onChange={(e) => {
+                        setLogoUrl(e.target.value);
+                        setUploadNote(null);
+                      }}
                       placeholder="/ads/khint-power-logo.jpg or upload..."
                       className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
                     />
@@ -848,7 +868,8 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         type="file"
                         accept="image/*"
                         disabled={isUploadingLogo}
-                        className="hidden"
+                        aria-label="Upload cargo logo from preview"
+                        className="sr-only"
                         onChange={handleImageFileChange}
                       />
                       <PartnerLogoImg
@@ -859,6 +880,11 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                       />
                     </label>
                   </div>
+                  {uploadNote && (
+                    <p className="mt-1 text-[11px] font-medium text-sky-600 dark:text-sky-400">
+                      {uploadNote}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">

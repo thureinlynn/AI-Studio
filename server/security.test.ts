@@ -66,6 +66,8 @@ import {
   hasDurableServerStorage,
   handleCargoRegister,
   handleCargoLogin,
+  handlePatchCargoMe,
+  handleUpdatePartner,
 } from './cargoHandlers.ts';
 import { handleAdminPutPartnerCredentials } from './adminHandlers.ts';
 
@@ -1439,6 +1441,148 @@ test('handleCargoRegister, handleAdminPutPartnerCredentials, and handleCargoLogi
     assert.equal(usernameLoginRes.state.body?.user?.role, 'cargo');
     assert.equal(usernameLoginRes.state.body?.partner?.accountUsername, assignedUsername);
     assert.equal(usernameLoginRes.state.body?.partner?.subscriptionTier, 'cargo_partner');
+  } finally {
+    if (registeredId) {
+      await deleteCargoCredentialByPartnerId(registeredId);
+      await deletePartnerById(registeredId);
+    }
+    for (const [fp, content] of fileBackups.entries()) {
+      if (content === null) {
+        if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      } else {
+        fs.writeFileSync(fp, content, 'utf-8');
+      }
+    }
+    if (prevSyncFlag === undefined) {
+      delete process.env.DISABLE_FIRESTORE_REST_SYNC;
+    } else {
+      process.env.DISABLE_FIRESTORE_REST_SYNC = prevSyncFlag;
+    }
+  }
+});
+
+test('Cargo owner and Admin can upload compressed >2048-char logo images without fallback bloat or silent drops', async () => {
+  const prevSyncFlag = process.env.DISABLE_FIRESTORE_REST_SYNC;
+  process.env.DISABLE_FIRESTORE_REST_SYNC = '1';
+
+  const trackedFiles = [
+    path.join('/tmp', 'partners.json'),
+    path.join('/tmp', 'cargo_credentials.json'),
+    path.resolve(process.cwd(), 'data', 'partners.json'),
+    path.resolve(process.cwd(), 'data', 'cargo_credentials.json'),
+  ];
+  const fileBackups = new Map<string, string | null>();
+  for (const fp of trackedFiles) {
+    fileBackups.set(fp, fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8') : null);
+  }
+
+  const uniqueSuffix = Date.now();
+  const regEmail = `logotest_${uniqueSuffix}@example.com`;
+  const regPass = 'LogoPass123!';
+  // 16KB compressed PNG data URL (> 2048 chars legacy Firestore limit, <= 450KB limit)
+  const uploadedPngLogo = `data:image/png;base64,${'A'.repeat(16_384)}`;
+  const adminUpdatedWebpLogo = `data:image/webp;base64,${'B'.repeat(24_000)}`;
+  const oversizedLogo = `data:image/png;base64,${'C'.repeat(460_000)}`;
+  let registeredId = '';
+
+  const makeRes = () => {
+    const state = { statusCode: 200, body: null as any };
+    return {
+      state,
+      status(code: number) {
+        state.statusCode = code;
+        return this;
+      },
+      json(payload: any) {
+        state.body = payload;
+        return this;
+      },
+    };
+  };
+
+  try {
+    const regRes = makeRes();
+    await handleCargoRegister(
+      { ip: `198.51.110.${uniqueSuffix % 200}`, headers: {} },
+      regRes,
+      {
+        name: `Logo Test Cargo ${uniqueSuffix}`,
+        email: regEmail,
+        password: regPass,
+        country: 'Thailand',
+        city: 'Bangkok',
+      }
+    );
+    assert.equal(regRes.state.statusCode, 201);
+    const cargoToken = regRes.state.body.token;
+    registeredId = regRes.state.body.partner.id;
+
+    // 1. Cargo Owner updates logo via /api/cargo/me with compressed >2048-char PNG
+    const ownerLogoRes = makeRes();
+    await handlePatchCargoMe(
+      {
+        ip: `198.51.111.${uniqueSuffix % 200}`,
+        headers: { authorization: `Bearer ${cargoToken}` },
+      },
+      ownerLogoRes,
+      {
+        ...regRes.state.body.partner,
+        logoUrl: uploadedPngLogo,
+        fallbackLogoUrl: uploadedPngLogo,
+      }
+    );
+    assert.equal(ownerLogoRes.state.statusCode, 200);
+    assert.equal(ownerLogoRes.state.body?.partner?.logoUrl, uploadedPngLogo);
+    assert.equal(ownerLogoRes.state.body?.user?.avatarUrl, uploadedPngLogo);
+    // Must not duplicate massive data URL into fallbackLogoUrl
+    assert.equal(ownerLogoRes.state.body?.partner?.fallbackLogoUrl, '/ads/khint-power-logo.jpg');
+
+    // 2. Oversized >450KB logo upload is rejected with a clear 400 error instead of silent fallback
+    const oversizedRes = makeRes();
+    await handlePatchCargoMe(
+      {
+        ip: `198.51.112.${uniqueSuffix % 200}`,
+        headers: { authorization: `Bearer ${cargoToken}` },
+      },
+      oversizedRes,
+      {
+        ...regRes.state.body.partner,
+        logoUrl: oversizedLogo,
+      }
+    );
+    assert.equal(oversizedRes.state.statusCode, 400);
+    assert.match(oversizedRes.state.body?.error || '', /450 KB/i);
+
+    // 3. Admin updates logo for the Cargo Service via /api/partners/:id
+    const adminToken = issueAdminSessionToken({
+      uid: 'admin-logo-test',
+      email: 'luukyone.app@gmail.com',
+      name: 'Primary Admin',
+    });
+    const adminLogoRes = makeRes();
+    await handleUpdatePartner(
+      {
+        ip: `198.51.113.${uniqueSuffix % 200}`,
+        headers: { authorization: `Bearer ${adminToken}` },
+        params: { id: registeredId },
+      },
+      adminLogoRes,
+      {
+        ...ownerLogoRes.state.body.partner,
+        logoUrl: adminUpdatedWebpLogo,
+        fallbackLogoUrl: adminUpdatedWebpLogo,
+      },
+      registeredId
+    );
+    assert.equal(adminLogoRes.state.statusCode, 200);
+    assert.equal(adminLogoRes.state.body?.logoUrl, adminUpdatedWebpLogo);
+    assert.equal(adminLogoRes.state.body?.fallbackLogoUrl, '/ads/khint-power-logo.jpg');
+
+    // 4. Verify firestore.rules permits >2048-char safe base64 partner logos up to 450KB
+    const rulesContent = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf-8');
+    assert.ok(rulesContent.includes('function isSafePartnerImageUrl(val)'));
+    assert.ok(rulesContent.includes('isSafePartnerImageUrl(data.logoUrl)'));
+    assert.ok(rulesContent.includes("(!('subscriptionTier' in existing()) && incoming().subscriptionTier == 'free')"));
   } finally {
     if (registeredId) {
       await deleteCargoCredentialByPartnerId(registeredId);

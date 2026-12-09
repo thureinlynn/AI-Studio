@@ -51,7 +51,7 @@ export async function uploadCargoPartnerAvatar(file: File, partnerId: string): P
 export async function compressImageToDataUrl(
   file: File,
   maxDimension: number = 512,
-  maxDataUrlChars: number = 350_000
+  maxDataUrlChars: number = 220_000
 ): Promise<string> {
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -70,38 +70,56 @@ export async function compressImageToDataUrl(
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Invalid image file.'));
+    el.onerror = () =>
+      reject(new Error('Unsupported or unreadable image file. Please upload a PNG, JPG, GIF, or WebP image.'));
     el.src = rawDataUrl;
   });
 
-  const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
-  const targetWidth = Math.max(1, Math.round((img.width || maxDimension) * scale));
-  const targetHeight = Math.max(1, Math.round((img.height || maxDimension) * scale));
+  const srcWidth = img.naturalWidth || img.width || maxDimension;
+  const srcHeight = img.naturalHeight || img.height || maxDimension;
+  const dimensionSteps = Array.from(
+    new Set([
+      maxDimension,
+      Math.min(maxDimension, 384),
+      Math.min(maxDimension, 256),
+      Math.min(maxDimension, 192),
+      Math.min(maxDimension, 128),
+    ])
+  ).filter((d) => d > 0);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = targetWidth;
-  canvas.height = targetHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return rawDataUrl;
+  for (const dim of dimensionSteps) {
+    const scale = Math.min(1, dim / Math.max(1, srcWidth, srcHeight));
+    const targetWidth = Math.max(1, Math.round(srcWidth * scale));
+    const targetHeight = Math.max(1, Math.round(srcHeight * scale));
 
-  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      if (rawDataUrl.length <= maxDataUrlChars) return rawDataUrl;
+      throw new Error('Image compression canvas is unavailable in this browser.');
+    }
 
-  // Prefer PNG if already small (preserves transparency); otherwise try WebP / JPEG qualities
-  const pngUrl = canvas.toDataURL('image/png');
-  if (pngUrl.length <= maxDataUrlChars) {
-    return pngUrl;
+    ctx.clearRect(0, 0, targetWidth, targetHeight);
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+    const pngUrl = canvas.toDataURL('image/png');
+    if (pngUrl.length <= maxDataUrlChars) {
+      return pngUrl;
+    }
+
+    for (const quality of [0.85, 0.72, 0.58, 0.45, 0.35]) {
+      const webpUrl = canvas.toDataURL('image/webp', quality);
+      if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= maxDataUrlChars) {
+        return webpUrl;
+      }
+      const jpegUrl = canvas.toDataURL('image/jpeg', quality);
+      if (jpegUrl.length <= maxDataUrlChars) {
+        return jpegUrl;
+      }
+    }
   }
 
-  for (const quality of [0.85, 0.72, 0.58]) {
-    const webpUrl = canvas.toDataURL('image/webp', quality);
-    if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= maxDataUrlChars) {
-      return webpUrl;
-    }
-    const jpegUrl = canvas.toDataURL('image/jpeg', quality);
-    if (jpegUrl.length <= maxDataUrlChars) {
-      return jpegUrl;
-    }
-  }
-
-  return canvas.toDataURL('image/jpeg', 0.5);
+  throw new Error('Uploaded image is still too large after compression. Please choose a simpler or smaller image.');
 }

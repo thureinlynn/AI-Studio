@@ -997,14 +997,32 @@ export function sanitizeCargoPartnerInput(
         .filter(Boolean)
     : existingPartner?.contacts?.facebook || [];
 
+  if (
+    typeof body.logoUrl === 'string' &&
+    body.logoUrl.trim().toLowerCase().startsWith('data:') &&
+    !sanitizeAssetOrHttpUrl(body.logoUrl, 2048)
+  ) {
+    return {
+      error:
+        'Uploaded logo image exceeds the maximum supported size (450 KB) or uses an unsupported image format. Please upload a PNG, JPG, GIF, or WebP image.',
+    };
+  }
+
   const logoUrl =
     sanitizeAssetOrHttpUrl(body.logoUrl, 2048) ||
     existingPartner?.logoUrl ||
     '/ads/khint-power-logo.jpg';
+  const requestedFallback = sanitizeAssetOrHttpUrl(body.fallbackLogoUrl, 2048);
+  const existingCompactFallback =
+    existingPartner?.fallbackLogoUrl && !existingPartner.fallbackLogoUrl.startsWith('data:')
+      ? existingPartner.fallbackLogoUrl
+      : '/ads/khint-power-logo.jpg';
   const fallbackLogoUrl =
-    sanitizeAssetOrHttpUrl(body.fallbackLogoUrl, 2048) ||
-    existingPartner?.fallbackLogoUrl ||
-    logoUrl;
+    requestedFallback && (!requestedFallback.startsWith('data:') || requestedFallback.length <= 2048)
+      ? requestedFallback
+      : logoUrl.startsWith('data:')
+      ? existingCompactFallback
+      : logoUrl;
   const websiteUrl = sanitizeHttpUrl(body.websiteUrl, 300);
   const email = sanitizeText(rawContacts.email, 160).toLowerCase();
   const nowIso = new Date().toISOString();

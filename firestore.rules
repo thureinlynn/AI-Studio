@@ -52,6 +52,17 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen;
     }
 
+    function isSafePartnerImageUrl(val) {
+      return val is string
+        && (
+          val.size() <= 2048
+          || (
+            val.size() <= 450000
+            && val.matches('^data:image/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$')
+          )
+        );
+    }
+
     function isValidTripStatus(status) {
       return status in ['active', 'fully_booked', 'completed'];
     }
@@ -217,8 +228,8 @@ service cloud.firestore {
         && (!('tagline' in data) || isOptionalString(data.tagline, 160))
         && (!('feedText' in data) || isOptionalString(data.feedText, 120))
         && (!('description' in data) || isOptionalString(data.description, 2000))
-        && (!('logoUrl' in data) || isOptionalString(data.logoUrl, 2048))
-        && (!('fallbackLogoUrl' in data) || isOptionalString(data.fallbackLogoUrl, 2048))
+        && (!('logoUrl' in data) || isSafePartnerImageUrl(data.logoUrl))
+        && (!('fallbackLogoUrl' in data) || isSafePartnerImageUrl(data.fallbackLogoUrl))
         && (!('websiteUrl' in data) || isOptionalString(data.websiteUrl, 300))
         && (!('establishedYear' in data) || isOptionalString(data.establishedYear, 16))
         && (!('isActive' in data) || data.isActive is bool)
@@ -413,7 +424,7 @@ service cloud.firestore {
             && existing().ownerUid == request.auth.uid
             && ('ownerUid' in incoming())
             && incoming().ownerUid == existing().ownerUid
-            && (!('subscriptionTier' in incoming()) || (('subscriptionTier' in existing()) && incoming().subscriptionTier == existing().subscriptionTier))
+            && (!('subscriptionTier' in incoming()) || (('subscriptionTier' in existing()) && incoming().subscriptionTier == existing().subscriptionTier) || (!('subscriptionTier' in existing()) && incoming().subscriptionTier == 'free'))
             && (!('isActive' in incoming()) || (('isActive' in existing()) && incoming().isActive == existing().isActive) || (!('isActive' in existing()) && incoming().isActive == true))
             && (!('isDeleted' in incoming()) || (('isDeleted' in existing()) && incoming().isDeleted == existing().isDeleted) || (!('isDeleted' in existing()) && incoming().isDeleted == false))
             && (!('loginHash' in incoming()) || (('loginHash' in existing()) && incoming().loginHash == existing().loginHash))

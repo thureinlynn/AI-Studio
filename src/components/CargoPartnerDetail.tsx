@@ -144,6 +144,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
   };
 
   return (
+    <>
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-10 animate-scaleIn">
       <SEO
         title={`${partner.name} | Cargo Service — LuuKyone`}
@@ -925,11 +926,17 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
           </aside>
         </div>
       </div>
+    </div>
 
       {isEditingLogo && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-service-logo-title"
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            <h3 id="change-service-logo-title" className="text-base font-bold text-slate-900 dark:text-white">
               Change Service Logo
             </h3>
             <p className="text-xs text-slate-500">
@@ -978,94 +985,112 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
                       setLogoModalError('Image file size must be smaller than 5 MB.');
                       return;
                     }
-                    setLogoModalError(null);
-                    setLogoModalNote(null);
-                    setIsUploadingLogo(true);
-                    try {
-                      if (isSupabaseConfigured) {
-                        try {
-                          const publicUrl = await uploadCargoPartnerAvatar(file, partner.id);
-                          setNewLogoInput(publicUrl);
-                          setLogoModalNote('Uploaded to Supabase Storage (cargo-partner-avatars).');
-                          return;
-                        } catch (supaErr: any) {
-                          setLogoModalNote(
-                            `Supabase upload unavailable (${supaErr?.message || 'storage error'}). Compressed locally for Firestore save.`
-                          );
+                      setLogoModalError(null);
+                      setLogoModalNote(null);
+                      setIsUploadingLogo(true);
+                      try {
+                        if (isSupabaseConfigured) {
+                          try {
+                            const publicUrl = await uploadCargoPartnerAvatar(file, partner.id);
+                            setNewLogoInput(publicUrl);
+                            setLogoModalNote('Uploaded to Supabase Storage. Click Save Logo to apply.');
+                            return;
+                          } catch {
+                            const compressedUrl = await compressImageToDataUrl(file);
+                            setNewLogoInput(compressedUrl);
+                            setLogoModalNote('Image compressed & ready — click Save Logo to apply.');
+                            return;
+                          }
                         }
-                      } else {
-                        setLogoModalNote('Prepared compressed image for Firestore save.');
+                        const compressedUrl = await compressImageToDataUrl(file);
+                        setNewLogoInput(compressedUrl);
+                        setLogoModalNote('Image compressed & ready — click Save Logo to apply.');
+                      } catch (err: any) {
+                        setLogoModalError(err?.message || 'Could not process image file.');
+                      } finally {
+                        setIsUploadingLogo(false);
                       }
-                      const compressedUrl = await compressImageToDataUrl(file);
-                      setNewLogoInput(compressedUrl);
+                    }}
+                    className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100 dark:file:bg-sky-950 dark:file:text-sky-300 cursor-pointer"
+                  />
+                </div>
+                {newLogoInput.trim() && (
+                  <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                    <div className="w-12 h-12 rounded-lg bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center p-1 shrink-0">
+                      <PartnerLogoImg
+                        logoUrl={newLogoInput}
+                        alt="Preview"
+                        className="w-full h-full object-contain"
+                        fallback={<Truck className="w-5 h-5 text-slate-400" />}
+                      />
+                    </div>
+                    <span className="text-[11px] text-slate-500 truncate font-mono">
+                      {newLogoInput.startsWith('data:') ? 'Uploaded image ready to save' : newLogoInput}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingLogo(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isUploadingLogo || isSavingLogo || !newLogoInput.trim()}
+                  onClick={async () => {
+                    const normalized = normalizeImageInputUrl(newLogoInput);
+                    if (!normalized) {
+                      setLogoModalError('Please enter a valid image URL or upload a file.');
+                      return;
+                    }
+                    setLogoModalError(null);
+                    setIsSavingLogo(true);
+                    try {
+                      const {
+                        ownerUid: _omittedOwnerUid,
+                        loginHash: _omittedLoginHash,
+                        authRevision: _omittedAuthRevision,
+                        hasAccount: _omittedHasAccount,
+                        accountEmail: _omittedAccountEmail,
+                        accountUsername: _omittedAccountUsername,
+                        isDeleted: _omittedIsDeleted,
+                        freightModes: existingFreightModes,
+                        ...safePartnerFields
+                      } = partner;
+                      const compactExistingFallback =
+                        partner.fallbackLogoUrl && !partner.fallbackLogoUrl.startsWith('data:')
+                          ? partner.fallbackLogoUrl
+                          : '/ads/khint-power-logo.jpg';
+                      await saveCargoPartner(
+                        {
+                          ...safePartnerFields,
+                          ...(isPartnerSubscribed ? { freightModes: existingFreightModes } : {}),
+                          logoUrl: normalized,
+                          fallbackLogoUrl: normalized.startsWith('data:')
+                            ? compactExistingFallback
+                            : normalized,
+                        },
+                        false
+                      );
+                      setIsEditingLogo(false);
                     } catch (err: any) {
-                      setLogoModalError(err?.message || 'Could not process image file.');
+                      setLogoModalError(err?.message || 'Failed to update logo.');
                     } finally {
-                      setIsUploadingLogo(false);
+                      setIsSavingLogo(false);
                     }
                   }}
-                  className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100 dark:file:bg-sky-950 dark:file:text-sky-300 cursor-pointer"
-                />
-              </div>
-              {newLogoInput.trim() && (
-                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <div className="w-12 h-12 rounded-lg bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center p-1 shrink-0">
-                    <PartnerLogoImg
-                      logoUrl={newLogoInput}
-                      alt="Preview"
-                      className="w-full h-full object-contain"
-                      fallback={<Truck className="w-5 h-5 text-slate-400" />}
-                    />
-                  </div>
-                  <span className="text-[11px] text-slate-500 truncate font-mono">
-                    {newLogoInput.startsWith('data:') ? 'Uploaded image ready to save' : newLogoInput}
-                  </span>
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsEditingLogo(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isUploadingLogo || isSavingLogo || !newLogoInput.trim()}
-                onClick={async () => {
-                  const normalized = normalizeImageInputUrl(newLogoInput);
-                  if (!normalized) {
-                    setLogoModalError('Please enter a valid image URL or upload a file.');
-                    return;
-                  }
-                  setLogoModalError(null);
-                  setIsSavingLogo(true);
-                  try {
-                    await saveCargoPartner(
-                      {
-                        ...partner,
-                        logoUrl: normalized,
-                        fallbackLogoUrl: normalized,
-                      },
-                      false
-                    );
-                    setIsEditingLogo(false);
-                  } catch (err: any) {
-                    setLogoModalError(err?.message || 'Failed to update logo.');
-                  } finally {
-                    setIsSavingLogo(false);
-                  }
-                }}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 text-white hover:bg-sky-700 cursor-pointer disabled:opacity-50"
-              >
-                {isUploadingLogo ? 'Uploading...' : isSavingLogo ? 'Saving...' : 'Save Logo'}
-              </button>
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 text-white hover:bg-sky-700 cursor-pointer disabled:opacity-50"
+                >
+                  {isUploadingLogo ? 'Uploading...' : isSavingLogo ? 'Saving...' : 'Save Logo'}
+                </button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };

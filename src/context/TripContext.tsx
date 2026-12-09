@@ -375,7 +375,20 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     try {
       localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(cargoPartners));
-    } catch {}
+    } catch {
+      try {
+        const compactPartners = cargoPartners.map((p) => ({
+          ...p,
+          ...(p.logoUrl?.startsWith('data:') && p.logoUrl.length > 65_000
+            ? { logoUrl: '/ads/khint-power-logo.jpg' }
+            : {}),
+          ...(p.fallbackLogoUrl?.startsWith('data:')
+            ? { fallbackLogoUrl: '/ads/khint-power-logo.jpg' }
+            : {}),
+        }));
+        localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(compactPartners));
+      } catch {}
+    }
   }, [cargoPartners]);
 
   const recomputeCargoPartners = useCallback((localOverride?: CargoPartner[]) => {
@@ -1246,7 +1259,14 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         savedPartner,
       ];
 
-      if (auth.currentUser && isAdmin) {
+      const canSyncFirestore =
+        Boolean(auth.currentUser) &&
+        (isAdmin ||
+          (isAuthorizedOwner &&
+            Boolean(savedPartner.ownerUid) &&
+            savedPartner.ownerUid === auth.currentUser?.uid));
+
+      if (canSyncFirestore) {
         const {
           accountEmail: _omittedEmail,
           accountUsername: _omittedUsername,
@@ -1255,12 +1275,22 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           accountPassword: _omittedPassword,
           ...firestoreSafePartner
         } = JSON.parse(JSON.stringify(savedPartner));
-        sessionServerOnlyPartnerIdsRef.current.delete(cleanId);
-        firestorePartnersRef.current = [
-          ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
-          firestoreSafePartner as CargoPartner,
-        ];
-        await setDoc(doc(db, 'partners', cleanId), firestoreSafePartner, { merge: true }).catch(() => {});
+        sessionServerOnlyPartnerIdsRef.current.add(cleanId);
+        try {
+          await setDoc(doc(db, 'partners', cleanId), firestoreSafePartner, { merge: true });
+          sessionServerOnlyPartnerIdsRef.current.delete(cleanId);
+          firestorePartnersRef.current = [
+            ...firestorePartnersRef.current.filter((p) => p.id.toLowerCase() !== cleanId),
+            firestoreSafePartner as CargoPartner,
+          ];
+        } catch (fsErr: any) {
+          console.warn('[Firestore] Failed to sync cargo service update:', fsErr);
+          if (!headers.Authorization) {
+            throw new Error(
+              fsErr?.message || 'Failed to save Cargo Service profile to Firestore.'
+            );
+          }
+        }
       } else {
         sessionServerOnlyPartnerIdsRef.current.add(cleanId);
       }
