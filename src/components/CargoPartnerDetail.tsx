@@ -3,11 +3,7 @@ import { CargoPartner, PartnerBranchAddress } from '../types/partner';
 import { useTrips } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
-import {
-  compressImageToDataUrl,
-  isSupabaseConfigured,
-  uploadCargoPartnerAvatar,
-} from '../utils/supabaseStorage';
+import { compressImageToDataUrl } from '../utils/supabaseStorage';
 import { SEO } from './SEO';
 import { formatCanonicalUrl, generatePartnerJsonLd } from '../utils/seoUtils';
 import { copyTextToClipboard, sharePublicPage } from '../utils/shareUtils';
@@ -22,8 +18,10 @@ import {
   sanitizeExternalHttpUrl,
 } from '../utils/tripUtils';
 import {
+  DEFAULT_LUUKYONE_LOGO_URL,
   LUUKYONE_FACEBOOK_PAGE_URL,
   hasCargoPartnerSubscription,
+  resolveCargoPartnerFallbackLogoUrl,
 } from '../utils/partnerUtils';
 import { CountryFlagByName } from './CountrySelect';
 import { normalizeImageInputUrl } from '../utils/adUtils';
@@ -940,7 +938,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
               Change Service Logo
             </h3>
             <p className="text-xs text-slate-500">
-              Enter an image URL address or upload an image file (&lt; 5MB) to store in Supabase (<span className="font-mono">cargo-partner-avatars</span>).
+              Enter an image URL address or attach an image file (PNG, JPG, WebP) to update the company logo.
             </p>
             {logoModalError && (
               <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs font-medium">
@@ -965,43 +963,43 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
                     setNewLogoInput(e.target.value);
                     setLogoModalError(null);
                   }}
-                  placeholder="https://... or /ads/..."
+                  placeholder={`https://... or ${DEFAULT_LUUKYONE_LOGO_URL}`}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Or Upload Image (&lt; 5MB)
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Or Upload Image File
                 </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  disabled={isUploadingLogo}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (!file) return;
-                    if (file.size >= 5 * 1024 * 1024) {
-                      setLogoModalError('Image file size must be smaller than 5 MB.');
-                      return;
-                    }
+                <div
+                  className={`relative overflow-hidden w-full py-2.5 px-4 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition-colors flex items-center justify-center gap-2 font-semibold cursor-pointer select-none ${
+                    isUploadingLogo ? 'opacity-60 pointer-events-none' : ''
+                  }`}
+                >
+                  <span className="pointer-events-none">
+                    {isUploadingLogo ? 'Processing Image...' : 'Choose Image File (PNG, JPG, WebP)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={isUploadingLogo}
+                    aria-label="Upload service logo image"
+                    onChange={async (e) => {
+                      const inputEl = e.currentTarget;
+                      const file = inputEl.files?.[0];
+                      if (!file) {
+                        inputEl.value = '';
+                        return;
+                      }
+                      if (file.size >= 15 * 1024 * 1024) {
+                        setLogoModalError('Image file size must be smaller than 15 MB.');
+                        inputEl.value = '';
+                        return;
+                      }
                       setLogoModalError(null);
                       setLogoModalNote(null);
                       setIsUploadingLogo(true);
                       try {
-                        if (isSupabaseConfigured) {
-                          try {
-                            const publicUrl = await uploadCargoPartnerAvatar(file, partner.id);
-                            setNewLogoInput(publicUrl);
-                            setLogoModalNote('Uploaded to Supabase Storage. Click Save Logo to apply.');
-                            return;
-                          } catch {
-                            const compressedUrl = await compressImageToDataUrl(file);
-                            setNewLogoInput(compressedUrl);
-                            setLogoModalNote('Image compressed & ready — click Save Logo to apply.');
-                            return;
-                          }
-                        }
                         const compressedUrl = await compressImageToDataUrl(file);
                         setNewLogoInput(compressedUrl);
                         setLogoModalNote('Image compressed & ready — click Save Logo to apply.');
@@ -1009,11 +1007,13 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
                         setLogoModalError(err?.message || 'Could not process image file.');
                       } finally {
                         setIsUploadingLogo(false);
+                        inputEl.value = '';
                       }
                     }}
-                    className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100 dark:file:bg-sky-950 dark:file:text-sky-300 cursor-pointer"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                   />
                 </div>
+              </div>
                 {newLogoInput.trim() && (
                   <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                     <div className="w-12 h-12 rounded-lg bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center p-1 shrink-0">
@@ -1061,18 +1061,16 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
                         freightModes: existingFreightModes,
                         ...safePartnerFields
                       } = partner;
-                      const compactExistingFallback =
-                        partner.fallbackLogoUrl && !partner.fallbackLogoUrl.startsWith('data:')
-                          ? partner.fallbackLogoUrl
-                          : '/ads/khint-power-logo.jpg';
                       await saveCargoPartner(
                         {
                           ...safePartnerFields,
                           ...(isPartnerSubscribed ? { freightModes: existingFreightModes } : {}),
                           logoUrl: normalized,
-                          fallbackLogoUrl: normalized.startsWith('data:')
-                            ? compactExistingFallback
-                            : normalized,
+                          fallbackLogoUrl: resolveCargoPartnerFallbackLogoUrl(
+                            partner.id,
+                            partner.fallbackLogoUrl,
+                            normalized
+                          ),
                         },
                         false
                       );

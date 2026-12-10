@@ -20,13 +20,17 @@ export async function uploadCargoPartnerAvatar(file: File, partnerId: string): P
   const fileName = `${cleanPartnerId}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${fileExt}`;
   const filePath = `partners/${fileName}`;
 
-  const { error: uploadError } = await supabase.storage
+  const uploadPromise = supabase.storage
     .from(BUCKET_NAME)
     .upload(filePath, file, {
       cacheControl: '3600',
       upsert: true,
       contentType: file.type || undefined,
     });
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error('Supabase upload timed out')), 3000)
+  );
+  const { error: uploadError } = await Promise.race([uploadPromise, timeoutPromise]);
 
   if (uploadError) {
     throw new Error(`Supabase upload failed: ${uploadError.message}`);
@@ -53,27 +57,59 @@ export async function compressImageToDataUrl(
   maxDimension: number = 512,
   maxDataUrlChars: number = 220_000
 ): Promise<string> {
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error('Unable to read image file.'));
-    };
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
-    reader.readAsDataURL(file);
-  });
+  const readAsDataUrl = (): Promise<string> =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Unable to read image file.'));
+      };
+      reader.onerror = () => reject(new Error('Failed to read image file.'));
+      reader.readAsDataURL(file);
+    });
 
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
-    return rawDataUrl;
+    return readAsDataUrl();
   }
 
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () =>
-      reject(new Error('Unsupported or unreadable image file. Please upload a PNG, JPG, GIF, or WebP image.'));
-    el.src = rawDataUrl;
-  });
+  const loadImageFromSrc = (src: string): Promise<HTMLImageElement> =>
+    new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () =>
+        reject(new Error('Unsupported or unreadable image file. Please upload a PNG, JPG, GIF, or WebP image.'));
+      el.src = src;
+    });
+
+  let img: HTMLImageElement;
+  let objectUrl: string | null = null;
+  let rawDataUrl: string | null = null;
+  try {
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      try {
+        objectUrl = URL.createObjectURL(file);
+        img = await loadImageFromSrc(objectUrl);
+      } catch {
+        if (objectUrl) {
+          try {
+            URL.revokeObjectURL(objectUrl);
+          } catch {}
+          objectUrl = null;
+        }
+        rawDataUrl = await readAsDataUrl();
+        img = await loadImageFromSrc(rawDataUrl);
+      }
+    } else {
+      rawDataUrl = await readAsDataUrl();
+      img = await loadImageFromSrc(rawDataUrl);
+    }
+  } finally {
+    if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {}
+    }
+  }
 
   const srcWidth = img.naturalWidth || img.width || maxDimension;
   const srcHeight = img.naturalHeight || img.height || maxDimension;
@@ -97,7 +133,8 @@ export async function compressImageToDataUrl(
     canvas.height = targetHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      if (rawDataUrl.length <= maxDataUrlChars) return rawDataUrl;
+      const fallbackUrl = rawDataUrl ?? (await readAsDataUrl());
+      if (fallbackUrl.length <= maxDataUrlChars) return fallbackUrl;
       throw new Error('Image compression canvas is unavailable in this browser.');
     }
 

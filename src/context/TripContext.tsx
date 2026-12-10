@@ -17,6 +17,9 @@ import {
 import { getCachedAccountDate, normalizeAvatarUrl } from '../utils/userUtils';
 import { isTransientFirestoreError } from '../utils/firebaseUtils';
 import {
+  DEFAULT_LUUKYONE_LOGO_URL,
+  KHINT_POWER_LOGO_URL,
+  KHINT_POWER_PARTNER_ID,
   arePartnerListsEquivalent,
   ensureUniquePartnerId,
   mergeCargoPartnerLists,
@@ -377,15 +380,19 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(cargoPartners));
     } catch {
       try {
-        const compactPartners = cargoPartners.map((p) => ({
-          ...p,
-          ...(p.logoUrl?.startsWith('data:') && p.logoUrl.length > 65_000
-            ? { logoUrl: '/ads/khint-power-logo.jpg' }
-            : {}),
-          ...(p.fallbackLogoUrl?.startsWith('data:')
-            ? { fallbackLogoUrl: '/ads/khint-power-logo.jpg' }
-            : {}),
-        }));
+        const compactPartners = cargoPartners.map((p) => {
+          const compactDefault =
+            p.id === KHINT_POWER_PARTNER_ID ? KHINT_POWER_LOGO_URL : DEFAULT_LUUKYONE_LOGO_URL;
+          return {
+            ...p,
+            ...(p.logoUrl?.startsWith('data:') && p.logoUrl.length > 65_000
+              ? { logoUrl: compactDefault }
+              : {}),
+            ...(p.fallbackLogoUrl?.startsWith('data:')
+              ? { fallbackLogoUrl: compactDefault }
+              : {}),
+          };
+        });
         localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(compactPartners));
       } catch {}
     }

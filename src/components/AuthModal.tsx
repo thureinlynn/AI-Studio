@@ -1,10 +1,12 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTrips } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatDateDisplay, formatMemberSince, countCompletedTripsForTraveler, isDropOffDatePassed } from '../utils/tripUtils';
 import { normalizeAvatarUrl, handleAvatarImageError, isGoogleVerifiedUser } from '../utils/userUtils';
+import { compressImageToDataUrl } from '../utils/supabaseStorage';
 import {
+  DEFAULT_LUUKYONE_LOGO_URL,
   LUUKYONE_FACEBOOK_PAGE_URL,
   buildPaginationTokens,
   hasCargoPartnerSubscription,
@@ -96,6 +98,9 @@ export const AuthModal: React.FC = () => {
   const [cargoCity, setCargoCity] = useState('Yangon');
   const [cargoPhone, setCargoPhone] = useState('');
   const [cargoTagline, setCargoTagline] = useState('');
+  const [cargoLogoUrl, setCargoLogoUrl] = useState(DEFAULT_LUUKYONE_LOGO_URL);
+  const [isUploadingCargoLogo, setIsUploadingCargoLogo] = useState(false);
+  const cargoLogoInputRef = useRef<HTMLInputElement>(null);
 
   // UI state
   const [isLoading, setIsLoading] = useState(false);
@@ -114,6 +119,8 @@ export const AuthModal: React.FC = () => {
       setResetSentNotice(null);
       setIsLoading(false);
       setIsGoogleLoading(false);
+      setCargoLogoUrl(DEFAULT_LUUKYONE_LOGO_URL);
+      setIsUploadingCargoLogo(false);
     }
   }, [user?.id, isAuthModalOpen]);
 
@@ -234,6 +241,7 @@ export const AuthModal: React.FC = () => {
         phone: sanitizePhoneDialInput(cargoPhone),
         whatsapp: sanitizePhoneDialInput(cargoPhone),
         tagline: cargoTagline.trim() || 'International Cargo & Forwarding Service',
+        logoUrl: cargoLogoUrl || DEFAULT_LUUKYONE_LOGO_URL,
       });
       setIsLoading(false);
 
@@ -377,7 +385,7 @@ export const AuthModal: React.FC = () => {
               <div className="flex items-center gap-3.5 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-700">
                 <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 flex items-center justify-center ring-2 ring-sky-300 dark:ring-sky-700/60 shrink-0 overflow-hidden shadow-xs p-1">
                   <img
-                    src={activeCargoPartner?.logoUrl || user.avatarUrl || '/ads/khint-power-logo.jpg'}
+                    src={activeCargoPartner?.logoUrl || user.avatarUrl || DEFAULT_LUUKYONE_LOGO_URL}
                     alt={activeCargoPartner?.name || user.name}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain rounded-xl"
@@ -1212,6 +1220,78 @@ export const AuthModal: React.FC = () => {
                     </div>
                   </div>
 
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-1">
+                        <img
+                          src={cargoLogoUrl || DEFAULT_LUUKYONE_LOGO_URL}
+                          alt="Cargo service logo preview"
+                          className="w-full h-full object-contain rounded-lg"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          Cargo Service Logo (optional)
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {cargoLogoUrl === DEFAULT_LUUKYONE_LOGO_URL
+                            ? 'Defaults to LuuKyone Logo until you upload yours.'
+                            : 'Custom logo ready to upload.'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {cargoLogoUrl !== DEFAULT_LUUKYONE_LOGO_URL && (
+                        <button
+                          type="button"
+                          onClick={() => setCargoLogoUrl(DEFAULT_LUUKYONE_LOGO_URL)}
+                          className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                      <div
+                        className={`relative overflow-hidden inline-flex items-center justify-center px-2.5 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition-colors cursor-pointer select-none ${
+                          isUploadingCargoLogo ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        <span className="pointer-events-none">{isUploadingCargoLogo ? 'Attaching...' : 'Attach Logo'}</span>
+                        <input
+                          ref={cargoLogoInputRef}
+                          type="file"
+                          accept="image/*"
+                          disabled={isUploadingCargoLogo}
+                          aria-label="Attach cargo service logo during registration"
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                          onChange={async (e) => {
+                            const inputEl = e.currentTarget;
+                            const file = inputEl.files?.[0];
+                            if (!file) {
+                              inputEl.value = '';
+                              return;
+                            }
+                            if (file.size >= 15 * 1024 * 1024) {
+                              setAuthError('Logo image file size must be smaller than 15 MB.');
+                              inputEl.value = '';
+                              return;
+                            }
+                            setAuthError(null);
+                            setIsUploadingCargoLogo(true);
+                            try {
+                              const compressed = await compressImageToDataUrl(file);
+                              setCargoLogoUrl(compressed);
+                            } catch (err: any) {
+                              setAuthError(err?.message || 'Could not attach selected logo image.');
+                            } finally {
+                              setIsUploadingCargoLogo(false);
+                              inputEl.value = '';
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="p-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 text-[11px] text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
                     <span>
                       Freight Mode &amp; Schedule requires a <strong>Cargo Partner</strong> subscription.
@@ -1229,7 +1309,7 @@ export const AuthModal: React.FC = () => {
 
                   <button
                     type="submit"
-                    disabled={isLoading}
+                    disabled={isLoading || isUploadingCargoLogo}
                     className="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-sm mt-2 flex items-center justify-center gap-1.5 disabled:opacity-50"
                   >
                     {isLoading ? (

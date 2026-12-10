@@ -529,7 +529,8 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
   assert.ok(created.partner);
   assert.equal(created.partner.id, 'mandalay-rapid-cargo');
   assert.equal(created.partner.name, 'Mandalay Rapid Cargo');
-  assert.equal(created.partner.logoUrl, '/ads/khint-power-logo.jpg');
+  assert.equal(created.partner.logoUrl, '/pwa-192x192.png');
+  assert.equal(created.partner.fallbackLogoUrl, '/pwa-192x192.png');
   assert.equal(created.partner.isActive, true);
   assert.equal(created.partner.contacts.email, 'ops@mandalaycargo.com');
   assert.equal(created.partner.serviceRegions.length, 2);
@@ -1514,6 +1515,9 @@ test('Cargo owner and Admin can upload compressed >2048-char logo images without
       }
     );
     assert.equal(regRes.state.statusCode, 201);
+    assert.equal(regRes.state.body?.partner?.logoUrl, '/pwa-192x192.png');
+    assert.equal(regRes.state.body?.partner?.fallbackLogoUrl, '/pwa-192x192.png');
+    assert.equal(regRes.state.body?.user?.avatarUrl, '/pwa-192x192.png');
     const cargoToken = regRes.state.body.token;
     registeredId = regRes.state.body.partner.id;
 
@@ -1534,8 +1538,8 @@ test('Cargo owner and Admin can upload compressed >2048-char logo images without
     assert.equal(ownerLogoRes.state.statusCode, 200);
     assert.equal(ownerLogoRes.state.body?.partner?.logoUrl, uploadedPngLogo);
     assert.equal(ownerLogoRes.state.body?.user?.avatarUrl, uploadedPngLogo);
-    // Must not duplicate massive data URL into fallbackLogoUrl
-    assert.equal(ownerLogoRes.state.body?.partner?.fallbackLogoUrl, '/ads/khint-power-logo.jpg');
+    // Must not duplicate massive data URL into fallbackLogoUrl, and fallback must be LuuKyone Logo (never Khint Power's)
+    assert.equal(ownerLogoRes.state.body?.partner?.fallbackLogoUrl, '/pwa-192x192.png');
 
     // 2. Oversized >450KB logo upload is rejected with a clear 400 error instead of silent fallback
     const oversizedRes = makeRes();
@@ -1576,7 +1580,7 @@ test('Cargo owner and Admin can upload compressed >2048-char logo images without
     );
     assert.equal(adminLogoRes.state.statusCode, 200);
     assert.equal(adminLogoRes.state.body?.logoUrl, adminUpdatedWebpLogo);
-    assert.equal(adminLogoRes.state.body?.fallbackLogoUrl, '/ads/khint-power-logo.jpg');
+    assert.equal(adminLogoRes.state.body?.fallbackLogoUrl, '/pwa-192x192.png');
 
     // 4. Verify firestore.rules permits >2048-char safe base64 partner logos up to 450KB
     const rulesContent = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf-8');

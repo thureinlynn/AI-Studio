@@ -788,6 +788,9 @@ export function slugifyPartnerId(name: string): string {
   return `partner-${crypto.randomBytes(3).toString('hex')}`;
 }
 
+export const DEFAULT_CARGO_LOGO_URL = '/pwa-192x192.png';
+const KHINT_POWER_DEFAULT_LOGO_URL = '/ads/khint-power-logo.jpg';
+
 const SAFE_RASTER_DATA_IMAGE_RE =
   /^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i;
 const MAX_DATA_IMAGE_LEN = 450_000;
@@ -801,7 +804,7 @@ export function sanitizeAssetOrHttpUrl(value: unknown, maxLen: number = 2048): s
     return SAFE_RASTER_DATA_IMAGE_RE.test(trimmed) ? trimmed : '';
   }
   const capped = trimmed.slice(0, maxLen);
-  // Allow safe local relative asset paths (e.g. /ads/khint-power-logo.jpg) without protocol injection
+  // Allow safe local relative asset paths (e.g. /pwa-192x192.png or /ads/...) without protocol injection
   if (capped.startsWith('/') && !capped.startsWith('//') && !/[<>"'\s]/.test(capped)) {
     return capped;
   }
@@ -1008,18 +1011,34 @@ export function sanitizeCargoPartnerInput(
     };
   }
 
-  const logoUrl =
-    sanitizeAssetOrHttpUrl(body.logoUrl, 2048) ||
-    existingPartner?.logoUrl ||
-    '/ads/khint-power-logo.jpg';
+  const sanitizedIncomingLogo = sanitizeAssetOrHttpUrl(body.logoUrl, 2048);
+  const resolvedIncomingLogo =
+    sanitizedIncomingLogo &&
+    (id === 'khint-power' || sanitizedIncomingLogo !== KHINT_POWER_DEFAULT_LOGO_URL)
+      ? sanitizedIncomingLogo
+      : '';
+  const existingSafeLogo =
+    existingPartner?.logoUrl &&
+    (id === 'khint-power' || existingPartner.logoUrl !== KHINT_POWER_DEFAULT_LOGO_URL)
+      ? existingPartner.logoUrl
+      : DEFAULT_CARGO_LOGO_URL;
+  const logoUrl = resolvedIncomingLogo || existingSafeLogo;
   const requestedFallback = sanitizeAssetOrHttpUrl(body.fallbackLogoUrl, 2048);
-  const existingCompactFallback =
-    existingPartner?.fallbackLogoUrl && !existingPartner.fallbackLogoUrl.startsWith('data:')
-      ? existingPartner.fallbackLogoUrl
-      : '/ads/khint-power-logo.jpg';
-  const fallbackLogoUrl =
-    requestedFallback && (!requestedFallback.startsWith('data:') || requestedFallback.length <= 2048)
+  const safeRequestedFallback =
+    requestedFallback &&
+    (id === 'khint-power' || requestedFallback !== KHINT_POWER_DEFAULT_LOGO_URL)
       ? requestedFallback
+      : '';
+  const existingCompactFallback =
+    existingPartner?.fallbackLogoUrl &&
+    !existingPartner.fallbackLogoUrl.startsWith('data:') &&
+    (id === 'khint-power' || existingPartner.fallbackLogoUrl !== KHINT_POWER_DEFAULT_LOGO_URL)
+      ? existingPartner.fallbackLogoUrl
+      : DEFAULT_CARGO_LOGO_URL;
+  const fallbackLogoUrl =
+    safeRequestedFallback &&
+    (!safeRequestedFallback.startsWith('data:') || safeRequestedFallback.length <= 2048)
+      ? safeRequestedFallback
       : logoUrl.startsWith('data:')
       ? existingCompactFallback
       : logoUrl;
@@ -1210,6 +1229,18 @@ export function sanitizeCargoRegistrationInput(rawBody: unknown): {
   const city = sanitizeText(body.city, 80) || 'Yangon';
   const country = sanitizeText(body.country, 80) || 'Myanmar';
 
+  if (
+    typeof body.logoUrl === 'string' &&
+    body.logoUrl.trim().toLowerCase().startsWith('data:') &&
+    !sanitizeAssetOrHttpUrl(body.logoUrl, 2048)
+  ) {
+    return {
+      error:
+        'Uploaded logo image exceeds the maximum supported size (450 KB) or uses an unsupported image format. Please upload a PNG, JPG, GIF, or WebP image.',
+    };
+  }
+  const uploadedLogoUrl = sanitizeAssetOrHttpUrl(body.logoUrl, 2048) || DEFAULT_CARGO_LOGO_URL;
+
   const { partner, error } = sanitizeCargoPartnerInput({
     name,
     shortName: sanitizeText(body.shortName, 80) || name,
@@ -1217,6 +1248,8 @@ export function sanitizeCargoRegistrationInput(rawBody: unknown): {
     tagline,
     feedText: tagline,
     description,
+    logoUrl: uploadedLogoUrl,
+    fallbackLogoUrl: uploadedLogoUrl.startsWith('data:') ? DEFAULT_CARGO_LOGO_URL : uploadedLogoUrl,
     subscriptionTier: 'free',
     isActive: true,
     serviceRegions: [{ country }],

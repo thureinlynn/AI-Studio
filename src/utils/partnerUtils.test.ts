@@ -9,6 +9,7 @@ import {
   buildPartnerMatchGroupKey,
   CARGO_DIRECTORY_PAGE_SIZE,
   CARGO_SCROLL_BATCH_SIZE,
+  DEFAULT_LUUKYONE_LOGO_URL,
   ensureUniquePartnerId,
   filterMatchingCargoPartners,
   findDidYouMeanPartnerSuggestion,
@@ -17,11 +18,14 @@ import {
   getNextCargoVisibleCount,
   getRelevantFreightModesForSearch,
   isContinuingSearchQuery,
+  KHINT_POWER_LOGO_URL,
   mergeCargoPartnerLists,
   normalizeServiceItemsList,
   paginateCargoItems,
   randomizeCargoPartnersAlternately,
   removeServiceItemAt,
+  resolveCargoPartnerFallbackLogoUrl,
+  resolveCargoPartnerLogoUrl,
   sanitizePhoneDialInput,
   searchCargoPartnersDirectory,
   sliceCargoItemsForScroll,
@@ -893,4 +897,46 @@ test('buildPaginationTokens caps rendered tokens to avoid mobile overflow on lar
       assert.ok(tokens.includes(page));
     }
   }
+});
+
+test('new and un-uploaded Cargo partners default to LuuKyone Logo instead of Khint Power Cargo logo', () => {
+  assert.equal(DEFAULT_LUUKYONE_LOGO_URL, '/pwa-192x192.png');
+
+  // Empty or legacy Khint Power default on other cargo IDs falls back to LuuKyone Logo
+  assert.equal(resolveCargoPartnerLogoUrl('forward-tes', ''), DEFAULT_LUUKYONE_LOGO_URL);
+  assert.equal(resolveCargoPartnerLogoUrl('forward-tes', KHINT_POWER_LOGO_URL), DEFAULT_LUUKYONE_LOGO_URL);
+  assert.equal(resolveCargoPartnerFallbackLogoUrl('forward-tes', KHINT_POWER_LOGO_URL, ''), DEFAULT_LUUKYONE_LOGO_URL);
+
+  // Khint Power itself retains its own logo
+  assert.equal(resolveCargoPartnerLogoUrl('khint-power', KHINT_POWER_LOGO_URL), KHINT_POWER_LOGO_URL);
+  assert.equal(
+    resolveCargoPartnerFallbackLogoUrl('khint-power', KHINT_POWER_LOGO_URL, KHINT_POWER_LOGO_URL),
+    KHINT_POWER_LOGO_URL
+  );
+
+  // Uploaded data URI keeps primary uploaded image and uses LuuKyone Logo as compact fallback
+  const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAY=';
+  assert.equal(resolveCargoPartnerLogoUrl('forward-tes', dataUrl), dataUrl);
+  assert.equal(resolveCargoPartnerFallbackLogoUrl('forward-tes', KHINT_POWER_LOGO_URL, dataUrl), DEFAULT_LUUKYONE_LOGO_URL);
+
+  // mergeCargoPartnerLists normalizes any legacy Khint Power default logos on other partners
+  const merged = mergeCargoPartnerLists({
+    defaults: CARGO_PARTNERS,
+    localPartners: [],
+    serverPartners: [
+      {
+        ...CARGO_PARTNERS[0],
+        id: 'new-cargo-account',
+        name: 'New Cargo Account',
+        logoUrl: KHINT_POWER_LOGO_URL,
+        fallbackLogoUrl: KHINT_POWER_LOGO_URL,
+      },
+    ],
+    firestorePartners: [],
+  });
+  const khint = merged.find((p) => p.id === 'khint-power');
+  const other = merged.find((p) => p.id === 'new-cargo-account');
+  assert.equal(khint?.logoUrl, KHINT_POWER_LOGO_URL);
+  assert.equal(other?.logoUrl, DEFAULT_LUUKYONE_LOGO_URL);
+  assert.equal(other?.fallbackLogoUrl, DEFAULT_LUUKYONE_LOGO_URL);
 });

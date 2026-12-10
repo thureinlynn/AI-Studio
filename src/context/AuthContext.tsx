@@ -41,6 +41,7 @@ export interface CargoRegistrationPayload {
   whatsapp?: string;
   tagline?: string;
   addressLine?: string;
+  logoUrl?: string;
 }
 
 export interface AuthContextType {

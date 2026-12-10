@@ -25,11 +25,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { normalizeImageInputUrl } from '../utils/adUtils';
-import {
-  compressImageToDataUrl,
-  isSupabaseConfigured,
-  uploadCargoPartnerAvatar,
-} from '../utils/supabaseStorage';
+import { compressImageToDataUrl } from '../utils/supabaseStorage';
 import { PartnerLogoImg } from './PartnerLogoImg';
 import { CountryFlag, CountryFlagByName } from './CountrySelect';
 import {
@@ -41,6 +37,7 @@ import {
   removeCountryFromRegionsText,
 } from '../data/countries';
 import {
+  DEFAULT_LUUKYONE_LOGO_URL,
   LUUKYONE_FACEBOOK_PAGE_URL,
   appendServicesFromInput,
   applySanitizedDialPaste,
@@ -48,6 +45,8 @@ import {
   normalizeCargoLoginIdentifier,
   normalizeServiceItemsList,
   removeServiceItemAt,
+  resolveCargoPartnerFallbackLogoUrl,
+  resolveCargoPartnerLogoUrl,
   sanitizePhoneDialInput,
 } from '../utils/partnerUtils';
 
@@ -79,8 +78,8 @@ const createEmptyPartnerDraft = (): CargoPartner => ({
   tagline: 'International Air Cargo & Logistics',
   feedText: 'Cargo & Logistics',
   description: '',
-  logoUrl: '/ads/khint-power-logo.jpg',
-  fallbackLogoUrl: '/ads/khint-power-logo.jpg',
+  logoUrl: DEFAULT_LUUKYONE_LOGO_URL,
+  fallbackLogoUrl: DEFAULT_LUUKYONE_LOGO_URL,
   websiteUrl: '',
   establishedYear: String(new Date().getFullYear()),
   isActive: true,
@@ -175,29 +174,25 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
     }
   }, [initialCredential?.identifier, initialCredential?.username, initialCredential?.email]);
 
+  const logoFileInputRef = useRef<HTMLInputElement>(null);
+
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size >= 5 * 1024 * 1024) {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file) {
+      inputEl.value = '';
+      return;
+    }
+    if (file.size >= 15 * 1024 * 1024) {
       setUploadNote(null);
-      setErrorMsg('Image file size must be less than 5 MB.');
+      setErrorMsg('Image file size must be smaller than 15 MB.');
+      inputEl.value = '';
       return;
     }
     setErrorMsg(null);
     setUploadNote(null);
     setIsUploadingLogo(true);
     try {
-      if (isSupabaseConfigured) {
-        try {
-          const publicUrl = await uploadCargoPartnerAvatar(file, id.trim() || 'cargo-partner');
-          setLogoUrl(publicUrl);
-          setUploadNote('Logo uploaded to storage. Click Save Changes below to apply.');
-          return;
-        } catch (err: any) {
-          console.warn('Supabase upload fallback to compressed image:', err);
-        }
-      }
       const compressedDataUrl = await compressImageToDataUrl(file);
       setLogoUrl(compressedDataUrl);
       setUploadNote('Image compressed & ready — click Save Cargo Service below to apply.');
@@ -205,6 +200,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       setErrorMsg(err?.message || 'Failed to read selected image file.');
     } finally {
       setIsUploadingLogo(false);
+      inputEl.value = '';
     }
   };
 
@@ -218,7 +214,7 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
   const [tagline, setTagline] = useState(initial.tagline || '');
   const [feedText, setFeedText] = useState(initial.feedText || initial.tagline || '');
   const [description, setDescription] = useState(initial.description || '');
-  const [logoUrl, setLogoUrl] = useState(initial.logoUrl || '');
+  const [logoUrl, setLogoUrl] = useState(() => resolveCargoPartnerLogoUrl(initial.id, initial.logoUrl));
   const [websiteUrl, setWebsiteUrl] = useState(initial.websiteUrl || '');
   const [establishedYear, setEstablishedYear] = useState(initial.establishedYear || '');
   const [isActive, setIsActive] = useState(initial.isActive !== false);
@@ -533,15 +529,12 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       tagline: tagline.trim() || 'International Air Cargo & Logistics',
       feedText: feedText.trim() || tagline.trim() || 'Cargo & Logistics',
       description: description.trim(),
-      logoUrl: normalizeImageInputUrl(logoUrl) || '/ads/khint-power-logo.jpg',
-      fallbackLogoUrl: (() => {
-        const normalizedLogo = normalizeImageInputUrl(logoUrl) || '/ads/khint-power-logo.jpg';
-        const compactInitialFallback =
-          initial.fallbackLogoUrl && !initial.fallbackLogoUrl.startsWith('data:')
-            ? initial.fallbackLogoUrl
-            : '/ads/khint-power-logo.jpg';
-        return normalizedLogo.startsWith('data:') ? compactInitialFallback : normalizedLogo;
-      })(),
+      logoUrl: resolveCargoPartnerLogoUrl(initial.id || id, normalizeImageInputUrl(logoUrl)),
+      fallbackLogoUrl: resolveCargoPartnerFallbackLogoUrl(
+        initial.id || id,
+        initial.fallbackLogoUrl,
+        normalizeImageInputUrl(logoUrl)
+      ),
       websiteUrl: normalizedWebsiteUrl,
       establishedYear: establishedYear.trim(),
       ...(!isOwnerMode ? { isActive, subscriptionTier } : {}),
@@ -836,20 +829,29 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300">
-                      Logo URL or Upload Image (&lt; 5MB)
+                    <label
+                      htmlFor="cargo-editor-logo-file-input"
+                      className="block font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Logo URL or Upload Image
                     </label>
-                    <label className="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer flex items-center gap-1">
-                      <span>{isUploadingLogo ? 'Uploading...' : 'Upload File'}</span>
+                    <div
+                      className={`relative overflow-hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 cursor-pointer select-none ${
+                        isUploadingLogo ? 'opacity-50 pointer-events-none' : ''
+                      }`}
+                    >
+                      <span className="pointer-events-none">{isUploadingLogo ? 'Uploading...' : 'Upload File'}</span>
                       <input
+                        id="cargo-editor-logo-file-input"
+                        ref={logoFileInputRef}
                         type="file"
                         accept="image/*"
                         disabled={isUploadingLogo}
                         aria-label="Upload cargo service logo image"
-                        className="sr-only"
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                         onChange={handleImageFileChange}
                       />
-                    </label>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <input
@@ -860,20 +862,17 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                         setLogoUrl(e.target.value);
                         setUploadNote(null);
                       }}
-                      placeholder="/ads/khint-power-logo.jpg or upload..."
+                      placeholder="https://... or attach image file"
                       className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
                     />
-                    <label className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-0.5 cursor-pointer hover:border-sky-500 transition-colors" title="Click to upload image file (< 5MB)">
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={isUploadingLogo}
-                        aria-label="Upload cargo logo from preview"
-                        className="sr-only"
-                        onChange={handleImageFileChange}
-                      />
+                    <label
+                      htmlFor="cargo-editor-logo-file-input"
+                      aria-label="Attach cargo logo from preview"
+                      title="Click to upload image file"
+                      className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-0.5 cursor-pointer hover:border-sky-500 transition-colors"
+                    >
                       <PartnerLogoImg
-                        logoUrl={logoUrl}
+                        logoUrl={logoUrl || DEFAULT_LUUKYONE_LOGO_URL}
                         alt="Logo preview"
                         className="w-full h-full object-contain rounded-lg"
                         fallback={<Truck className="w-4 h-4 text-slate-400" />}

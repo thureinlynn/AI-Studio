@@ -1,6 +1,10 @@
 import type { CargoPartner, PartnerFreightMode } from '../types/partner';
 import type { TripFilters } from '../types/trip';
-import { getRelevantFreightModesForSearch } from './partnerUtils';
+import {
+  getRelevantFreightModesForSearch,
+  resolveCargoPartnerFallbackLogoUrl,
+  resolveCargoPartnerLogoUrl,
+} from './partnerUtils';
 
 // Feed placement: 320x50 iframe banner
 export const ADSTERRA_BANNER_KEY = 'd13f09e326ea9306377915a20333ddd5';
@@ -91,8 +95,8 @@ export function cargoPartnerToCustomFeedAd(partner: CargoPartner): CustomFeedAd 
     id: `custom-ad-${partner.id}`,
     category: 'cargo_partner',
     partnerId: partner.id,
-    logoUrl: partner.logoUrl || partner.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
-    fallbackLogoUrl: partner.fallbackLogoUrl || partner.logoUrl,
+    logoUrl: resolveCargoPartnerLogoUrl(partner.id, partner.logoUrl || partner.fallbackLogoUrl),
+    fallbackLogoUrl: resolveCargoPartnerFallbackLogoUrl(partner.id, partner.fallbackLogoUrl, partner.logoUrl),
     title: partner.name,
     text:
       partner.feedText ||
@@ -121,8 +125,8 @@ export function cargoPartnerFreightModeToFeedAd(
     category: 'cargo_freight_mode',
     partnerId: partner.id,
     partnerName: partner.name,
-    logoUrl: partner.logoUrl || partner.fallbackLogoUrl || '/ads/khint-power-logo.jpg',
-    fallbackLogoUrl: partner.fallbackLogoUrl || partner.logoUrl,
+    logoUrl: resolveCargoPartnerLogoUrl(partner.id, partner.logoUrl || partner.fallbackLogoUrl),
+    fallbackLogoUrl: resolveCargoPartnerFallbackLogoUrl(partner.id, partner.fallbackLogoUrl, partner.logoUrl),
     title: freightMode.title || partner.name,
     text: [freightMode.transitTime, freightMode.cutOffSchedule].filter(Boolean).join(' · ') || partner.tagline || 'Freight & Schedule',
     href,

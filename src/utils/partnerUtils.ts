@@ -5,6 +5,41 @@ import { COUNTRIES } from '../data/countries';
 import { POPULAR_CITIES } from '../data/cities';
 import { parseSmartSearchQuery, resolveLocationEntity, stripSearchEdgeSymbols } from './searchEngine';
 
+export const DEFAULT_LUUKYONE_LOGO_URL = '/pwa-192x192.png';
+export const KHINT_POWER_PARTNER_ID = 'khint-power';
+export const KHINT_POWER_LOGO_URL = '/ads/khint-power-logo.jpg';
+
+export function isLegacyKhintPowerDefaultLogo(partnerId?: string, url?: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const cleanId = (partnerId || '').trim().toLowerCase();
+  return cleanId !== KHINT_POWER_PARTNER_ID && url.trim() === KHINT_POWER_LOGO_URL;
+}
+
+export function resolveCargoPartnerLogoUrl(partnerId?: string, rawLogoUrl?: string): string {
+  const trimmed = typeof rawLogoUrl === 'string' ? rawLogoUrl.trim() : '';
+  if (!trimmed || isLegacyKhintPowerDefaultLogo(partnerId, trimmed)) {
+    return DEFAULT_LUUKYONE_LOGO_URL;
+  }
+  return trimmed;
+}
+
+export function resolveCargoPartnerFallbackLogoUrl(
+  partnerId?: string,
+  rawFallbackUrl?: string,
+  resolvedLogoUrl?: string
+): string {
+  const trimmedFallback = typeof rawFallbackUrl === 'string' ? rawFallbackUrl.trim() : '';
+  if (
+    trimmedFallback &&
+    !trimmedFallback.startsWith('data:') &&
+    !isLegacyKhintPowerDefaultLogo(partnerId, trimmedFallback)
+  ) {
+    return trimmedFallback;
+  }
+  const primary = resolveCargoPartnerLogoUrl(partnerId, resolvedLogoUrl);
+  return primary.startsWith('data:') ? DEFAULT_LUUKYONE_LOGO_URL : primary;
+}
+
 const FREIGHT_MODE_SEARCH_LABELS: Record<PartnerFreightMode['mode'], string> = {
   air: 'Air Freight',
   sea: 'Sea Freight',
@@ -731,10 +766,19 @@ export function mergeCargoPartnerLists({
         continue;
       }
 
+      const normalizedId = raw.id.trim().toLowerCase();
+      const normalizedLogo = resolveCargoPartnerLogoUrl(normalizedId, raw.logoUrl);
+      const normalizedFallback = resolveCargoPartnerFallbackLogoUrl(
+        normalizedId,
+        raw.fallbackLogoUrl,
+        normalizedLogo
+      );
       const normalized: CargoPartner = {
         ...raw,
-        id: raw.id.trim().toLowerCase(),
+        id: normalizedId,
         isActive: raw.isActive !== false,
+        logoUrl: normalizedLogo,
+        fallbackLogoUrl: normalizedFallback,
       };
 
       const existing = byId.get(key);
