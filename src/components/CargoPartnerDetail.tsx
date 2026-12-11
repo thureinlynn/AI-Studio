@@ -15,13 +15,14 @@ import {
   formatViberUrl,
   formatWhatsAppUrl,
   getFacebookDisplay,
-  sanitizeExternalHttpUrl,
 } from '../utils/tripUtils';
 import {
   DEFAULT_LUUKYONE_LOGO_URL,
   LUUKYONE_FACEBOOK_PAGE_URL,
+  formatPartnerWebsiteDisplay,
   hasCargoPartnerSubscription,
   resolveCargoPartnerFallbackLogoUrl,
+  resolveSafePartnerWebsiteUrl,
 } from '../utils/partnerUtils';
 import { CountryFlagByName } from './CountrySelect';
 import { normalizeImageInputUrl } from '../utils/adUtils';
@@ -118,6 +119,8 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
   };
 
   const prefilledInquiry = `Hello ${partner.shortName || partner.name}, I found your Cargo Service profile on LuuKyone and would like to inquire about shipping rates and warehouse drop-off.`;
+  const safeWebsiteUrl = useMemo(() => resolveSafePartnerWebsiteUrl(partner.websiteUrl), [partner.websiteUrl]);
+  const websiteDisplay = useMemo(() => formatPartnerWebsiteDisplay(safeWebsiteUrl), [safeWebsiteUrl]);
   const canonicalUrl = formatCanonicalUrl(null, null, partner.id);
   const partnerJsonLd = generatePartnerJsonLd(partner);
 
@@ -263,7 +266,11 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
 
       {/* Company Hero Profile Card */}
       <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-xs mb-8">
-        <div className="flex flex-col md:flex-row md:items-start gap-6">
+        <div
+          className={`grid grid-cols-[auto_1fr] gap-x-4 sm:gap-x-6 gap-y-4 sm:gap-y-5 items-start ${
+            safeWebsiteUrl ? 'md:grid-cols-[auto_1fr_auto]' : 'md:grid-cols-[auto_1fr]'
+          }`}
+        >
           {/* Company Logo */}
           {canEditLogo ? (
             <button
@@ -276,7 +283,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
               }}
               aria-label="Edit service logo"
               title="Click to change logo (URL or upload image)"
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2 relative group cursor-pointer hover:border-sky-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              className="col-start-1 row-start-1 w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2 relative group cursor-pointer hover:border-sky-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <PartnerLogoImg
                 logoUrl={partner.logoUrl}
@@ -294,7 +301,7 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
               </span>
             </button>
           ) : (
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2">
+            <div className="col-start-1 row-start-1 w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 overflow-hidden flex items-center justify-center p-2">
               <PartnerLogoImg
                 logoUrl={partner.logoUrl}
                 fallbackLogoUrl={partner.fallbackLogoUrl}
@@ -309,8 +316,41 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
             </div>
           )}
 
+          {/* Official Website Small Corner Button + Site Address Text (Top-Right Opposite Logo) */}
+          {safeWebsiteUrl && (
+            <div className="col-start-2 row-start-1 md:col-start-3 md:row-start-1 md:max-w-[220px] w-full min-w-0 flex flex-col items-end gap-1.5 justify-self-end">
+              <a
+                href={safeWebsiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="partner-hero-website-btn"
+                title={safeWebsiteUrl}
+                onClick={() =>
+                  trackConversion('contact_partner', {
+                    channel: 'website',
+                    partnerId: partner.id,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold shadow-xs shadow-blue-600/20 transition-all whitespace-nowrap"
+              >
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span>Website</span>
+                <ExternalLink className="w-3 h-3 shrink-0 opacity-90" />
+              </a>
+              {websiteDisplay && (
+                <span
+                  data-testid="partner-hero-website-address"
+                  title={safeWebsiteUrl}
+                  className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-right max-w-full truncate"
+                >
+                  {websiteDisplay}
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Company Title, Category & Overview */}
-          <div className="flex-1 min-w-0 space-y-3">
+          <div className="col-span-2 row-start-2 md:col-span-1 md:col-start-2 md:row-start-1 min-w-0 space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5 font-bold text-amber-700 dark:text-amber-300">
                 <Truck className="w-3.5 h-3.5" />
@@ -335,14 +375,16 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
             </p>
 
             {/* Core Services List (Clean Unboxed Typography) */}
-            <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-              {partner.servicesOffered.map((service) => (
-                <span key={service} className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>{service}</span>
-                </span>
-              ))}
-            </div>
+            {partner.servicesOffered.length > 0 && (
+              <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                {partner.servicesOffered.map((service) => (
+                  <span key={service} className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{service}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -875,17 +917,23 @@ export const CargoPartnerDetail: React.FC<CargoPartnerDetailProps> = ({ partner 
             )}
 
             {/* Optional Website Link */}
-            {partner.websiteUrl && sanitizeExternalHttpUrl(partner.websiteUrl) && (
+            {safeWebsiteUrl && (
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
                 <a
-                  href={sanitizeExternalHttpUrl(partner.websiteUrl)}
+                  href={safeWebsiteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() =>
+                    trackConversion('contact_partner', {
+                      channel: 'website',
+                      partnerId: partner.id,
+                    })
+                  }
                   className="w-full min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-2 transition-colors"
                 >
-                  <Globe className="w-4 h-4" />
+                  <Globe className="w-4 h-4 shrink-0" />
                   <span>Visit Official Website</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </a>
               </div>
             )}

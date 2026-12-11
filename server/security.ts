@@ -1042,7 +1042,20 @@ export function sanitizeCargoPartnerInput(
       : logoUrl.startsWith('data:')
       ? existingCompactFallback
       : logoUrl;
-  const websiteUrl = sanitizeHttpUrl(body.websiteUrl, 300);
+  const hasWebsiteField = Object.prototype.hasOwnProperty.call(body, 'websiteUrl');
+  const rawWebsiteInput = typeof body.websiteUrl === 'string' ? body.websiteUrl.trim().slice(0, 300) : '';
+  const candidateWebsiteUrl =
+    rawWebsiteInput &&
+    !/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(rawWebsiteInput) &&
+    rawWebsiteInput.includes('.') &&
+    !/\s/.test(rawWebsiteInput) &&
+    !rawWebsiteInput.startsWith('/') &&
+    !rawWebsiteInput.startsWith('.')
+      ? `https://${rawWebsiteInput}`
+      : rawWebsiteInput;
+  const websiteUrl = hasWebsiteField
+    ? sanitizeHttpUrl(candidateWebsiteUrl, 300)
+    : sanitizeHttpUrl(existingPartner?.websiteUrl, 300);
   const email = sanitizeText(rawContacts.email, 160).toLowerCase();
   const nowIso = new Date().toISOString();
 
@@ -1075,7 +1088,7 @@ export function sanitizeCargoPartnerInput(
     description,
     logoUrl,
     fallbackLogoUrl,
-    ...(websiteUrl ? { websiteUrl } : {}),
+    ...(hasWebsiteField ? { websiteUrl } : websiteUrl ? { websiteUrl } : {}),
     ...(sanitizeText(body.establishedYear, 16) ? { establishedYear: sanitizeText(body.establishedYear, 16) } : {}),
     isActive: body.isActive !== false,
     subscriptionTier: resolvedSubscriptionTier,

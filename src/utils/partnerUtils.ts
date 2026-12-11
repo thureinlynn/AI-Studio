@@ -40,6 +40,55 @@ export function resolveCargoPartnerFallbackLogoUrl(
   return primary.startsWith('data:') ? DEFAULT_LUUKYONE_LOGO_URL : primary;
 }
 
+/**
+ * Normalizes and validates an optional external Cargo Service website URL.
+ * Automatically promotes scheme-less hostnames (e.g. "www.example.com") to HTTPS
+ * while blocking unsafe URI schemes (javascript:, data:, vbscript:, etc.) and non-domain text.
+ */
+export function resolveSafePartnerWebsiteUrl(rawUrl?: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('.')) {
+    return '';
+  }
+
+  const hasExplicitScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(trimmed);
+  if (hasExplicitScheme && !/^https?:\/\//i.test(trimmed)) {
+    return '';
+  }
+
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return '';
+    }
+    const host = parsed.hostname.trim().toLowerCase();
+    if (!host || !host.includes('.') || host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+      return '';
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Formats a safe Cargo Service website URL into a compact display label (e.g. "example.com/path").
+ */
+export function formatPartnerWebsiteDisplay(rawUrl?: string): string {
+  const safeUrl = resolveSafePartnerWebsiteUrl(rawUrl);
+  if (!safeUrl) return '';
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const path = parsed.pathname.replace(/\/+$/, '');
+    return `${host}${path}`;
+  } catch {
+    return '';
+  }
+}
+
 const FREIGHT_MODE_SEARCH_LABELS: Record<PartnerFreightMode['mode'], string> = {
   air: 'Air Freight',
   sea: 'Sea Freight',
@@ -837,6 +886,7 @@ export function arePartnerListsEquivalent(
       a[i].isActive !== b[i].isActive ||
       a[i].logoUrl !== b[i].logoUrl ||
       a[i].fallbackLogoUrl !== b[i].fallbackLogoUrl ||
+      (a[i].websiteUrl || '') !== (b[i].websiteUrl || '') ||
       (a[i].freightModes?.length || 0) !== (b[i].freightModes?.length || 0) ||
       (a[i].serviceRegions?.length || 0) !== (b[i].serviceRegions?.length || 0) ||
       JSON.stringify(a[i].freightModes || []) !== JSON.stringify(b[i].freightModes || [])

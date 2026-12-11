@@ -47,6 +47,7 @@ import {
   removeServiceItemAt,
   resolveCargoPartnerFallbackLogoUrl,
   resolveCargoPartnerLogoUrl,
+  resolveSafePartnerWebsiteUrl,
   sanitizePhoneDialInput,
 } from '../utils/partnerUtils';
 
@@ -445,8 +446,11 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       }
     };
 
-    const normalizedWebsiteUrl = normalizeOptionalHttpUrl(websiteUrl);
-    if (normalizedWebsiteUrl === null) {
+    const trimmedWebsiteInput = websiteUrl.trim();
+    const normalizedWebsiteUrl = trimmedWebsiteInput
+      ? resolveSafePartnerWebsiteUrl(trimmedWebsiteInput)
+      : '';
+    if (trimmedWebsiteInput && !normalizedWebsiteUrl) {
       setErrorMsg('Please enter a valid Website URL (e.g. https://example.com).');
       setTab('general');
       return;

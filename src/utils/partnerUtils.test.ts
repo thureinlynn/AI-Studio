@@ -26,6 +26,8 @@ import {
   removeServiceItemAt,
   resolveCargoPartnerFallbackLogoUrl,
   resolveCargoPartnerLogoUrl,
+  resolveSafePartnerWebsiteUrl,
+  formatPartnerWebsiteDisplay,
   sanitizePhoneDialInput,
   searchCargoPartnersDirectory,
   sliceCargoItemsForScroll,
@@ -939,4 +941,35 @@ test('new and un-uploaded Cargo partners default to LuuKyone Logo instead of Khi
   assert.equal(khint?.logoUrl, KHINT_POWER_LOGO_URL);
   assert.equal(other?.logoUrl, DEFAULT_LUUKYONE_LOGO_URL);
   assert.equal(other?.fallbackLogoUrl, DEFAULT_LUUKYONE_LOGO_URL);
+});
+
+test('resolveSafePartnerWebsiteUrl and formatPartnerWebsiteDisplay normalize safe domains and block unsafe schemes', () => {
+  assert.equal(resolveSafePartnerWebsiteUrl(''), '');
+  assert.equal(resolveSafePartnerWebsiteUrl('   '), '');
+  assert.equal(resolveSafePartnerWebsiteUrl('https://fcstradingcompany.com/'), 'https://fcstradingcompany.com/');
+  assert.equal(resolveSafePartnerWebsiteUrl('http://mcargo.us/track'), 'http://mcargo.us/track');
+  assert.equal(resolveSafePartnerWebsiteUrl('www.nyseashipping.com'), 'https://www.nyseashipping.com/');
+  assert.equal(resolveSafePartnerWebsiteUrl('jjcargoexpress.net'), 'https://jjcargoexpress.net/');
+
+  // Unsafe schemes or non-domain strings are rejected
+  assert.equal(resolveSafePartnerWebsiteUrl('javascript:alert(1)'), '');
+  assert.equal(resolveSafePartnerWebsiteUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(resolveSafePartnerWebsiteUrl('ftp://files.example.com'), '');
+  assert.equal(resolveSafePartnerWebsiteUrl('not a website'), '');
+  assert.equal(resolveSafePartnerWebsiteUrl('none'), '');
+  assert.equal(resolveSafePartnerWebsiteUrl('/relative/path'), '');
+
+  // Clean display label formatting
+  assert.equal(formatPartnerWebsiteDisplay('https://fcstradingcompany.com/'), 'fcstradingcompany.com');
+  assert.equal(formatPartnerWebsiteDisplay('www.nyseashipping.com/'), 'nyseashipping.com');
+  assert.equal(
+    formatPartnerWebsiteDisplay('https://www.instagram.com/mnk_air_cargo'),
+    'instagram.com/mnk_air_cargo'
+  );
+  assert.equal(formatPartnerWebsiteDisplay('javascript:alert(1)'), '');
+
+  // List equivalence detects websiteUrl changes even when other fields match
+  const baseA = { ...CARGO_PARTNERS[0], websiteUrl: '' };
+  const baseB = { ...CARGO_PARTNERS[0], websiteUrl: 'https://khintpower.example.com/' };
+  assert.equal(arePartnerListsEquivalent([baseA], [baseB]), false);
 });

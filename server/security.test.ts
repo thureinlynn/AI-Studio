@@ -555,7 +555,8 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
   assert.equal(updated.partner.logoUrl, validPngDataUrl);
   assert.equal(updated.partner.fallbackLogoUrl, validPngDataUrl);
 
-  // Updating with a >512 char HTTPS URL persists cleanly without falling back to the old logo
+  // Updating with a >512 char HTTPS URL persists cleanly without falling back to the old logo,
+  // and preserves existing websiteUrl when omitted from a partial payload
   const updatedWithLongUrl = sanitizeCargoPartnerInput(
     {
       name: 'Mandalay Rapid Cargo Updated',
@@ -566,6 +567,28 @@ test('sanitizeCargoPartnerInput validates required fields, sanitizes URLs/IDs, a
     updated.partner
   );
   assert.equal(updatedWithLongUrl.partner?.logoUrl, longHttpsUrl);
+  assert.equal(updatedWithLongUrl.partner?.websiteUrl, 'https://mandalaycargo.example.com/');
+
+  // Scheme-less domain is promoted to HTTPS, and explicit empty string clears websiteUrl
+  const updatedSchemeLessWebsite = sanitizeCargoPartnerInput(
+    {
+      name: 'Mandalay Rapid Cargo Updated',
+      description: 'Updated network coverage.',
+      websiteUrl: 'www.mandalaycargo.com',
+    },
+    updatedWithLongUrl.partner
+  );
+  assert.equal(updatedSchemeLessWebsite.partner?.websiteUrl, 'https://www.mandalaycargo.com/');
+
+  const clearedWebsite = sanitizeCargoPartnerInput(
+    {
+      name: 'Mandalay Rapid Cargo Updated',
+      description: 'Updated network coverage.',
+      websiteUrl: '',
+    },
+    updatedSchemeLessWebsite.partner
+  );
+  assert.equal(clearedWebsite.partner?.websiteUrl, '');
 });
 
 test('findServerDuplicateActiveTrip prevents matching-announcement duplicates while allowing distinct trips on same route/date', () => {
