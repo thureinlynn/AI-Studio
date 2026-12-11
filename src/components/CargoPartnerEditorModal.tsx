@@ -452,7 +452,9 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
       : '';
     if (trimmedWebsiteInput && !normalizedWebsiteUrl) {
       setErrorMsg('Please enter a valid Website URL (e.g. https://example.com).');
-      setTab('general');
+      if (tab !== 'contacts') {
+        setTab('general');
+      }
       return;
     }
 
@@ -890,10 +892,25 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                   )}
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Website URL (optional)
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="cargo-editor-website-input"
+                      className="block font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Website URL (optional)
+                    </label>
+                    {websiteUrl.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setWebsiteUrl('')}
+                        className="text-[11px] font-semibold text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                   <input
+                    id="cargo-editor-website-input"
                     type="text"
                     maxLength={300}
                     value={websiteUrl}
@@ -1839,17 +1856,48 @@ export const CargoPartnerEditorModal: React.FC<CargoPartnerEditorModalProps> = (
                   ))}
                 </div>
 
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Contact Email (optional)
-                  </label>
-                  <input
-                    type="email"
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
-                    placeholder="support@partner.com"
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Contact Email (optional)
+                    </label>
+                    <input
+                      type="email"
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      placeholder="support@partner.com"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label
+                        htmlFor="cargo-editor-contacts-website-input"
+                        className="block font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Website URL (optional)
+                      </label>
+                      {websiteUrl.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setWebsiteUrl('')}
+                          className="text-[11px] font-semibold text-slate-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="cargo-editor-contacts-website-input"
+                      type="text"
+                      maxLength={300}
+                      value={websiteUrl}
+                      onChange={(e) => setWebsiteUrl(e.target.value)}
+                      placeholder="https://example.com"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-slate-900 dark:text-white"
+                    />
+                  </div>
                 </div>
               </div>
 
