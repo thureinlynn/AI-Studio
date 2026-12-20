@@ -67,86 +67,7 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
   const resolvedSlotKey = slotKey || instanceId;
 
   useEffect(() => {
-    if (customAd || variant !== 'detail') return;
-    const hostEl = hostRef.current;
-    if (!hostEl) return;
-
-    if (variant === 'detail') {
-      // Trip Detail: Native Banner (<script async data-cfasync="false" src="...21/a0dcee..."> + <div id="container-a0dcee...">)
-      if (hostEl.querySelector(`[${NATIVE_CONTAINER_DATA_ATTR}]`)) {
-        return;
-      }
-
-      const existingPrimary = document.getElementById(ADSTERRA_NATIVE_CONTAINER_ID);
-      const containerEl = document.createElement('div');
-      containerEl.setAttribute(NATIVE_CONTAINER_DATA_ATTR, resolvedSlotKey);
-      containerEl.className = 'w-full min-h-[120px] flex items-center justify-center';
-      containerEl.id = !existingPrimary
-        ? ADSTERRA_NATIVE_CONTAINER_ID
-        : `${ADSTERRA_NATIVE_CONTAINER_ID}-${resolvedSlotKey.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-
-      const existingScript = document.querySelector<HTMLScriptElement>(
-        `script[${NATIVE_SCRIPT_DATA_ATTR}="${ADSTERRA_NATIVE_CONTAINER_ID}"]`
-      );
-
-      let appendedScript: HTMLScriptElement | null = null;
-      if (!existingScript) {
-        const scriptEl = document.createElement('script');
-        scriptEl.async = true;
-        scriptEl.setAttribute('async', 'async');
-        scriptEl.setAttribute('data-cfasync', 'false');
-        scriptEl.setAttribute(NATIVE_SCRIPT_DATA_ATTR, ADSTERRA_NATIVE_CONTAINER_ID);
-        scriptEl.src = ADSTERRA_NATIVE_SCRIPT_SRC;
-        scriptEl.onerror = () => {};
-        hostEl.appendChild(scriptEl);
-        appendedScript = scriptEl;
-      }
-
-      hostEl.appendChild(containerEl);
-
-      return () => {
-        if (appendedScript && appendedScript.parentNode) {
-          appendedScript.parentNode.removeChild(appendedScript);
-        }
-        if (containerEl.parentNode) {
-          containerEl.parentNode.removeChild(containerEl);
-        }
-      };
-    }
-
-    // Main Feed: 320x50 iframe banner
-    if (hostEl.querySelector(`iframe[${IFRAME_DATA_ATTR}]`)) {
-      return;
-    }
-
-    const iframeEl = document.createElement('iframe');
-    iframeEl.setAttribute(IFRAME_DATA_ATTR, resolvedSlotKey);
-    iframeEl.setAttribute('data-adsterra-key', ADSTERRA_BANNER_KEY);
-    // Isolate third-party ad script from parent origin DOM, cookies, and localStorage
-    iframeEl.setAttribute(
-      'sandbox',
-      'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation'
-    );
-    iframeEl.referrerPolicy = 'no-referrer';
-    iframeEl.title = 'Sponsored advertisement';
-    iframeEl.width = String(ADSTERRA_BANNER_WIDTH);
-    iframeEl.height = String(ADSTERRA_BANNER_HEIGHT);
-    iframeEl.scrolling = 'no';
-    iframeEl.style.border = '0';
-    iframeEl.style.width = `${ADSTERRA_BANNER_WIDTH}px`;
-    iframeEl.style.height = `${ADSTERRA_BANNER_HEIGHT}px`;
-    iframeEl.style.maxWidth = '100%';
-    iframeEl.style.overflow = 'hidden';
-    iframeEl.style.display = 'block';
-    iframeEl.srcdoc = buildAdsterraBannerSrcDoc();
-
-    hostEl.appendChild(iframeEl);
-
-    return () => {
-      if (iframeEl.parentNode) {
-        iframeEl.parentNode.removeChild(iframeEl);
-      }
-    };
+    return;
   }, [variant, resolvedSlotKey, customAd]);
 
   const cardSurfaceClasses =
@@ -445,34 +366,5 @@ export const AdsterraAdCard: React.FC<AdsterraAdCardProps> = ({
     );
   }
 
-  if (variant === 'feed') {
-    return null;
-  }
-
-  return (
-    <aside
-      aria-label="Sponsored advertisement"
-      data-testid="adsterra-ad-card"
-      data-ad-variant={variant}
-      className={`${cardSurfaceClasses} relative flex flex-col justify-between gap-3 transition-colors ${className}`.trim()}
-    >
-      {/* Subtle Top Sponsored Label */}
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-          Partner Recommendation
-        </span>
-        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700/80">
-          Sponsored
-        </span>
-      </div>
-
-      {/* Dynamic Adsterra Container / Iframe Host */}
-      <div className={hostWrapperClasses}>
-        <div
-          ref={hostRef}
-          className="w-full flex items-center justify-center overflow-hidden"
-        />
-      </div>
-    </aside>
-  );
+  return null;
 };

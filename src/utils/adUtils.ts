@@ -268,7 +268,7 @@ export function buildFeedWithAds<T>(
   ads: readonly CustomFeedAd[] = CUSTOM_FEED_ADS,
   options: BuildFeedWithAdsOptions = {}
 ): FeedItem<T>[] {
-  const { appendRemainingAds = true, includeFallbackAds = true } = options;
+  const { appendRemainingAds = true, includeFallbackAds = false } = options;
   const safeInterval = interval > 0 ? Math.floor(interval) : 5;
   const rotatedAds = getRotatedCustomFeedAds(ads, rotationOffset);
   const items: FeedItem<T>[] = [];
