@@ -481,7 +481,7 @@ export const LuuKyoneAssistant: React.FC = () => {
             className="fixed z-50 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 right-3 left-3 md:left-auto md:right-6 md:w-[404px] h-[min(580px,74dvh)] max-h-[calc(100dvh-6.5rem)] md:h-[min(620px,82dvh)] flex flex-col bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/70 rounded-3xl shadow-[0_28px_72px_-16px_rgba(15,23,42,0.34),0_8px_24px_-8px_rgba(37,99,235,0.12)] overflow-hidden animate-assistantSlideUp motion-reduce:animate-none"
           >
           {/* Header */}
-          <div className="relative bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 text-white shrink-0">
+          <div className="relative bg-gradient-to-r from-blue-600 via-blue-600 to-indigo-600 text-white shrink-0">
             {/* Subtle mobile drag handle */}
             <div className="md:hidden pt-2 pb-0.5 flex justify-center" aria-hidden="true">
               <span className="w-9 h-1 rounded-full bg-white/25" />
