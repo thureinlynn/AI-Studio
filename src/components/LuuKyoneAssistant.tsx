@@ -679,6 +679,26 @@ export const LuuKyoneAssistant: React.FC = () => {
                           {msg.pendingTrip.notes}
                         </p>
 
+                        {(msg.pendingTrip.phone || msg.pendingTrip.whatsapp || msg.pendingTrip.viber) && (
+                          <div className="flex flex-wrap gap-1.5 pt-2 text-[11.5px] text-slate-600 dark:text-slate-300">
+                            {msg.pendingTrip.phone && (
+                              <span className="bg-slate-100 dark:bg-slate-700/80 px-2 py-0.5 rounded font-medium">
+                                Phone: {msg.pendingTrip.phone}
+                              </span>
+                            )}
+                            {msg.pendingTrip.whatsapp && (
+                              <span className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded font-medium">
+                                WhatsApp: {msg.pendingTrip.whatsapp}
+                              </span>
+                            )}
+                            {msg.pendingTrip.viber && (
+                              <span className="bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded font-medium">
+                                Viber: {msg.pendingTrip.viber}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {msg.postedTripId ? (
                           <div className="pt-1 flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">

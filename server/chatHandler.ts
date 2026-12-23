@@ -17,7 +17,7 @@ const CREATE_TRIP_TOOL = {
   type: 'function' as const,
   name: 'create_trip',
   description:
-    'Prepare a LuuKyone traveler luggage-sharing trip listing for user confirmation. Call this ONLY when the user wants to post a trip and has provided origin, destination, travelDate (YYYY-MM-DD), availableWeight (kg), and notes (or brief item preference). If any required detail is missing, ask the user politely before calling this tool.',
+    'Prepare a LuuKyone traveler luggage-sharing trip listing for user confirmation. Call this ONLY when the user wants to post a trip and has provided origin, destination, travelDate (YYYY-MM-DD), availableWeight (kg), and notes (announcement / Burmese text paragraphs). If any required detail is missing, ask the user politely before calling this tool.',
   parameters: {
     type: 'object',
     properties: {
@@ -39,7 +39,19 @@ const CREATE_TRIP_TOOL = {
       },
       notes: {
         type: 'string',
-        description: 'Trip announcement or notes (accepted items, meeting area preference, conditions, etc.).',
+        description: 'Trip announcement / description. Copy Myanmar text paragraphs or trip details provided by the user directly into this field.',
+      },
+      phone: {
+        type: 'string',
+        description: 'General phone number or mobile number mentioned by the user for contact.',
+      },
+      whatsapp: {
+        type: 'string',
+        description: 'WhatsApp number or contact explicitly labeled or used for WhatsApp.',
+      },
+      viber: {
+        type: 'string',
+        description: 'Viber number or contact explicitly labeled or used for Viber.',
       },
     },
     required: ['origin', 'destination', 'travelDate', 'availableWeight', 'notes'],
@@ -94,10 +106,14 @@ function buildSystemInstruction(todayIso: string): string {
     '- All parameters (origin, destination, travelDate) are optional. Only include the ones the user actually mentioned, translating Burmese or shorthand city/country names into clean English (e.g., "LA" -> "Los Angeles", "ရန်ကုန်" -> "Yangon", "မြန်မာ" -> "Myanmar").',
     '- Keep your accompanying reply short; the app will display matching Firestore trip cards right underneath your message.',
     '',
-    'Posting trips with the create_trip tool:',
-    '- Required details to create a trip draft: origin, destination, travelDate (YYYY-MM-DD, today or future), availableWeight (kg between 0.5 and 200), and notes (accepted items / short trip note).',
-    '- If the user wants to post a trip and ANY of origin, destination, travelDate, or availableWeight is missing or unclear, politely ask for the missing fields in their language (do NOT invent fake dates or weights).',
-    '- If the user provides origin, destination, travelDate, and availableWeight without notes, you may ask briefly for notes or pass a concise truthful note (e.g. "Personal items & documents").',
+    'Posting trips & handling contacts and announcements with the create_trip tool:',
+    '- Required details to create a trip draft: origin, destination, travelDate (YYYY-MM-DD, today or future), availableWeight (kg between 0.5 and 200), and notes.',
+    '- **Burmese Text Paragraphs & Announcements**: When the user pastes or types Myanmar text paragraphs (e.g. trip details, parcel instructions, pickup rules), copy those paragraphs verbatim or structured into the `notes` (Announcement of the trip) parameter.',
+    '- **Phone Numbers & Messaging Apps**: Identify and distinguish contact numbers carefully:',
+    '  * **WhatsApp**: Numbers labeled with WhatsApp, WA, or provided with WhatsApp context go to `whatsapp`.',
+    '  * **Viber**: Numbers labeled with Viber or provided with Viber context go to `viber`.',
+    '  * **Phone**: General mobile numbers, phone numbers, or numbers without specific messenger labels go to `phone` (and can also be assigned to WhatsApp/Viber if the user says the same number is used for both).',
+    '- If the user wants to post a trip and ANY of origin, destination, travelDate, or availableWeight is missing or unclear, politely ask for the missing fields in their language.',
     '- Never claim the trip is already published! After calling create_trip, tell the user to review the trip card and click the "Confirm & Post Trip" button to publish it to LuuKyone.',
     '- Do not ask users for passwords, API keys, or sensitive payment credentials.',
   ].join('\n');

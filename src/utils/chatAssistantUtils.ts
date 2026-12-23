@@ -11,6 +11,9 @@ export interface PendingTripDraft {
   travelDate: string; // YYYY-MM-DD
   availableWeight: number; // kg (0.5 - 200)
   notes: string;
+  phone?: string;
+  whatsapp?: string;
+  viber?: string;
 }
 
 export interface TripSearchQuery {
@@ -198,7 +201,10 @@ export function validateCreateTripArgs(
   const origin = cleanSingleLine(args.origin, 160);
   const destination = cleanSingleLine(args.destination, 160);
   const travelDate = cleanSingleLine(args.travelDate, 40);
-  const notes = cleanSingleLine(args.notes, 1500);
+  const notes = cleanSingleLine(args.notes, 2000);
+  const phone = cleanSingleLine(args.phone, 80);
+  const whatsapp = cleanSingleLine(args.whatsapp, 80);
+  const viber = cleanSingleLine(args.viber, 80);
 
   let availableWeight = NaN;
   if (typeof args.availableWeight === 'number') {
@@ -256,6 +262,9 @@ export function validateCreateTripArgs(
       travelDate,
       availableWeight: roundedWeight,
       notes: notes || `Flying from ${originLoc.city} to ${destLoc.city} with ${roundedWeight} kg available.`,
+      phone,
+      whatsapp,
+      viber,
     },
   };
 }
@@ -463,12 +472,12 @@ export function buildTripPostFromDraft(
   const nowIso = now.toISOString();
 
   const contacts = {
-    whatsapp: (user.contacts?.whatsapp || '').trim().slice(0, 80),
-    viber: (user.contacts?.viber || '').trim().slice(0, 80),
+    whatsapp: (draft.whatsapp || user.contacts?.whatsapp || '').trim().slice(0, 80),
+    viber: (draft.viber || user.contacts?.viber || '').trim().slice(0, 80),
     telegram: (user.contacts?.telegram || '').trim().slice(0, 80),
     facebook: (user.contacts?.facebook || '').trim().slice(0, 160),
-    phone: (user.contacts?.phone || '').trim().slice(0, 80),
-    preferred: user.contacts?.preferred || 'any',
+    phone: (draft.phone || user.contacts?.phone || '').trim().slice(0, 80),
+    preferred: draft.whatsapp ? 'whatsapp' : draft.viber ? 'viber' : draft.phone ? 'phone' : (user.contacts?.preferred || 'any'),
   };
 
   return {
