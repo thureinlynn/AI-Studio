@@ -44,10 +44,138 @@
   animation: assistantSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes wingFlapLeft {
+  0%, 100% {
+    transform: rotate(0deg) scaleX(1);
+  }
+  18% {
+    transform: rotate(10deg) scaleX(0.92);
+  }
+  42% {
+    transform: rotate(-14deg) scaleX(1.03);
+  }
+  62% {
+    transform: rotate(6deg) scaleX(0.95);
+  }
+  80% {
+    transform: rotate(-5deg) scaleX(1.01);
+  }
+}
+
+@keyframes wingFlapRight {
+  0%, 100% {
+    transform: rotate(0deg) scaleX(1);
+  }
+  18% {
+    transform: rotate(-10deg) scaleX(0.92);
+  }
+  42% {
+    transform: rotate(14deg) scaleX(1.03);
+  }
+  62% {
+    transform: rotate(-6deg) scaleX(0.95);
+  }
+  80% {
+    transform: rotate(5deg) scaleX(1.01);
+  }
+}
+
+@keyframes mascotHover {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  18% {
+    transform: translateY(2px) rotate(-1.6deg);
+  }
+  42% {
+    transform: translateY(-7px) rotate(2deg);
+  }
+  62% {
+    transform: translateY(-1.5px) rotate(-1.2deg);
+  }
+  80% {
+    transform: translateY(-4.5px) rotate(1.1deg);
+  }
+}
+
+@keyframes mascotHeaderHover {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  18% {
+    transform: translateY(0.75px) rotate(-1.4deg);
+  }
+  42% {
+    transform: translateY(-2.5px) rotate(1.6deg);
+  }
+  62% {
+    transform: translateY(-0.5px) rotate(-1deg);
+  }
+  80% {
+    transform: translateY(-1.5px) rotate(0.9deg);
+  }
+}
+
+@keyframes mascotShadow {
+  0%, 100% {
+    transform: translateX(-50%) scaleX(1);
+    opacity: 0.9;
+  }
+  18% {
+    transform: translateX(-50%) scaleX(1.06);
+    opacity: 1;
+  }
+  42% {
+    transform: translateX(-50%) scaleX(0.72);
+    opacity: 0.45;
+  }
+  62% {
+    transform: translateX(-50%) scaleX(0.92);
+    opacity: 0.78;
+  }
+  80% {
+    transform: translateX(-50%) scaleX(0.8);
+    opacity: 0.56;
+  }
+}
+
+.animate-wingFlapLeft {
+  transform-origin: 37.2% 49.5%;
+  animation: wingFlapLeft 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-wingFlapRight {
+  transform-origin: 62.8% 49.5%;
+  animation: wingFlapRight 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-mascotHover {
+  animation: mascotHover 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-mascotHeaderHover {
+  animation: mascotHeaderHover 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-mascotShadow {
+  transform: translateX(-50%);
+  animation: mascotShadow 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fadeIn,
   .animate-scaleIn,
-  .animate-assistantSlideUp {
+  .animate-assistantSlideUp,
+  .animate-wingFlapLeft,
+  .animate-wingFlapRight,
+  .animate-mascotHover,
+  .animate-mascotHeaderHover,
+  .animate-mascotShadow {
     animation: none;
   }
 }

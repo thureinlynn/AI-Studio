@@ -28,6 +28,8 @@ import {
   type TripSearchQuery,
 } from '../utils/chatAssistantUtils';
 
+const MASCOT_IMAGE_URL = '/assets/aistudio/1798062783028_559660a5.png';
+
 const STARTER_PROMPTS = [
   'Find trips from Singapore to Yangon',
   'Post a trip from Bangkok to Yangon',
@@ -90,6 +92,55 @@ const AssistantMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5'
   </svg>
 );
 
+const LEFT_WING_CLIP = 'polygon(0% 24%, 38% 24%, 38% 56.2%, 0% 56.2%)';
+const RIGHT_WING_CLIP = 'polygon(62% 24%, 100% 24%, 100% 56.2%, 62% 56.2%)';
+const STATIONARY_BODY_CLIP =
+  'polygon(36.8% 0%, 63.1% 0%, 63.1% 56.2%, 100% 56.2%, 100% 100%, 0% 100%, 0% 56.2%, 36.8% 56.2%)';
+
+/**
+ * Splits the transparent mascot PNG into 3 composited layers so the left and
+ * right wings flap around their attachment joints while the entire body hovers
+ * and tilts in sync with each downstroke.
+ */
+const FlappingMascot: React.FC<{
+  alt?: string;
+  className?: string;
+  motionClassName?: string;
+  onError: () => void;
+}> = ({ alt = '', className = '', motionClassName = 'animate-mascotHover', onError }) => (
+  <span className={`relative block ${className}`} aria-hidden={!alt || undefined}>
+    <span className={`relative block w-full h-full ${motionClassName}`}>
+      {/* Left wing (behind body edge to hide seam during flap) */}
+      <img
+        src={MASCOT_IMAGE_URL}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        style={{ clipPath: LEFT_WING_CLIP }}
+        className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none animate-wingFlapLeft"
+      />
+      {/* Right wing (behind body edge to hide seam during flap) */}
+      <img
+        src={MASCOT_IMAGE_URL}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        style={{ clipPath: RIGHT_WING_CLIP }}
+        className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none animate-wingFlapRight"
+      />
+      {/* Suitcase body rendered above wing roots */}
+      <img
+        src={MASCOT_IMAGE_URL}
+        alt={alt}
+        draggable={false}
+        onError={onError}
+        style={{ clipPath: STATIONARY_BODY_CLIP }}
+        className="relative z-10 w-full h-full object-contain select-none pointer-events-none"
+      />
+    </span>
+  </span>
+);
+
 export const LuuKyoneAssistant: React.FC = () => {
   const { user, isAuthenticated, isCargo, getAuthHeaders } = useAuth();
   const { registerTripLocallyAndSync, openTripDetail, openAuthModal } = useTrips();
@@ -101,6 +152,11 @@ export const LuuKyoneAssistant: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
   const [confirmErrorMsg, setConfirmErrorMsg] = useState<string | null>(null);
+  const [mobileViewportStyle, setMobileViewportStyle] = useState<React.CSSProperties | undefined>(
+    undefined
+  );
+  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [mascotFailed, setMascotFailed] = useState(false);
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -112,11 +168,72 @@ export const LuuKyoneAssistant: React.FC = () => {
   }, [messages, isSending, isOpen]);
 
   useEffect(() => {
-    if (isOpen) {
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 140);
+    if (!isOpen) {
+      setIsInputFocused(false);
+      setMobileViewportStyle(undefined);
+      return;
+    }
+    // Only auto-focus on desktop so mobile users can view the chat before raising the keyboard
+    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+      const timer = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 140);
       return () => window.clearTimeout(timer);
     }
   }, [isOpen]);
+
+  // Lock background page scroll on mobile while chat sheet is open so keyboard scrolling stays smooth
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined' || window.innerWidth >= 768) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
+  // Dynamically fit the chat drawer inside the visualViewport when the mobile soft keyboard opens
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+
+    const updateViewport = () => {
+      if (window.innerWidth >= 768) {
+        setMobileViewportStyle(undefined);
+        return;
+      }
+
+      const vv = window.visualViewport;
+      const visibleHeight = vv ? vv.height : window.innerHeight;
+      const offsetTop = vv ? vv.offsetTop : 0;
+      const keyboardHeight = Math.max(0, window.innerHeight - visibleHeight);
+      const keyboardActive = keyboardHeight > 80 || isInputFocused;
+
+      if (keyboardActive) {
+        const topPx = Math.max(8, Math.round(offsetTop + 8));
+        const heightPx = Math.max(220, Math.round(visibleHeight - 16));
+        setMobileViewportStyle({
+          top: `${topPx}px`,
+          bottom: 'auto',
+          height: `${heightPx}px`,
+          maxHeight: `${heightPx}px`,
+        });
+      } else {
+        setMobileViewportStyle(undefined);
+      }
+    };
+
+    updateViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', updateViewport);
+    vv?.addEventListener('scroll', updateViewport);
+    window.addEventListener('resize', updateViewport);
+    const settleTimer = isInputFocused ? window.setTimeout(updateViewport, 250) : undefined;
+
+    return () => {
+      vv?.removeEventListener('resize', updateViewport);
+      vv?.removeEventListener('scroll', updateViewport);
+      window.removeEventListener('resize', updateViewport);
+      if (settleTimer) window.clearTimeout(settleTimer);
+    };
+  }, [isOpen, isInputFocused]);
 
   if (!isAuthenticated || !user) {
     return null;
@@ -306,37 +423,63 @@ export const LuuKyoneAssistant: React.FC = () => {
 
   return (
     <>
-      {/* Modernized Floating Launcher Button */}
+      {/* Animated Winged Suitcase Mascot Floating Launcher */}
       {!isOpen && (
         <button
           type="button"
           data-testid="assistant-launcher-btn"
           onClick={() => setIsOpen(true)}
           aria-label="Open LuuKyone Assistant chat"
-          className="fixed z-40 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 md:right-6 group overflow-hidden flex items-center justify-center w-14 h-14 md:w-auto md:h-14 md:pl-2 md:pr-5 md:gap-2.5 rounded-full bg-gradient-to-br from-blue-500 via-blue-600 to-indigo-700 text-white ring-1 ring-white/30 ring-inset shadow-[0_14px_34px_-6px_rgba(37,99,235,0.52),0_4px_12px_-2px_rgba(15,23,42,0.22)] hover:-translate-y-0.5 hover:shadow-[0_20px_42px_-6px_rgba(37,99,235,0.62),0_8px_18px_-4px_rgba(15,23,42,0.26)] active:scale-95 transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950 animate-scaleIn motion-reduce:animate-none motion-reduce:transition-none cursor-pointer"
+          className="fixed z-40 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-2.5 md:right-5 group flex items-center justify-center w-[76px] h-[76px] md:w-[88px] md:h-[88px] rounded-full bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950 animate-scaleIn motion-reduce:animate-none cursor-pointer"
         >
-          {/* Subtle glass light sweep on hover */}
+          {/* Desktop hover greeting label (keeps the mascot completely unobstructed) */}
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-out motion-reduce:hidden"
-          />
-          <span className="relative flex items-center justify-center w-10 h-10 rounded-full bg-white/15 backdrop-blur-sm ring-1 ring-white/20 shrink-0 transition-transform duration-200 group-hover:scale-105">
-            <AssistantMark className="w-6 h-6 text-white" />
-          </span>
-          <span className="relative hidden md:inline text-[14px] font-semibold tracking-tight whitespace-nowrap pr-0.5">
+            className="hidden md:flex items-center pointer-events-none absolute right-[calc(100%+6px)] top-1/2 -translate-y-1/2 px-3.5 py-1.5 rounded-full bg-slate-900/95 dark:bg-white text-white dark:text-slate-900 text-[12.5px] font-semibold tracking-tight whitespace-nowrap shadow-lg opacity-0 translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-200 ease-out"
+          >
             Ask LuuKyone
+          </span>
+
+          {/* Breathing ground shadow synced with the mascot's hover height */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1.5 left-1/2 w-10 md:w-12 h-2.5 rounded-full bg-slate-900/28 dark:bg-blue-500/35 blur-[4px] animate-mascotShadow"
+          />
+
+          {/* Hovering body with flapping wings (outer wrapper handles hover/tap feedback) */}
+          <span className="relative flex items-center justify-center w-full h-full transition-transform duration-200 ease-out group-hover:scale-105 group-active:scale-95">
+            {mascotFailed ? (
+              <span className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 via-blue-600 to-indigo-700 text-white shadow-xl flex items-center justify-center ring-1 ring-white/30">
+                <AssistantMark className="w-7 h-7 text-white" />
+              </span>
+            ) : (
+              <FlappingMascot
+                alt="LuuKyone Assistant"
+                onError={() => setMascotFailed(true)}
+                motionClassName="animate-mascotHover"
+                className="w-full h-full scale-[1.32] drop-shadow-[0_10px_18px_rgba(37,99,235,0.3)] dark:drop-shadow-[0_10px_22px_rgba(56,189,248,0.38)]"
+              />
+            )}
           </span>
         </button>
       )}
 
       {/* Modernized Floating Chat Drawer */}
       {isOpen && (
-        <div
-          role="dialog"
-          aria-label="LuuKyone Assistant"
-          data-testid="assistant-drawer"
-          className="fixed z-50 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 right-3 left-3 md:left-auto md:right-6 md:w-[404px] h-[min(580px,74dvh)] max-h-[calc(100dvh-6.5rem)] md:h-[min(620px,82dvh)] flex flex-col bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/70 rounded-3xl shadow-[0_28px_72px_-16px_rgba(15,23,42,0.34),0_8px_24px_-8px_rgba(37,99,235,0.12)] overflow-hidden animate-assistantSlideUp motion-reduce:animate-none"
-        >
+        <>
+          {/* Mobile backdrop scrim */}
+          <div
+            aria-hidden="true"
+            onClick={() => setIsOpen(false)}
+            className="md:hidden fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[1px]"
+          />
+          <div
+            role="dialog"
+            aria-label="LuuKyone Assistant"
+            data-testid="assistant-drawer"
+            style={mobileViewportStyle}
+            className="fixed z-50 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 right-3 left-3 md:left-auto md:right-6 md:w-[404px] h-[min(580px,74dvh)] max-h-[calc(100dvh-6.5rem)] md:h-[min(620px,82dvh)] flex flex-col bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/70 rounded-3xl shadow-[0_28px_72px_-16px_rgba(15,23,42,0.34),0_8px_24px_-8px_rgba(37,99,235,0.12)] overflow-hidden animate-assistantSlideUp motion-reduce:animate-none"
+          >
           {/* Header */}
           <div className="relative bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 text-white shrink-0">
             {/* Subtle mobile drag handle */}
@@ -345,8 +488,16 @@ export const LuuKyoneAssistant: React.FC = () => {
             </div>
             <div className="px-4 py-3 md:py-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 ring-1 ring-white/25 flex items-center justify-center shrink-0 shadow-md">
-                  <AssistantMark className="w-5 h-5 text-white" />
+                <div className="w-11 h-11 rounded-full bg-white/10 ring-1 ring-white/20 flex items-center justify-center shrink-0 overflow-hidden">
+                  {mascotFailed ? (
+                    <AssistantMark className="w-5 h-5 text-white" />
+                  ) : (
+                    <FlappingMascot
+                      onError={() => setMascotFailed(true)}
+                      motionClassName="animate-mascotHeaderHover"
+                      className="w-11 h-11 scale-[1.42]"
+                    />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-[14.5px] font-semibold leading-tight tracking-tight truncate">
@@ -382,7 +533,7 @@ export const LuuKyoneAssistant: React.FC = () => {
           </div>
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5 bg-slate-50/70 dark:bg-slate-950/50">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-3.5 bg-slate-50/70 dark:bg-slate-950/50">
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
               return (
@@ -622,10 +773,21 @@ export const LuuKyoneAssistant: React.FC = () => {
                 data-testid="assistant-input"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
+                onFocus={() => {
+                  setIsInputFocused(true);
+                  window.setTimeout(() => {
+                    inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                  }, 220);
+                }}
+                onBlur={() => {
+                  window.setTimeout(() => setIsInputFocused(false), 120);
+                }}
+                enterKeyHint="send"
                 maxLength={2000}
                 placeholder="Ask in English or မြန်မာ..."
                 disabled={isSending}
-                className="flex-1 min-w-0 bg-transparent border-0 text-[13.5px] text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:!transform-none focus:!shadow-none"
+                className="flex-1 min-w-0 bg-transparent border-0 text-[16px] md:text-[13.5px] text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:!transform-none focus:!shadow-none"
               />
               <button
                 type="submit"
@@ -638,7 +800,8 @@ export const LuuKyoneAssistant: React.FC = () => {
               </button>
             </div>
           </form>
-        </div>
+          </div>
+        </>
       )}
     </>
   );
