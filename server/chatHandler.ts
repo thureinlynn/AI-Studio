@@ -84,6 +84,65 @@ const SEARCH_TRIPS_TOOL = {
   },
 };
 
+const UPDATE_TRIP_TOOL = {
+  type: 'function' as const,
+  name: 'update_trip',
+  description:
+    'Update an existing traveler trip (change travelDate, availableWeight, announcement/notes info, letters, characters, phone, WhatsApp, Viber, origin, or destination). Call this when the user wants to edit, update, or change their existing trip details.',
+  parameters: {
+    type: 'object',
+    properties: {
+      tripId: {
+        type: 'string',
+        description: 'Optional trip ID to update. If not specified, the user\'s most recent active trip will be updated.',
+      },
+      travelDate: {
+        type: 'string',
+        description: 'New travel or drop-off date in YYYY-MM-DD format.',
+      },
+      availableWeight: {
+        type: 'number',
+        description: 'New available luggage weight in kg.',
+      },
+      notes: {
+        type: 'string',
+        description: 'Updated or additional announcement text, notes, letters, characters, or parcel instructions.',
+      },
+      phone: {
+        type: 'string',
+        description: 'Updated phone number.',
+      },
+      whatsapp: {
+        type: 'string',
+        description: 'Updated WhatsApp number/contact.',
+      },
+      viber: {
+        type: 'string',
+        description: 'Updated Viber number/contact.',
+      },
+      destination: {
+        type: 'string',
+        description: 'Updated arrival city/destination if changing route.',
+      },
+      origin: {
+        type: 'string',
+        description: 'Updated departure city/origin if changing route.',
+      },
+    },
+  },
+};
+
+const LIST_MY_TRIPS_TOOL = {
+  type: 'function' as const,
+  name: 'list_my_trips',
+  description:
+    'List the currently signed-in user\'s active trips posted on LuuKyone. Call this when the user asks to see their posted trips, check their trip status, or before updating a trip when the trip ID is unknown.',
+  parameters: {
+    type: 'object',
+    properties: {},
+  },
+};
+
 function buildSystemInstruction(todayIso: string): string {
   return [
     'You are "LuuKyone Assistant", the friendly, concise AI assistant for LuuKyone — a traveler-carry and cargo logistics community platform.',
@@ -103,19 +162,18 @@ function buildSystemInstruction(todayIso: string): string {
     '',
     'Searching trips with the search_trips tool:',
     '- Whenever a user asks to find, check, browse, or search for existing trips or travelers (for example: "Is anyone flying from Bangkok to Yangon?", "Show me trips to Singapore", or "Los Angeles ကနေ မြန်မာသွားမယ့်သူ ရှိလား"), ALWAYS call search_trips instead of saying you cannot access or search the database.',
-    '- All parameters (origin, destination, travelDate) are optional. Only include the ones the user actually mentioned, translating Burmese or shorthand city/country names into clean English (e.g., "LA" -> "Los Angeles", "ရန်ကုန်" -> "Yangon", "မြန်မာ" -> "Myanmar").',
-    '- Keep your accompanying reply short; the app will display matching Firestore trip cards right underneath your message.',
+    '- All parameters (origin, destination, travelDate) are optional. Only include the ones the user actually mentioned, translating Burmese or shorthand city/country names into clean English.',
+    '',
+    'Managing & Editing User Trips (update_trip and list_my_trips):',
+    '- **Editing / Updating Trips**: When a user wants to change trip dates, edit info, update phone/WhatsApp/Viber numbers, add letters, characters, or announcement notes to an existing trip, ALWAYS call `update_trip`.',
+    '- **Checking My Trips**: When a user asks to see their posted trips or check what trips they have active, call `list_my_trips`.',
+    '- For `update_trip`, extract any requested changes (`travelDate`, `availableWeight`, `notes`, `phone`, `whatsapp`, `viber`, `origin`, `destination`) and present the update confirmation card.',
     '',
     'Posting trips & handling contacts and announcements with the create_trip tool:',
     '- Required details to create a trip draft: origin, destination, travelDate (YYYY-MM-DD, today or future), availableWeight (kg between 0.5 and 200), and notes.',
     '- **Burmese Text Paragraphs & Announcements**: When the user pastes or types Myanmar text paragraphs (e.g. trip details, parcel instructions, pickup rules), copy those paragraphs verbatim or structured into the `notes` (Announcement of the trip) parameter.',
-    '- **Phone Numbers & Messaging Apps**: Identify and distinguish contact numbers carefully:',
-    '  * **WhatsApp**: Numbers labeled with WhatsApp, WA, or provided with WhatsApp context go to `whatsapp`.',
-    '  * **Viber**: Numbers labeled with Viber or provided with Viber context go to `viber`.',
-    '  * **Phone**: General mobile numbers, phone numbers, or numbers without specific messenger labels go to `phone` (and can also be assigned to WhatsApp/Viber if the user says the same number is used for both).',
-    '- If the user wants to post a trip and ANY of origin, destination, travelDate, or availableWeight is missing or unclear, politely ask for the missing fields in their language.',
-    '- Never claim the trip is already published! After calling create_trip, tell the user to review the trip card and click the "Confirm & Post Trip" button to publish it to LuuKyone.',
-    '- Do not ask users for passwords, API keys, or sensitive payment credentials.',
+    '- **Phone Numbers & Messaging Apps**: Identify and distinguish contact numbers carefully (WhatsApp, Viber, Phone).',
+    '- Never claim the trip is already published! After calling create_trip or update_trip, tell the user to review the card and click confirm to save.',
   ].join('\n');
 }
 
@@ -214,7 +272,13 @@ function extractInteractionText(interaction: unknown): string {
   return textParts.join('\n').trim();
 }
 
-function findToolCall(interaction: unknown): { id?: string; name: 'create_trip' | 'search_trips'; arguments: unknown } | null {
+function findToolCall(
+  interaction: unknown
+): {
+  id?: string;
+  name: 'create_trip' | 'search_trips' | 'update_trip' | 'list_my_trips';
+  arguments: unknown;
+} | null {
   const obj = getRecord(interaction);
   const candidates: unknown[] = [];
   if (Array.isArray(obj?.steps)) candidates.push(...obj.steps);
@@ -224,11 +288,14 @@ function findToolCall(interaction: unknown): { id?: string; name: 'create_trip' 
     const stepObj = getRecord(step);
     if (
       stepObj?.type === 'function_call' &&
-      (stepObj?.name === 'create_trip' || stepObj?.name === 'search_trips')
+      (stepObj?.name === 'create_trip' ||
+        stepObj?.name === 'search_trips' ||
+        stepObj?.name === 'update_trip' ||
+        stepObj?.name === 'list_my_trips')
     ) {
       return {
         id: typeof stepObj.id === 'string' ? stepObj.id : undefined,
-        name: stepObj.name,
+        name: stepObj.name as 'create_trip' | 'search_trips' | 'update_trip' | 'list_my_trips',
         arguments: stepObj.arguments ?? stepObj.args ?? {},
       };
     }
@@ -286,7 +353,7 @@ export async function handleChatRequest(
       model: GEMINI_MODEL,
       input: inputSteps,
       system_instruction: systemInstruction,
-      tools: [CREATE_TRIP_TOOL, SEARCH_TRIPS_TOOL],
+      tools: [CREATE_TRIP_TOOL, SEARCH_TRIPS_TOOL, UPDATE_TRIP_TOOL, LIST_MY_TRIPS_TOOL],
       store: false,
     });
 
@@ -308,6 +375,75 @@ export async function handleChatRequest(
           reply: modelText || formatSearchConfirmationReply(searchQuery, preferBurmese),
           searchQuery,
           pendingTrip: null,
+        });
+      }
+
+      if (toolCall.name === 'list_my_trips') {
+        const modelText = extractInteractionText(interaction);
+        return res.status(200).json({
+          reply:
+            modelText ||
+            (preferBurmese
+              ? 'သင်၏ လက်ရှိ ခရီးစဉ်များကို ရှာဖွေပေးထားပါတယ်:'
+              : 'Here are your active trips on LuuKyone:'),
+          isListingMyTrips: true,
+          pendingTripUpdate: null,
+          pendingTrip: null,
+          searchQuery: null,
+        });
+      }
+
+      if (toolCall.name === 'update_trip') {
+        const updateArgs = (getRecord(parsedArgs) ?? {}) as Record<string, unknown>;
+        const tripId = typeof updateArgs.tripId === 'string' ? updateArgs.tripId.trim() : undefined;
+        const travelDate = typeof updateArgs.travelDate === 'string' ? updateArgs.travelDate.trim() : undefined;
+        const availableWeight =
+          typeof updateArgs.availableWeight === 'number'
+            ? updateArgs.availableWeight
+            : typeof updateArgs.availableWeight === 'string' && updateArgs.availableWeight.trim()
+              ? Number(updateArgs.availableWeight.replace(/[^0-9.]/g, ''))
+              : undefined;
+        const notes = typeof updateArgs.notes === 'string' ? updateArgs.notes.trim() : undefined;
+        const phone = typeof updateArgs.phone === 'string' ? updateArgs.phone.trim() : undefined;
+        const whatsapp = typeof updateArgs.whatsapp === 'string' ? updateArgs.whatsapp.trim() : undefined;
+        const viber = typeof updateArgs.viber === 'string' ? updateArgs.viber.trim() : undefined;
+        const destination = typeof updateArgs.destination === 'string' ? updateArgs.destination.trim() : undefined;
+        const origin = typeof updateArgs.origin === 'string' ? updateArgs.origin.trim() : undefined;
+
+        const summaryParts: string[] = [];
+        if (travelDate) summaryParts.push(`Date: ${travelDate}`);
+        if (availableWeight) summaryParts.push(`Weight: ${availableWeight} kg`);
+        if (destination) summaryParts.push(`To: ${destination}`);
+        if (origin) summaryParts.push(`From: ${origin}`);
+        if (phone) summaryParts.push(`Phone: ${phone}`);
+        if (whatsapp) summaryParts.push(`WhatsApp: ${whatsapp}`);
+        if (viber) summaryParts.push(`Viber: ${viber}`);
+        if (notes) summaryParts.push(`Notes: ${notes}`);
+
+        const summaryText = summaryParts.join(' | ') || 'Trip updates requested';
+        const modelText = extractInteractionText(interaction);
+
+        return res.status(200).json({
+          reply:
+            modelText ||
+            (preferBurmese
+              ? 'အောက်ပါ ခရီးစဉ်ပြင်ဆင်ချက်များကို စစ်ဆေးပြီး "Confirm & Update Trip" ခလုတ်ကို နှိပ်၍ သိမ်းဆည်းနိုင်ပါပြီ။'
+              : 'Please review your trip updates below and click "Confirm & Update Trip" to apply them.'),
+          pendingTripUpdate: {
+            tripId,
+            travelDate,
+            availableWeight: Number.isFinite(availableWeight) ? availableWeight : undefined,
+            notes,
+            phone,
+            whatsapp,
+            viber,
+            destination,
+            origin,
+            summaryText,
+          },
+          pendingTrip: null,
+          searchQuery: null,
+          isListingMyTrips: false,
         });
       }
 

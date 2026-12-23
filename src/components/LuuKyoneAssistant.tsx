@@ -25,6 +25,7 @@ import {
   type ChatApiResponse,
   type ChatMessage,
   type PendingTripDraft,
+  type PendingTripUpdateDraft,
   type TripSearchQuery,
 } from '../utils/chatAssistantUtils';
 
@@ -301,19 +302,25 @@ export const LuuKyoneAssistant: React.FC = () => {
 
       const assistantMsgId = createId('ast');
       const incomingSearch = data.searchQuery ?? undefined;
+      const incomingUpdate = data.pendingTripUpdate ?? undefined;
+      const incomingList = Boolean(data.isListingMyTrips);
       const assistantMsg: ChatMessage = {
         id: assistantMsgId,
         role: 'assistant',
         content: data.reply || 'Sorry, I could not generate a reply. Please try again.',
         createdAt: new Date().toISOString(),
         pendingTrip: data.pendingTrip ?? undefined,
+        pendingTripUpdate: incomingUpdate,
         searchQuery: incomingSearch,
         isSearchingTrips: Boolean(incomingSearch),
+        isListingMyTrips: incomingList,
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
       if (incomingSearch) {
         void runTripSearch(assistantMsgId, incomingSearch, containsBurmese(trimmed));
+      } else if (incomingList) {
+        void runListMyTrips(assistantMsgId);
       }
     } catch {
       setErrorMsg('Network error. Please check your connection and try again.');
@@ -361,6 +368,142 @@ export const LuuKyoneAssistant: React.FC = () => {
             : m
         )
       );
+    }
+  };
+
+  const runListMyTrips = async (messageId: string) => {
+    try {
+      const activeUid = auth.currentUser?.uid;
+      if (!activeUid) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? { ...m, isListingMyTrips: false, searchError: 'Please sign in to view your trips.' }
+              : m
+          )
+        );
+        return;
+      }
+      const snap = await getDocs(
+        query(collection(db, 'trips'), where('userId', '==', activeUid))
+      );
+      const userTrips: TripPost[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as TripPost;
+        userTrips.push({ ...d, id: d.id || docSnap.id });
+      });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, myTripsResults: userTrips, isListingMyTrips: false, searchError: undefined }
+            : m
+        )
+      );
+    } catch (err) {
+      console.warn('[LuuKyone Assistant] List my trips error:', err);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                myTripsResults: undefined,
+                isListingMyTrips: false,
+                searchError: 'Could not load your trips right now. Please try again shortly.',
+              }
+            : m
+        )
+      );
+    }
+  };
+
+  const handleConfirmTripUpdate = async (messageId: string, updateDraft: PendingTripUpdateDraft) => {
+    if (confirmingMsgId) return;
+    setConfirmErrorMsg(null);
+
+    const activeUid = auth.currentUser?.uid;
+    if (!activeUid) {
+      setConfirmErrorMsg('A verified Firebase session is required to update this trip.');
+      return;
+    }
+
+    setConfirmingMsgId(messageId);
+    try {
+      let targetTripId = updateDraft.tripId;
+      if (!targetTripId) {
+        const snap = await getDocs(
+          query(collection(db, 'trips'), where('userId', '==', activeUid))
+        );
+        let latest: { id: string; createdAt: string } | null = null;
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as TripPost;
+          const tid = d.id || docSnap.id;
+          if (!latest || (d.createdAt || '') > (latest.createdAt || '')) {
+            latest = { id: tid, createdAt: d.createdAt || '' };
+          }
+        });
+        if (latest) {
+          targetTripId = (latest as { id: string }).id;
+        }
+      }
+
+      if (!targetTripId) {
+        setConfirmErrorMsg('No existing trip found to update. Please post a trip first.');
+        return;
+      }
+
+      const tripRef = doc(db, 'trips', targetTripId);
+      const updates: Record<string, unknown> = {
+        updatedAt: new Date().toISOString(),
+      };
+      if (updateDraft.travelDate) {
+        updates.departureDate = updateDraft.travelDate;
+        updates.arrivalDate = updateDraft.travelDate;
+        updates.lastDropOffDate = updateDraft.travelDate;
+        updates.checkOutDate = updateDraft.travelDate;
+      }
+      if (typeof updateDraft.availableWeight === 'number' && Number.isFinite(updateDraft.availableWeight)) {
+        updates.weightAvailableKg = updateDraft.availableWeight;
+        updates.weightCapacityKg = updateDraft.availableWeight;
+      }
+      if (updateDraft.notes !== undefined) {
+        updates.announcement = updateDraft.notes.trim().slice(0, 2000);
+      }
+      if (updateDraft.origin) {
+        updates.departureCity = updateDraft.origin.trim().slice(0, 100);
+      }
+      if (updateDraft.destination) {
+        updates.arrivalCity = updateDraft.destination.trim().slice(0, 100);
+      }
+      if (updateDraft.phone || updateDraft.whatsapp || updateDraft.viber) {
+        updates.contacts = {
+          phone: updateDraft.phone || '',
+          whatsapp: updateDraft.whatsapp || '',
+          viber: updateDraft.viber || '',
+          telegram: '',
+          facebook: '',
+          preferred: updateDraft.whatsapp ? 'whatsapp' : updateDraft.viber ? 'viber' : 'phone',
+        };
+      }
+
+      await setDoc(tripRef, updates, { merge: true });
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, updatedTripId: targetTripId } : m))
+      );
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: createId('updated'),
+          role: 'assistant',
+          content: `Your LuuKyone trip has been successfully updated!`,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } catch (err: any) {
+      console.error('[LuuKyone Assistant] Update trip error:', err);
+      setConfirmErrorMsg('Could not update your trip in Firestore. Please try again.');
+    } finally {
+      setConfirmingMsgId(null);
     }
   };
 
@@ -612,12 +755,6 @@ export const LuuKyoneAssistant: React.FC = () => {
                                 <span className="truncate font-medium">
                                   {trip.traveler?.name || 'LuuKyone Traveler'}
                                 </span>
-                                {trip.traveler?.isVerified && (
-                                  <CheckCircle2
-                                    className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0"
-                                    aria-label="Verified traveler"
-                                  />
-                                )}
                               </span>
                               <span className="inline-flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400 group-hover:underline whitespace-nowrap shrink-0">
                                 Details
@@ -629,13 +766,106 @@ export const LuuKyoneAssistant: React.FC = () => {
                       ) : (
                         <div className="rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 py-3 flex items-start gap-2.5 text-[12.5px] text-slate-600 dark:text-slate-300 shadow-sm">
                           <Search className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                          <span>
-                            {containsBurmese(msg.content)
-                              ? 'ယခုရှာဖွေမှုနှင့် ကိုက်ညီသော လက်ရှိခရီးစဉ် မတွေ့ရှိပါ။ အခြားမြို့ သို့မဟုတ် ရက်စွဲဖြင့် ထပ်မံရှာဖွေကြည့်နိုင်ပါတယ်။'
-                              : 'No matching active trips found right now. Try searching with a broader city or date.'}
-                          </span>
+                          <span>No matching active trips found right now.</span>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* My Trips Listing Results */}
+                  {(msg.isListingMyTrips || (msg.myTripsResults && msg.myTripsResults.length > 0)) && (
+                    <div className="mt-2.5 w-full max-w-[96%] space-y-2">
+                      {msg.isListingMyTrips ? (
+                        <div className="rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 py-3 flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-300 shadow-sm">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+                          <span>Loading your posted trips...</span>
+                        </div>
+                      ) : msg.myTripsResults && msg.myTripsResults.length > 0 ? (
+                        msg.myTripsResults.map((trip) => (
+                          <button
+                            key={trip.id}
+                            type="button"
+                            onClick={() => {
+                              openTripDetail(trip.id);
+                              setIsOpen(false);
+                            }}
+                            className="w-full text-left rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all cursor-pointer group"
+                          >
+                            <div className="flex items-center gap-2 text-[13.5px] font-semibold text-slate-900 dark:text-white">
+                              <span className="truncate">{trip.departureCity}</span>
+                              <span className="text-blue-500">→</span>
+                              <span className="truncate text-right">{trip.arrivalCity}</span>
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[12px] text-slate-600 dark:text-slate-300">
+                              <span>Date: {trip.lastDropOffDate}</span>
+                              <span className="font-semibold text-emerald-600">{trip.weightAvailableKg} kg</span>
+                            </div>
+                          </button>
+                        ))
+                      ) : null}
+                    </div>
+                  )}
+
+                  {/* Structured Trip Update Confirmation Card */}
+                  {msg.pendingTripUpdate && (
+                    <div
+                      data-testid="assistant-update-card"
+                      className="mt-2.5 w-full max-w-[94%] rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden"
+                    >
+                      <div className="px-4 py-3 bg-gradient-to-r from-blue-50/90 via-slate-50 to-indigo-50/70 dark:from-blue-950/50 dark:via-slate-800/80 dark:to-indigo-950/40 border-b border-slate-100 dark:border-slate-700/70">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                          <span>Trip Update Summary</span>
+                          {msg.pendingTripUpdate.tripId && (
+                            <span className="truncate text-slate-500">ID: {msg.pendingTripUpdate.tripId}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 space-y-2.5 text-[12.5px] text-slate-700 dark:text-slate-200">
+                        <p className="font-medium text-slate-900 dark:text-white">
+                          {msg.pendingTripUpdate.summaryText}
+                        </p>
+
+                        {msg.updatedTripId ? (
+                          <div className="pt-1 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              Updated successfully
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                openTripDetail(msg.updatedTripId!);
+                                setIsOpen(false);
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+                            >
+                              View Trip
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="assistant-confirm-update-btn"
+                            disabled={confirmingMsgId === msg.id}
+                            onClick={() => void handleConfirmTripUpdate(msg.id, msg.pendingTripUpdate!)}
+                            className="w-full h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-[13px] font-semibold flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-all cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            {confirmingMsgId === msg.id ? (
+                              <>
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                Updating Trip...
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-4 h-4" />
+                                Confirm &amp; Update Trip
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 

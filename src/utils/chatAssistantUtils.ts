@@ -22,17 +22,34 @@ export interface TripSearchQuery {
   travelDate?: string; // YYYY-MM-DD
 }
 
+export interface PendingTripUpdateDraft {
+  tripId?: string;
+  travelDate?: string;
+  availableWeight?: number;
+  notes?: string;
+  phone?: string;
+  whatsapp?: string;
+  viber?: string;
+  destination?: string;
+  origin?: string;
+  summaryText: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
   pendingTrip?: PendingTripDraft;
+  pendingTripUpdate?: PendingTripUpdateDraft;
   postedTripId?: string;
+  updatedTripId?: string;
   searchQuery?: TripSearchQuery;
   searchResults?: TripPost[];
+  myTripsResults?: TripPost[];
   searchError?: string;
   isSearchingTrips?: boolean;
+  isListingMyTrips?: boolean;
 }
 
 export interface ChatHistoryItem {
@@ -43,7 +60,9 @@ export interface ChatHistoryItem {
 export interface ChatApiResponse {
   reply: string;
   pendingTrip?: PendingTripDraft | null;
+  pendingTripUpdate?: PendingTripUpdateDraft | null;
   searchQuery?: TripSearchQuery | null;
+  isListingMyTrips?: boolean;
   error?: string;
 }
 
