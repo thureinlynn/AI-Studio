@@ -70,6 +70,7 @@ import {
   handlePatchCargoMe,
   handleUpdatePartner,
 } from './server/cargoHandlers.ts';
+import { handleChatRequest } from './server/chatHandler.ts';
 import { generateSitemapXml, SITE_URL } from './src/utils/seoUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -713,6 +714,9 @@ async function startServer() {
   app.put('/api/partners', (req, res) => handleUpdatePartner(req, res, req.body));
   app.delete('/api/partners/:id', (req, res) => handleDeletePartner(req, res, req.body, req.params.id));
   app.delete('/api/partners', (req, res) => handleDeletePartner(req, res, req.body));
+
+  // API Route: LuuKyone AI Assistant Chat (Authenticated, server-side GEMINI_API_KEY)
+  app.post('/api/chat', (req, res) => handleChatRequest(req, res, req.body));
 
   // Explicit JSON 404 for unknown API endpoints before SPA fallback
   app.use('/api', (_req, res) => {

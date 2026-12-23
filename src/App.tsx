@@ -5,7 +5,7 @@
 
 import React, { Suspense } from 'react';
 import { ThemeProvider } from './context/ThemeContext';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { TripProvider, useTrips } from './context/TripContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { Header } from './components/Header';
@@ -88,6 +88,11 @@ const CargoPartnerEditorModal = lazyWithRetry(() =>
     default: m.CargoPartnerEditorModal,
   }))
 );
+const LuuKyoneAssistant = lazyWithRetry(() =>
+  import('./components/LuuKyoneAssistant').then((m) => ({
+    default: m.LuuKyoneAssistant,
+  }))
+);
 
 const ViewLoader: React.FC = () => (
   <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center">
@@ -96,6 +101,7 @@ const ViewLoader: React.FC = () => (
 );
 
 const AppContent: React.FC = () => {
+  const { isAuthenticated } = useAuth();
   const {
     selectedTrip,
     selectedTripId,
@@ -336,6 +342,15 @@ const AppContent: React.FC = () => {
 
       {/* Analytics Cookie Consent Banner */}
       <CookieConsentBanner />
+
+      {/* Floating LuuKyone AI Assistant (logged-in users) */}
+      {isAuthenticated && (
+        <ViewErrorBoundary compact resetKey="assistant">
+          <Suspense fallback={null}>
+            <LuuKyoneAssistant />
+          </Suspense>
+        </ViewErrorBoundary>
+      )}
 
       {/* Offline Status Toast */}
       <OfflineIndicator />

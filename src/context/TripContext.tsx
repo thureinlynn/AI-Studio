@@ -102,6 +102,7 @@ interface TripContextType {
   setWeightUnit: (unit: 'kg' | 'lb') => void;
   setCurrency: (currency: 'USD' | 'MMK' | 'THB') => void;
   addNewTrip: (tripData: Omit<TripPost, 'id' | 'createdAt' | 'status'>) => TripPost;
+  registerTripLocallyAndSync: (newTrip: TripPost) => void;
   updateTrip: (id: string, updates: Partial<TripPost>) => Promise<TripPost | null>;
   syncUserFieldsToTrips: (targetUser: User) => Promise<void>;
   deleteTrip: (id: string) => void;
@@ -952,6 +953,33 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return newTrip;
   }, [getAuthHeaders]);
 
+  const registerTripLocallyAndSync = useCallback(
+    (newTrip: TripPost) => {
+      tripsRef.current = [newTrip, ...tripsRef.current.filter((t) => t.id !== newTrip.id)];
+      serverTripsRef.current = [newTrip, ...serverTripsRef.current.filter((t) => t.id !== newTrip.id)];
+      setTrips((prev) => [newTrip, ...prev.filter((t) => t.id !== newTrip.id)]);
+
+      trackConversion('create_trip', {
+        from: newTrip.departureCity,
+        to: newTrip.arrivalCity,
+        weightKg: newTrip.weightAvailableKg,
+        serviceFeeType: newTrip.serviceFeeType,
+      });
+
+      getAuthHeaders()
+        .then(async (headers) => {
+          if (!headers.Authorization) return;
+          await fetch('/api/trips', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(newTrip),
+          });
+        })
+        .catch((err) => console.warn('Failed to sync assistant trip to server API:', err));
+    },
+    [getAuthHeaders]
+  );
+
   const updateTrip = useCallback(async (id: string, updates: Partial<TripPost>): Promise<TripPost | null> => {
     const existing = trips.find((t) => t.id === id);
     if (!existing) return null;
@@ -1449,6 +1477,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setWeightUnit,
       setCurrency,
       addNewTrip,
+      registerTripLocallyAndSync,
       updateTrip,
       syncUserFieldsToTrips,
       deleteTrip,
@@ -1511,6 +1540,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setWeightUnit,
       setCurrency,
       addNewTrip,
+      registerTripLocallyAndSync,
       updateTrip,
       syncUserFieldsToTrips,
       deleteTrip,
