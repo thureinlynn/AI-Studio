@@ -3,8 +3,10 @@ import { checkRateLimit, verifyRequestAuth } from './security.ts';
 import {
   containsBurmese,
   formatDraftConfirmationReply,
+  formatSearchConfirmationReply,
   getTodayIsoDate,
   sanitizeChatHistory,
+  sanitizeSearchTripsArgs,
   validateCreateTripArgs,
   type ChatHistoryItem,
 } from '../src/utils/chatAssistantUtils.ts';
@@ -44,6 +46,32 @@ const CREATE_TRIP_TOOL = {
   },
 };
 
+const SEARCH_TRIPS_TOOL = {
+  type: 'function' as const,
+  name: 'search_trips',
+  description:
+    'Search existing active traveler luggage-sharing trips in the LuuKyone Firestore database. Call this whenever a user asks to find, check, browse, or search for existing trips or travelers (even if only origin, destination, or neither is provided).',
+  parameters: {
+    type: 'object',
+    properties: {
+      origin: {
+        type: 'string',
+        description:
+          'Optional departure city or country in English (e.g., "Los Angeles", "Bangkok", "Singapore"). Translate Burmese place names to English.',
+      },
+      destination: {
+        type: 'string',
+        description:
+          'Optional arrival city or country in English (e.g., "Yangon", "Mandalay", "Myanmar", "Bangkok"). Translate Burmese place names to English.',
+      },
+      travelDate: {
+        type: 'string',
+        description: 'Optional travel or drop-off date in YYYY-MM-DD format.',
+      },
+    },
+  },
+};
+
 function buildSystemInstruction(todayIso: string): string {
   return [
     'You are "LuuKyone Assistant", the friendly, concise AI assistant for LuuKyone — a traveler-carry and cargo logistics community platform.',
@@ -60,6 +88,11 @@ function buildSystemInstruction(todayIso: string): string {
     '- Cargo Services Directory: Commercial cargo partners are listed alphabetically with branch addresses, freight modes (air/sea/land), service regions, websites, and direct contact details.',
     '- Volumetric Calculator: Users can calculate chargeable volumetric weight for bulky parcels right inside the app.',
     '- Safety Rules & Prohibited Items: Travelers should always inspect unsealed parcels before accepting. Strictly prohibited items include batteries/powerbanks, flammables, illegal substances, weapons, and liquids over 100ml in carry-on.',
+    '',
+    'Searching trips with the search_trips tool:',
+    '- Whenever a user asks to find, check, browse, or search for existing trips or travelers (for example: "Is anyone flying from Bangkok to Yangon?", "Show me trips to Singapore", or "Los Angeles ကနေ မြန်မာသွားမယ့်သူ ရှိလား"), ALWAYS call search_trips instead of saying you cannot access or search the database.',
+    '- All parameters (origin, destination, travelDate) are optional. Only include the ones the user actually mentioned, translating Burmese or shorthand city/country names into clean English (e.g., "LA" -> "Los Angeles", "ရန်ကုန်" -> "Yangon", "မြန်မာ" -> "Myanmar").',
+    '- Keep your accompanying reply short; the app will display matching Firestore trip cards right underneath your message.',
     '',
     'Posting trips with the create_trip tool:',
     '- Required details to create a trip draft: origin, destination, travelDate (YYYY-MM-DD, today or future), availableWeight (kg between 0.5 and 200), and notes (accepted items / short trip note).',
@@ -165,7 +198,7 @@ function extractInteractionText(interaction: unknown): string {
   return textParts.join('\n').trim();
 }
 
-function findCreateTripCall(interaction: unknown): { id?: string; name: string; arguments: unknown } | null {
+function findToolCall(interaction: unknown): { id?: string; name: 'create_trip' | 'search_trips'; arguments: unknown } | null {
   const obj = getRecord(interaction);
   const candidates: unknown[] = [];
   if (Array.isArray(obj?.steps)) candidates.push(...obj.steps);
@@ -173,10 +206,13 @@ function findCreateTripCall(interaction: unknown): { id?: string; name: string; 
 
   for (const step of candidates) {
     const stepObj = getRecord(step);
-    if (stepObj?.type === 'function_call' && stepObj?.name === 'create_trip') {
+    if (
+      stepObj?.type === 'function_call' &&
+      (stepObj?.name === 'create_trip' || stepObj?.name === 'search_trips')
+    ) {
       return {
         id: typeof stepObj.id === 'string' ? stepObj.id : undefined,
-        name: 'create_trip',
+        name: stepObj.name,
         arguments: stepObj.arguments ?? stepObj.args ?? {},
       };
     }
@@ -234,11 +270,11 @@ export async function handleChatRequest(
       model: GEMINI_MODEL,
       input: inputSteps,
       system_instruction: systemInstruction,
-      tools: [CREATE_TRIP_TOOL],
+      tools: [CREATE_TRIP_TOOL, SEARCH_TRIPS_TOOL],
       store: false,
     });
 
-    const toolCall = findCreateTripCall(interaction);
+    const toolCall = findToolCall(interaction);
     if (toolCall) {
       let parsedArgs: unknown = toolCall.arguments;
       if (typeof parsedArgs === 'string') {
@@ -249,12 +285,23 @@ export async function handleChatRequest(
         }
       }
 
+      if (toolCall.name === 'search_trips') {
+        const searchQuery = sanitizeSearchTripsArgs(parsedArgs);
+        const modelText = extractInteractionText(interaction);
+        return res.status(200).json({
+          reply: modelText || formatSearchConfirmationReply(searchQuery, preferBurmese),
+          searchQuery,
+          pendingTrip: null,
+        });
+      }
+
       const validation = validateCreateTripArgs(parsedArgs, todayIso);
       if (validation.draft) {
         const modelText = extractInteractionText(interaction);
         return res.status(200).json({
           reply: modelText || formatDraftConfirmationReply(validation.draft, preferBurmese),
           pendingTrip: validation.draft,
+          searchQuery: null,
         });
       }
 
@@ -293,7 +340,7 @@ export async function handleChatRequest(
           model: GEMINI_MODEL,
           input: followUpInput,
           system_instruction: systemInstruction,
-          tools: [CREATE_TRIP_TOOL],
+          tools: [CREATE_TRIP_TOOL, SEARCH_TRIPS_TOOL],
           store: false,
         });
 

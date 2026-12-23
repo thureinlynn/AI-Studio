@@ -9,24 +9,29 @@ import {
   Plane,
   RotateCcw,
   Scale,
+  Search,
+  User as UserIcon,
   X,
 } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useTrips } from '../context/TripContext';
+import type { TripPost } from '../types/trip';
 import {
   buildTripPostFromDraft,
   containsBurmese,
+  filterTripsForAssistant,
   type ChatApiResponse,
   type ChatMessage,
   type PendingTripDraft,
+  type TripSearchQuery,
 } from '../utils/chatAssistantUtils';
 
 const STARTER_PROMPTS = [
+  'Find trips from Singapore to Yangon',
   'Post a trip from Bangkok to Yangon',
   'ခရီးစဉ်တင်ချင်ပါတယ်',
-  'What items are prohibited?',
 ];
 
 const INITIAL_GREETING: ChatMessage = {
@@ -177,18 +182,68 @@ export const LuuKyoneAssistant: React.FC = () => {
         return;
       }
 
+      const assistantMsgId = createId('ast');
+      const incomingSearch = data.searchQuery ?? undefined;
       const assistantMsg: ChatMessage = {
-        id: createId('ast'),
+        id: assistantMsgId,
         role: 'assistant',
         content: data.reply || 'Sorry, I could not generate a reply. Please try again.',
         createdAt: new Date().toISOString(),
-        pendingTrip: data.pendingTrip,
+        pendingTrip: data.pendingTrip ?? undefined,
+        searchQuery: incomingSearch,
+        isSearchingTrips: Boolean(incomingSearch),
       };
       setMessages((prev) => [...prev, assistantMsg]);
+
+      if (incomingSearch) {
+        void runTripSearch(assistantMsgId, incomingSearch, containsBurmese(trimmed));
+      }
     } catch {
       setErrorMsg('Network error. Please check your connection and try again.');
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const runTripSearch = async (
+    messageId: string,
+    searchQuery: TripSearchQuery,
+    preferBurmese: boolean
+  ) => {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'trips'), where('status', '==', 'active'))
+      );
+      const firestoreTrips: TripPost[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as TripPost;
+        firestoreTrips.push({ ...d, id: d.id || docSnap.id });
+      });
+
+      const matched = filterTripsForAssistant(firestoreTrips, searchQuery);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, searchResults: matched, isSearchingTrips: false, searchError: undefined }
+            : m
+        )
+      );
+    } catch (err) {
+      console.warn('[LuuKyone Assistant] Firestore trip search error:', err);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                searchResults: undefined,
+                isSearchingTrips: false,
+                searchError: preferBurmese
+                  ? 'ခရီးစဉ်များကို ရှာဖွေရာတွင် အဆင်မပြေပါ။ ခဏနေမှ ထပ်မံကြိုးစားပေးပါ။'
+                  : 'Unable to search Firestore trips right now. Please try again shortly.',
+              }
+            : m
+        )
+      );
     }
   };
 
@@ -344,6 +399,92 @@ export const LuuKyoneAssistant: React.FC = () => {
                   >
                     {renderFormattedText(msg.content)}
                   </div>
+
+                  {/* Firestore Trip Search Results */}
+                  {msg.searchQuery && (
+                    <div
+                      data-testid="assistant-search-results"
+                      className="mt-2.5 w-full max-w-[96%] space-y-2"
+                    >
+                      {msg.isSearchingTrips ? (
+                        <div className="rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 py-3 flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-300 shadow-sm">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+                          <span>Searching active trips...</span>
+                        </div>
+                      ) : msg.searchError ? (
+                        <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 px-3.5 py-2.5 text-[12.5px] text-rose-700 dark:text-rose-200 flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>{msg.searchError}</span>
+                        </div>
+                      ) : msg.searchResults && msg.searchResults.length > 0 ? (
+                        msg.searchResults.map((trip) => (
+                          <button
+                            key={trip.id}
+                            type="button"
+                            data-testid="assistant-search-trip-card"
+                            onClick={() => {
+                              openTripDetail(trip.id);
+                              setIsOpen(false);
+                            }}
+                            className="w-full text-left rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-md transition-all cursor-pointer group"
+                          >
+                            <div className="flex items-center gap-2 text-[13.5px] font-semibold text-slate-900 dark:text-white">
+                              <span className="truncate">{trip.departureCity}</span>
+                              <span
+                                className="flex-1 flex items-center gap-1 min-w-[20px] text-blue-500 dark:text-blue-400"
+                                aria-hidden="true"
+                              >
+                                <span className="flex-1 border-t border-dashed border-blue-300 dark:border-blue-700" />
+                                <Plane className="w-3 h-3 shrink-0" />
+                                <span className="flex-1 border-t border-dashed border-blue-300 dark:border-blue-700" />
+                              </span>
+                              <span className="truncate text-right">{trip.arrivalCity}</span>
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-600 dark:text-slate-300 tabular-nums">
+                              <span className="inline-flex items-center gap-1">
+                                <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                                {trip.lastDropOffDate}
+                              </span>
+                              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                              <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                                <Scale className="w-3 h-3 shrink-0" />
+                                {trip.weightAvailableKg} kg
+                              </span>
+                            </div>
+
+                            <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-700/70 flex items-center justify-between gap-2 text-[12px]">
+                              <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 min-w-0 truncate">
+                                <UserIcon className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span className="truncate font-medium">
+                                  {trip.traveler?.name || 'LuuKyone Traveler'}
+                                </span>
+                                {trip.traveler?.isVerified && (
+                                  <CheckCircle2
+                                    className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0"
+                                    aria-label="Verified traveler"
+                                  />
+                                )}
+                              </span>
+                              <span className="inline-flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400 group-hover:underline whitespace-nowrap shrink-0">
+                                Details
+                                <ExternalLink className="w-3 h-3" />
+                              </span>
+                            </div>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 py-3 flex items-start gap-2.5 text-[12.5px] text-slate-600 dark:text-slate-300 shadow-sm">
+                          <Search className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                          <span>
+                            {containsBurmese(msg.content)
+                              ? 'ယခုရှာဖွေမှုနှင့် ကိုက်ညီသော လက်ရှိခရီးစဉ် မတွေ့ရှိပါ။ အခြားမြို့ သို့မဟုတ် ရက်စွဲဖြင့် ထပ်မံရှာဖွေကြည့်နိုင်ပါတယ်။'
+                              : 'No matching active trips found right now. Try searching with a broader city or date.'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Structured Trip Draft Confirmation Card */}
                   {msg.pendingTrip && (

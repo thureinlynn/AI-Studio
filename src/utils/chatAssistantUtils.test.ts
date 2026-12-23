@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import {
   buildTripPostFromDraft,
   containsBurmese,
+  filterTripsForAssistant,
   formatDraftConfirmationReply,
+  formatSearchConfirmationReply,
   parseLocationPair,
   sanitizeChatHistory,
+  sanitizeSearchTripsArgs,
   validateCreateTripArgs,
 } from './chatAssistantUtils.ts';
+import type { TripPost } from '../types/trip.ts';
 import type { User } from '../types/user.ts';
 
 const MOCK_USER: User = {
@@ -159,4 +163,146 @@ test('buildTripPostFromDraft outputs only Firestore-allowed keys tied to UID wit
     assert.ok(ALLOWED_KEYS.has(key), `Unexpected Firestore key: ${key}`);
     assert.notEqual((trip as unknown as Record<string, unknown>)[key], undefined, `Key ${key} must not be undefined`);
   }
+});
+
+test('sanitizeSearchTripsArgs trims optional params and drops invalid dates', () => {
+  assert.deepEqual(
+    sanitizeSearchTripsArgs({ origin: '  Bangkok ', destination: 'Yangon', travelDate: '2027-01-15' }),
+    { origin: 'Bangkok', destination: 'Yangon', travelDate: '2027-01-15' }
+  );
+  assert.deepEqual(
+    sanitizeSearchTripsArgs({ origin: 'LA', travelDate: 'next-week' }),
+    { origin: 'LA' }
+  );
+  assert.deepEqual(sanitizeSearchTripsArgs(null), {});
+});
+
+test('filterTripsForAssistant filters case-insensitively with aliases, dates, and active-only status', () => {
+  const sampleTrips: TripPost[] = [
+    {
+      id: 't1',
+      userId: 'u1',
+      departureCity: 'Los Angeles',
+      departureCountry: 'United States',
+      departureAirportCode: 'LAX',
+      arrivalCity: 'Yangon',
+      arrivalCountry: 'Myanmar',
+      lastDropOffDate: '2027-01-20',
+      checkOutDate: '2027-01-25',
+      weightCapacityKg: 20,
+      weightAvailableKg: 12,
+      serviceFeeType: 'shared_cost',
+      announcement: 'LA to RGN',
+      dropOffLocationNote: 'Downtown',
+      pickUpLocationNote: 'Sule',
+      acceptedItems: [],
+      prohibitedItems: [],
+      contacts: { whatsapp: '', viber: '', telegram: '' },
+      traveler: {
+        name: 'Aung',
+        avatarUrl: '',
+        rating: 5,
+        reviewCount: 0,
+        tripsCompleted: 4,
+        isVerified: true,
+        memberSince: '2024',
+        bio: '',
+        languages: ['Burmese'],
+      },
+      createdAt: '2026-12-01T00:00:00Z',
+      status: 'active',
+    },
+    {
+      id: 't2',
+      userId: 'u2',
+      departureCity: 'Bangkok',
+      departureCountry: 'Thailand',
+      arrivalCity: 'Singapore',
+      arrivalCountry: 'Singapore',
+      lastDropOffDate: '2027-01-10',
+      checkOutDate: '2027-01-12',
+      weightCapacityKg: 10,
+      weightAvailableKg: 5,
+      serviceFeeType: 'free',
+      announcement: 'BKK to SIN',
+      dropOffLocationNote: '',
+      pickUpLocationNote: '',
+      acceptedItems: [],
+      prohibitedItems: [],
+      contacts: { whatsapp: '', viber: '', telegram: '' },
+      traveler: {
+        name: 'Mina',
+        avatarUrl: '',
+        rating: 5,
+        reviewCount: 0,
+        tripsCompleted: 1,
+        isVerified: false,
+        memberSince: '2025',
+        bio: '',
+        languages: ['English'],
+      },
+      createdAt: '2026-12-02T00:00:00Z',
+      status: 'active',
+    },
+    {
+      id: 't3',
+      userId: 'u3',
+      departureCity: 'Los Angeles',
+      departureCountry: 'United States',
+      arrivalCity: 'Yangon',
+      arrivalCountry: 'Myanmar',
+      lastDropOffDate: '2020-01-01',
+      checkOutDate: '2020-01-05',
+      weightCapacityKg: 15,
+      weightAvailableKg: 15,
+      serviceFeeType: 'shared_cost',
+      announcement: 'Expired trip',
+      dropOffLocationNote: '',
+      pickUpLocationNote: '',
+      acceptedItems: [],
+      prohibitedItems: [],
+      contacts: { whatsapp: '', viber: '', telegram: '' },
+      traveler: {
+        name: 'Old',
+        avatarUrl: '',
+        rating: 5,
+        reviewCount: 0,
+        tripsCompleted: 0,
+        isVerified: false,
+        memberSince: '2019',
+        bio: '',
+        languages: ['English'],
+      },
+      createdAt: '2019-12-01T00:00:00Z',
+      status: 'active',
+    },
+  ];
+
+  // Alias LA + Burmese Myanmar match active LA -> Yangon trip only (skips expired t3)
+  const laToMyanmar = filterTripsForAssistant(
+    sampleTrips,
+    { origin: 'la', destination: 'မြန်မာ' },
+    '2026-12-23'
+  );
+  assert.deepEqual(
+    laToMyanmar.map((t) => t.id),
+    ['t1']
+  );
+
+  // Exact travelDate filter
+  const byDate = filterTripsForAssistant(sampleTrips, { travelDate: '2027-01-10' }, '2026-12-23');
+  assert.deepEqual(
+    byDate.map((t) => t.id),
+    ['t2']
+  );
+
+  // No match
+  assert.equal(
+    filterTripsForAssistant(sampleTrips, { origin: 'Tokyo', destination: 'London' }, '2026-12-23').length,
+    0
+  );
+
+  // Bilingual reply formatter
+  assert.ok(containsBurmese(formatSearchConfirmationReply({ origin: 'LA', destination: 'Yangon' }, true)));
+  assert.equal(containsBurmese(formatSearchConfirmationReply({ origin: 'LA', destination: 'Yangon' }, false)), false);
 });

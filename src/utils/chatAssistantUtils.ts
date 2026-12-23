@@ -13,6 +13,12 @@ export interface PendingTripDraft {
   notes: string;
 }
 
+export interface TripSearchQuery {
+  origin?: string;
+  destination?: string;
+  travelDate?: string; // YYYY-MM-DD
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -20,6 +26,10 @@ export interface ChatMessage {
   createdAt: string;
   pendingTrip?: PendingTripDraft;
   postedTripId?: string;
+  searchQuery?: TripSearchQuery;
+  searchResults?: TripPost[];
+  searchError?: string;
+  isSearchingTrips?: boolean;
 }
 
 export interface ChatHistoryItem {
@@ -29,7 +39,8 @@ export interface ChatHistoryItem {
 
 export interface ChatApiResponse {
   reply: string;
-  pendingTrip?: PendingTripDraft;
+  pendingTrip?: PendingTripDraft | null;
+  searchQuery?: TripSearchQuery | null;
   error?: string;
 }
 
@@ -270,6 +281,166 @@ export function formatDraftConfirmationReply(draft: PendingTripDraft, preferBurm
     return `အောက်ပါ ခရီးစဉ်အချက်အလက်များကို စစ်ဆေးပြီး "Confirm & Post Trip" ခလုတ်ကို နှိပ်၍ တင်နိုင်ပါပြီ။\n• လမ်းကြောင်း: ${draft.departureCity} → ${draft.arrivalCity}\n• ရက်စွဲ: ${draft.travelDate}\n• လက်ခံနိုင်သော အလေးချိန်: ${draft.availableWeight} kg`;
   }
   return `I have prepared your trip listing below. Please review the details and click "Confirm & Post Trip" to publish it to LuuKyone.`;
+}
+
+export function sanitizeSearchTripsArgs(rawArgs: unknown): TripSearchQuery {
+  const args = rawArgs && typeof rawArgs === 'object' ? (rawArgs as Record<string, unknown>) : {};
+  const origin = cleanSingleLine(args.origin, 120);
+  const destination = cleanSingleLine(args.destination, 120);
+  const rawDate = cleanSingleLine(args.travelDate, 40);
+
+  const query: TripSearchQuery = {};
+  if (origin) query.origin = origin;
+  if (destination) query.destination = destination;
+  if (rawDate && isValidIsoCalendarDate(rawDate)) {
+    query.travelDate = rawDate;
+  }
+  return query;
+}
+
+export function formatSearchConfirmationReply(query: TripSearchQuery, preferBurmese: boolean): string {
+  const parts: string[] = [];
+  if (query.origin && query.destination) {
+    parts.push(`${query.origin} → ${query.destination}`);
+  } else if (query.origin) {
+    parts.push(preferBurmese ? `${query.origin} မှ ထွက်ခွာ` : `from ${query.origin}`);
+  } else if (query.destination) {
+    parts.push(preferBurmese ? `${query.destination} သို့` : `to ${query.destination}`);
+  }
+  if (query.travelDate) {
+    parts.push(query.travelDate);
+  }
+  const summary = parts.join(' · ');
+  if (preferBurmese) {
+    return summary
+      ? `${summary} အတွက် လက်ရှိတင်ထားသော ခရီးစဉ်များကို ရှာဖွေပေးထားပါတယ်:`
+      : 'လက်ရှိတင်ထားသော ခရီးစဉ်များကို ရှာဖွေပေးထားပါတယ်:';
+  }
+  return summary
+    ? `Here is what I found for active trips (${summary}):`
+    : 'Here are the active trips currently listed on LuuKyone:';
+}
+
+const SEARCH_LOCATION_ALIASES: Record<string, string[]> = {
+  la: ['los angeles'],
+  lax: ['los angeles'],
+  nyc: ['new york'],
+  sf: ['san francisco'],
+  sfo: ['san francisco'],
+  dc: ['washington'],
+  rgn: ['yangon'],
+  mdl: ['mandalay'],
+  bkk: ['bangkok'],
+  sg: ['singapore'],
+  sin: ['singapore'],
+  kl: ['kuala lumpur'],
+  kul: ['kuala lumpur'],
+  myanmar: ['myanmar', 'burma', 'yangon', 'mandalay', 'naypyidaw'],
+  burma: ['myanmar', 'burma', 'yangon', 'mandalay', 'naypyidaw'],
+  usa: ['united states', 'usa', 'us', 'new york', 'los angeles', 'san francisco', 'washington'],
+  us: ['united states', 'usa', 'us', 'new york', 'los angeles', 'san francisco', 'washington'],
+  uk: ['united kingdom', 'uk', 'london', 'manchester'],
+  'မြန်မာ': ['myanmar', 'yangon', 'mandalay'],
+  'မြန်မာပြည်': ['myanmar', 'yangon', 'mandalay'],
+  'ရန်ကုန်': ['yangon'],
+  'မန္တလေး': ['mandalay'],
+  'ဘန်ကောက်': ['bangkok'],
+  'စင်ကာပူ': ['singapore'],
+  'မလေးရှား': ['malaysia', 'kuala lumpur'],
+  'ဂျပန်': ['japan', 'tokyo', 'osaka'],
+  'ကိုရီးယား': ['south korea', 'korea', 'seoul'],
+};
+
+function matchesLocationField(
+  queryValue: string,
+  city: string,
+  country: string,
+  airportCode?: string
+): boolean {
+  const normalizedQuery = queryValue.trim().toLowerCase();
+  if (!normalizedQuery) return true;
+
+  const haystack = `${city} ${country} ${airportCode || ''}`.toLowerCase();
+  if (haystack.includes(normalizedQuery)) return true;
+
+  // Handle "City, Country" inputs by checking each comma segment
+  const segments = normalizedQuery
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length > 1 && segments.some((seg) => haystack.includes(seg))) {
+    return true;
+  }
+
+  const known = KNOWN_CITY_COUNTRIES[normalizedQuery];
+  if (known && (haystack.includes(known.city.toLowerCase()) || haystack.includes(known.country.toLowerCase()))) {
+    return true;
+  }
+
+  const aliases = SEARCH_LOCATION_ALIASES[normalizedQuery];
+  if (aliases && aliases.some((alias) => haystack.includes(alias))) {
+    return true;
+  }
+
+  return false;
+}
+
+export function filterTripsForAssistant(
+  trips: TripPost[],
+  query: TripSearchQuery,
+  todayIso: string = getTodayIsoDate(),
+  limit: number = 8
+): TripPost[] {
+  const originFilter = (query.origin || '').trim();
+  const destFilter = (query.destination || '').trim();
+  const dateFilter = (query.travelDate || '').trim().toLowerCase();
+
+  const matches = trips.filter((trip) => {
+    if (!trip || trip.status !== 'active') return false;
+    const latestDate = trip.checkOutDate || trip.lastDropOffDate || trip.departureDate || '';
+    if (latestDate && ISO_DATE_RE.test(latestDate) && latestDate < todayIso) {
+      return false;
+    }
+
+    if (
+      originFilter &&
+      !matchesLocationField(
+        originFilter,
+        trip.departureCity || '',
+        trip.departureCountry || '',
+        trip.departureAirportCode
+      )
+    ) {
+      return false;
+    }
+
+    if (
+      destFilter &&
+      !matchesLocationField(
+        destFilter,
+        trip.arrivalCity || '',
+        trip.arrivalCountry || '',
+        trip.arrivalAirportCode
+      )
+    ) {
+      return false;
+    }
+
+    if (dateFilter) {
+      const tripDates = [trip.lastDropOffDate, trip.departureDate, trip.arrivalDate, trip.checkOutDate]
+        .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+        .map((d) => d.trim().toLowerCase());
+      if (!tripDates.some((d) => d.includes(dateFilter))) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  return matches
+    .sort((a, b) => (a.lastDropOffDate || '').localeCompare(b.lastDropOffDate || ''))
+    .slice(0, Math.max(1, limit));
 }
 
 /**
