@@ -26,6 +26,7 @@ import {
   type ChatMessage,
   type PendingTripDraft,
   type PendingTripUpdateDraft,
+  type TripStatusUpdateDraft,
   type TripSearchQuery,
 } from '../utils/chatAssistantUtils';
 
@@ -304,6 +305,7 @@ export const LuuKyoneAssistant: React.FC = () => {
       const assistantMsgId = createId('ast');
       const incomingSearch = data.searchQuery ?? undefined;
       const incomingUpdate = data.pendingTripUpdate ?? undefined;
+      const incomingStatusUpdate = data.tripStatusUpdate ?? undefined;
       const incomingList = Boolean(data.isListingMyTrips);
       const assistantMsg: ChatMessage = {
         id: assistantMsgId,
@@ -312,6 +314,7 @@ export const LuuKyoneAssistant: React.FC = () => {
         createdAt: new Date().toISOString(),
         pendingTrip: data.pendingTrip ?? undefined,
         pendingTripUpdate: incomingUpdate,
+        tripStatusUpdate: incomingStatusUpdate,
         searchQuery: incomingSearch,
         isSearchingTrips: Boolean(incomingSearch),
         isListingMyTrips: incomingList,
@@ -503,6 +506,74 @@ export const LuuKyoneAssistant: React.FC = () => {
     } catch (err: any) {
       console.error('[LuuKyone Assistant] Update trip error:', err);
       setConfirmErrorMsg('Could not update your trip in Firestore. Please try again.');
+    } finally {
+      setConfirmingMsgId(null);
+    }
+  };
+
+  const handleConfirmTripStatusUpdate = async (
+    messageId: string,
+    statusDraft: TripStatusUpdateDraft
+  ) => {
+    if (confirmingMsgId) return;
+    setConfirmErrorMsg(null);
+
+    const activeUid = auth.currentUser?.uid;
+    if (!activeUid) {
+      setConfirmErrorMsg('A verified Firebase session is required to update trip status.');
+      return;
+    }
+
+    setConfirmingMsgId(messageId);
+    try {
+      let targetTripId = statusDraft.tripId;
+      if (!targetTripId) {
+        const snap = await getDocs(
+          query(collection(db, 'trips'), where('userId', '==', activeUid))
+        );
+        let latest: { id: string; createdAt: string } | null = null;
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as TripPost;
+          const tid = d.id || docSnap.id;
+          if (!latest || (d.createdAt || '') > (latest.createdAt || '')) {
+            latest = { id: tid, createdAt: d.createdAt || '' };
+          }
+        });
+        if (latest) {
+          targetTripId = (latest as { id: string }).id;
+        }
+      }
+
+      if (!targetTripId) {
+        setConfirmErrorMsg('No existing trip found to update status.');
+        return;
+      }
+
+      const tripRef = doc(db, 'trips', targetTripId);
+      await setDoc(
+        tripRef,
+        {
+          status: statusDraft.status,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, statusUpdatedTripId: targetTripId } : m))
+      );
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: createId('status-updated'),
+          role: 'assistant',
+          content: `Trip status successfully updated to "${statusDraft.status}"!`,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } catch (err: any) {
+      console.error('[LuuKyone Assistant] Update trip status error:', err);
+      setConfirmErrorMsg('Could not update trip status in Firestore. Please try again.');
     } finally {
       setConfirmingMsgId(null);
     }
@@ -862,6 +933,69 @@ export const LuuKyoneAssistant: React.FC = () => {
                               <>
                                 <CheckCircle2 className="w-4 h-4" />
                                 Confirm &amp; Update Trip
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Structured Trip Status Update Confirmation Card */}
+                  {msg.tripStatusUpdate && (
+                    <div
+                      data-testid="assistant-status-card"
+                      className="mt-2.5 w-full max-w-[94%] rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden"
+                    >
+                      <div className="px-4 py-3 bg-gradient-to-r from-blue-50/90 via-slate-50 to-indigo-50/70 dark:from-blue-950/50 dark:via-slate-800/80 dark:to-indigo-950/40 border-b border-slate-100 dark:border-slate-700/70">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                          <span>Trip Status Update</span>
+                          <span className="uppercase font-semibold tracking-wide text-blue-600 dark:text-blue-400">
+                            {msg.tripStatusUpdate.status}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-4 space-y-2.5 text-[12.5px] text-slate-700 dark:text-slate-200">
+                        <p className="font-medium text-slate-900 dark:text-white">
+                          Change trip status to &quot;{msg.tripStatusUpdate.status}&quot;?
+                        </p>
+
+                        {msg.statusUpdatedTripId ? (
+                          <div className="pt-1 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              Status updated to {msg.tripStatusUpdate.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                openTripDetail(msg.statusUpdatedTripId!);
+                                setIsOpen(false);
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+                            >
+                              View Trip
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="assistant-confirm-status-btn"
+                            disabled={confirmingMsgId === msg.id}
+                            onClick={() => void handleConfirmTripStatusUpdate(msg.id, msg.tripStatusUpdate!)}
+                            className="w-full h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-[13px] font-semibold flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-all cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            {confirmingMsgId === msg.id ? (
+                              <>
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                Updating Status...
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-4 h-4" />
+                                Confirm &amp; Update Status
                               </>
                             )}
                           </button>

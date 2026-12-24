@@ -35,6 +35,11 @@ export interface PendingTripUpdateDraft {
   summaryText: string;
 }
 
+export interface TripStatusUpdateDraft {
+  tripId?: string;
+  status: 'active' | 'completed' | 'paused';
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -42,8 +47,10 @@ export interface ChatMessage {
   createdAt: string;
   pendingTrip?: PendingTripDraft;
   pendingTripUpdate?: PendingTripUpdateDraft;
+  tripStatusUpdate?: TripStatusUpdateDraft;
   postedTripId?: string;
   updatedTripId?: string;
+  statusUpdatedTripId?: string;
   searchQuery?: TripSearchQuery;
   searchResults?: TripPost[];
   myTripsResults?: TripPost[];
@@ -61,6 +68,7 @@ export interface ChatApiResponse {
   reply: string;
   pendingTrip?: PendingTripDraft | null;
   pendingTripUpdate?: PendingTripUpdateDraft | null;
+  tripStatusUpdate?: TripStatusUpdateDraft | null;
   searchQuery?: TripSearchQuery | null;
   isListingMyTrips?: boolean;
   error?: string;
