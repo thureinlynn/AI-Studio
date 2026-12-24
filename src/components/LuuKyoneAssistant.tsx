@@ -32,9 +32,10 @@ import {
 const MASCOT_IMAGE_URL = '/assets/aistudio/1798062783028_559660a5.png';
 
 const STARTER_PROMPTS = [
-  'Find trips from Singapore to Yangon',
-  'Post a trip from Bangkok to Yangon',
-  'ခရီးစဉ်တင်ချင်ပါတယ်',
+  'Find trips from Bangkok to Yangon',
+  'Calculate parcel 40x30x20 cm',
+  'Are powerbanks allowed?',
+  'Show my posted trips',
 ];
 
 const INITIAL_GREETING: ChatMessage = {

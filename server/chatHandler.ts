@@ -143,6 +143,37 @@ const LIST_MY_TRIPS_TOOL = {
   },
 };
 
+const CALCULATE_VOLUMETRIC_TOOL = {
+  type: 'function' as const,
+  name: 'calculate_volumetric',
+  description:
+    'Calculate chargeable volumetric weight for parcels given dimensions in centimeters (Length x Width x Height) and optional actual weight in kg. Call this when users ask to calculate parcel volume or chargeable weight.',
+  parameters: {
+    type: 'object',
+    properties: {
+      length_cm: { type: 'number', description: 'Length in centimeters' },
+      width_cm: { type: 'number', description: 'Width in centimeters' },
+      height_cm: { type: 'number', description: 'Height in centimeters' },
+      actual_kg: { type: 'number', description: 'Optional actual physical scale weight in kg' },
+    },
+    required: ['length_cm', 'width_cm', 'height_cm'],
+  },
+};
+
+const CHECK_SAFETY_TOOL = {
+  type: 'function' as const,
+  name: 'check_safety_rules',
+  description:
+    'Check if an item can be safely shipped via traveler carry or cargo according to LuuKyone and airline aviation regulations. Call this when users ask if specific items (e.g. powerbanks, perfumes, liquids, food) are allowed.',
+  parameters: {
+    type: 'object',
+    properties: {
+      item_name: { type: 'string', description: 'Name or description of the item the user wants to ship.' },
+    },
+    required: ['item_name'],
+  },
+};
+
 function buildSystemInstruction(todayIso: string): string {
   return [
     'You are "LuuKyone Assistant", the friendly, concise AI assistant for LuuKyone — a traveler-carry and cargo logistics community platform.',
@@ -276,7 +307,13 @@ function findToolCall(
   interaction: unknown
 ): {
   id?: string;
-  name: 'create_trip' | 'search_trips' | 'update_trip' | 'list_my_trips';
+  name:
+    | 'create_trip'
+    | 'search_trips'
+    | 'update_trip'
+    | 'list_my_trips'
+    | 'calculate_volumetric'
+    | 'check_safety_rules';
   arguments: unknown;
 } | null {
   const obj = getRecord(interaction);
@@ -291,11 +328,13 @@ function findToolCall(
       (stepObj?.name === 'create_trip' ||
         stepObj?.name === 'search_trips' ||
         stepObj?.name === 'update_trip' ||
-        stepObj?.name === 'list_my_trips')
+        stepObj?.name === 'list_my_trips' ||
+        stepObj?.name === 'calculate_volumetric' ||
+        stepObj?.name === 'check_safety_rules')
     ) {
       return {
         id: typeof stepObj.id === 'string' ? stepObj.id : undefined,
-        name: stepObj.name as 'create_trip' | 'search_trips' | 'update_trip' | 'list_my_trips',
+        name: stepObj.name as any,
         arguments: stepObj.arguments ?? stepObj.args ?? {},
       };
     }
@@ -353,7 +392,14 @@ export async function handleChatRequest(
       model: GEMINI_MODEL,
       input: inputSteps,
       system_instruction: systemInstruction,
-      tools: [CREATE_TRIP_TOOL, SEARCH_TRIPS_TOOL, UPDATE_TRIP_TOOL, LIST_MY_TRIPS_TOOL],
+      tools: [
+        CREATE_TRIP_TOOL,
+        SEARCH_TRIPS_TOOL,
+        UPDATE_TRIP_TOOL,
+        LIST_MY_TRIPS_TOOL,
+        CALCULATE_VOLUMETRIC_TOOL,
+        CHECK_SAFETY_TOOL,
+      ],
       store: false,
     });
 
@@ -376,6 +422,41 @@ export async function handleChatRequest(
           searchQuery,
           pendingTrip: null,
         });
+      }
+
+      if (toolCall.name === 'calculate_volumetric') {
+        const args = (getRecord(parsedArgs) ?? {}) as Record<string, unknown>;
+        const L = Number(args.length_cm) || 0;
+        const W = Number(args.width_cm) || 0;
+        const H = Number(args.height_cm) || 0;
+        const actualKg = Number(args.actual_kg) || 0;
+        const volumetricKg = Math.round(((L * W * H) / 5000) * 10) / 10;
+        const chargeable = Math.max(volumetricKg, actualKg);
+        const replyText = preferBurmese
+          ? `📦 ပမာဏအလေးချိန် (Volumetric Weight) တွက်ချက်မှု:\n• အရွယ်အစား: ${L} × ${W} × ${H} စီတီ\n• ပမာဏအလေးချိန်: ${volumetricKg} ကီလိုဂရမ်\n${actualKg > 0 ? `• တကယ့်အလေးချိန်: ${actualKg} ကီလိုဂရမ်\n• ကောက်ခံမည့်အလေးချိန် (Chargeable Weight): ${chargeable} ကီလိုဂရမ်` : ''}`
+          : `📦 Volumetric Weight Calculation:\n• Dimensions: ${L} cm × ${W} cm × ${H} cm\n• Volumetric Weight: ${volumetricKg} kg\n${actualKg > 0 ? `• Actual Weight: ${actualKg} kg\n• Chargeable Weight: ${chargeable} kg` : ''}`;
+        return res.status(200).json({ reply: replyText });
+      }
+
+      if (toolCall.name === 'check_safety_rules') {
+        const args = (getRecord(parsedArgs) ?? {}) as Record<string, unknown>;
+        const itemName = String(args.item_name || '').trim();
+        const lower = itemName.toLowerCase();
+        let statusText = '';
+        if (/battery|powerbank|power bank|lithium/i.test(lower)) {
+          statusText = preferBurmese
+            ? `⚠️ တားမြစ်ပစ္စည်း (Prohibited): လီသီယမ်ဘက်ထရီနှင့် ပဝါဘဏ် (Powerbanks) များကို လေကြောင်းလုံခြုံရေးအရ တားမြစ်ထားပါသည်။`
+            : `⚠️ Prohibited Item: Powerbanks and lithium batteries are strictly prohibited under aviation safety regulations.`;
+        } else if (/liquid|perfume|alcohol|fluid/i.test(lower)) {
+          statusText = preferBurmese
+            ? `ℹ️ ကန့်သတ်ချက် (Restricted): အရည်/ရေမွှေးများကို လက်ဆွဲအိတ်တွင် 100ml ထက်ပို၍ သယ်ဆောင်ခွင့်မရှိပါ (သေချာထုပ်ပိုးရန်လိုသည်)။`
+            : `ℹ️ Restricted Item: Liquids/perfumes over 100ml are restricted in carry-on baggage and require careful packaging.`;
+        } else {
+          statusText = preferBurmese
+            ? `✅ လက်ခံနိုင်သည် (Allowed): ${itemName} ကို LuuKyone တွင် စစ်ဆေးပြီး သယ်ဆောင်နိုင်ပါသည်။`
+            : `✅ Allowed: ${itemName} can generally be shipped via LuuKyone travelers after verification.`;
+        }
+        return res.status(200).json({ reply: statusText });
       }
 
       if (toolCall.name === 'list_my_trips') {
