@@ -1,11 +1,12 @@
 import React from 'react';
 import { useTrips } from '../context/TripContext';
 import { useLanguage } from '../context/LanguageContext';
-import { Plane, Search, MessageSquare, Handshake, CheckCircle2, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Plane, Search, MessageSquare, Handshake, CheckCircle2, ShieldCheck, ArrowRight, Compass } from 'lucide-react';
+import { openOnboardingTour } from '../utils/onboardingUtils';
 
 export const HowItWorksView: React.FC = () => {
   const { openPostModal, setActiveTab } = useTrips();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
@@ -21,6 +22,17 @@ export const HowItWorksView: React.FC = () => {
         <p className="text-sm text-slate-600 dark:text-slate-400 mt-2 leading-relaxed">
           {t('howSubtitle')}
         </p>
+        <div className="mt-4">
+          <button
+            type="button"
+            data-testid="replay-onboarding-btn"
+            onClick={openOnboardingTour}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 text-xs font-bold transition-colors cursor-pointer"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span>{language === 'my' ? 'အမြန်လမ်းညွှန် ပြန်ကြည့်မည်' : 'Replay Quick Tour'}</span>
+          </button>
+        </div>
       </div>
 
       {/* 2-Column Split: For Senders & For Travelers */}

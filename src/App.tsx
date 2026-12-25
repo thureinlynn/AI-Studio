@@ -93,6 +93,11 @@ const LuuKyoneAssistant = lazyWithRetry(() =>
     default: m.LuuKyoneAssistant,
   }))
 );
+const AppOnboardingModal = lazyWithRetry(() =>
+  import('./components/AppOnboardingModal').then((m) => ({
+    default: m.AppOnboardingModal,
+  }))
+);
 
 const ViewLoader: React.FC = () => (
   <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center">
@@ -334,6 +339,7 @@ const AppContent: React.FC = () => {
               onClose={closeCalculatorModal}
             />
           )}
+          <AppOnboardingModal />
         </Suspense>
       </ViewErrorBoundary>
 
