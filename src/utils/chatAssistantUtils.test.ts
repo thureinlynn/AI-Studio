@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addIsoDays,
   buildTripPostFromDraft,
   containsBurmese,
   extractContactsFromText,
   filterTripsForAssistant,
   formatDraftConfirmationReply,
   formatSearchConfirmationReply,
+  inspectFacebookContact,
+  inspectPhoneWithCountryCode,
   normalizeContactBundle,
   normalizeFacebookContact,
   normalizePhoneWithCountryCode,
@@ -40,56 +43,160 @@ const MOCK_USER: User = {
   memberSince: '2025',
 };
 
-test('parseLocationPair resolves explicit City, Country and known Burmese/English hubs', () => {
-  assert.deepEqual(parseLocationPair('Bangkok, Thailand'), { city: 'Bangkok', country: 'Thailand' });
-  assert.deepEqual(parseLocationPair('ရန်ကုန်'), { city: 'Yangon', country: 'Myanmar' });
-  assert.deepEqual(parseLocationPair('Singapore'), { city: 'Singapore', country: 'Singapore' });
-  assert.deepEqual(parseLocationPair('UnknownTown'), { city: 'UnknownTown', country: 'International' });
+test('addIsoDays handles month, year, and leap-year rollovers cleanly', () => {
+  assert.equal(addIsoDays('2026-05-10', -1), '2026-05-09');
+  assert.equal(addIsoDays('2026-05-10', 2), '2026-05-12');
+  assert.equal(addIsoDays('2026-05-01', -1), '2026-04-30');
+  assert.equal(addIsoDays('2026-12-31', 2), '2027-01-02');
+  assert.equal(addIsoDays('2028-02-28', 2), '2028-03-01');
 });
 
-test('validateCreateTripArgs accepts complete future trip and normalizes weight', () => {
+test('parseLocationPair normalizes airport codes, script/arrondissement variants, and flags ambiguous cities', () => {
+  assert.deepEqual(parseLocationPair('Bangkok, Thailand'), {
+    city: 'Bangkok',
+    country: 'Thailand',
+    ambiguous: false,
+  });
+  assert.deepEqual(parseLocationPair('BKK'), {
+    city: 'Bangkok',
+    country: 'Thailand',
+    ambiguous: false,
+  });
+  assert.deepEqual(parseLocationPair('Yangon / RGN'), {
+    city: 'Yangon',
+    country: 'Myanmar',
+    ambiguous: false,
+  });
+  assert.deepEqual(parseLocationPair('CDG / Paris 18e'), {
+    city: 'Paris',
+    country: 'France',
+    ambiguous: false,
+  });
+  assert.deepEqual(parseLocationPair('ရန်ကုန်'), {
+    city: 'Yangon',
+    country: 'Myanmar',
+    ambiguous: false,
+  });
+
+  const ambiguous = parseLocationPair('Springfield');
+  assert.equal(ambiguous.ambiguous, true);
+  assert.equal(ambiguous.country, 'International');
+  assert.ok(ambiguous.possibleCountries?.includes('United States'));
+
+  const unknown = parseLocationPair('UnknownTown');
+  assert.equal(unknown.ambiguous, true);
+  assert.equal(unknown.country, 'International');
+});
+
+test('validateCreateTripArgs blocks zero-contact submissions', () => {
   const result = validateCreateTripArgs(
     {
       origin: 'Bangkok',
       destination: 'Yangon',
       travelDate: '2099-05-10',
+      dropOffLastDay: '2099-05-09',
+      arrivalDate: '2099-05-12',
+      availableWeight: 10,
+      notes: 'Documents only',
+      userConfirmed: true,
+    },
+    '2026-12-23'
+  );
+  assert.equal(result.draft, undefined);
+  assert.ok(result.missing.some((m) => /contact/i.test(m)));
+});
+
+test('validateCreateTripArgs enforces Ambiguity Gate for derived dates and inferred country codes until userConfirmed=true', () => {
+  // First pass without userConfirmed: dates are derived and phone lacks + code -> gate pauses!
+  const unconfirmed = validateCreateTripArgs(
+    {
+      origin: 'BKK',
+      destination: 'Yangon / RGN',
+      travelDate: '2099-05-10',
       availableWeight: 12.34,
       notes: 'Documents and clothes only',
+      viber: '09791234567',
     },
     '2026-12-23'
   );
 
-  assert.equal(result.missing.length, 0);
-  assert.equal(result.invalid.length, 0);
-  assert.ok(result.draft);
-  assert.equal(result.draft.departureCity, 'Bangkok');
-  assert.equal(result.draft.departureCountry, 'Thailand');
-  assert.equal(result.draft.arrivalCity, 'Yangon');
-  assert.equal(result.draft.arrivalCountry, 'Myanmar');
-  assert.equal(result.draft.availableWeight, 12.3);
-  assert.equal(result.draft.notes, 'Documents and clothes only');
+  assert.equal(unconfirmed.draft, undefined);
+  assert.equal(unconfirmed.missing.length, 0);
+  assert.equal(unconfirmed.invalid.length, 0);
+  assert.ok(unconfirmed.needsConfirmation.some((n) => n.includes('2099-05-09') && n.includes('2099-05-12')));
+  assert.ok(unconfirmed.needsConfirmation.some((n) => n.includes('+959791234567')));
+  assert.equal(unconfirmed.preview?.dropOffLastDay, '2099-05-09');
+  assert.equal(unconfirmed.preview?.arrivalDate, '2099-05-12');
+
+  // After explicit user confirmation -> finalized draft emitted with derived dates and normalized fields!
+  const confirmed = validateCreateTripArgs(
+    {
+      origin: 'BKK',
+      destination: 'Yangon / RGN',
+      travelDate: '2099-05-10',
+      availableWeight: 12.34,
+      notes: 'Documents and clothes only',
+      viber: '09791234567',
+      userConfirmed: true,
+    },
+    '2026-12-23'
+  );
+
+  assert.equal(confirmed.missing.length, 0);
+  assert.equal(confirmed.invalid.length, 0);
+  assert.equal(confirmed.needsConfirmation.length, 0);
+  assert.ok(confirmed.draft);
+  assert.equal(confirmed.draft.departureCity, 'Bangkok');
+  assert.equal(confirmed.draft.departureCountry, 'Thailand');
+  assert.equal(confirmed.draft.arrivalCity, 'Yangon');
+  assert.equal(confirmed.draft.arrivalCountry, 'Myanmar');
+  assert.equal(confirmed.draft.travelDate, '2099-05-10');
+  assert.equal(confirmed.draft.dropOffLastDay, '2099-05-09');
+  assert.equal(confirmed.draft.arrivalDate, '2099-05-12');
+  assert.equal(confirmed.draft.availableWeight, 12.3);
+  assert.equal(confirmed.draft.viber, '+959791234567');
 });
 
-test('validateCreateTripArgs reports missing required fields', () => {
-  const result = validateCreateTripArgs({ origin: 'Bangkok' }, '2026-12-23');
-  assert.equal(result.draft, undefined);
-  assert.deepEqual(result.missing, ['destination', 'travelDate', 'availableWeight']);
-});
-
-test('validateCreateTripArgs rejects past date, out-of-range weight, and same origin/destination', () => {
+test('validateCreateTripArgs finalizes immediately when all dates, cities, and E.164 contacts are explicit', () => {
   const result = validateCreateTripArgs(
+    {
+      origin: 'CDG / Paris 18e',
+      destination: 'Yangon, Myanmar',
+      travelDate: '2099-05-10',
+      dropOffLastDay: '2099-05-09',
+      arrivalDate: '2099-05-12',
+      availableWeight: 8,
+      notes: 'Personal gifts',
+      whatsapp: '+33612345678',
+    },
+    '2026-12-23'
+  );
+  assert.ok(result.draft);
+  assert.equal(result.draft.departureCity, 'Paris');
+  assert.equal(result.draft.departureCountry, 'France');
+  assert.equal(result.draft.whatsapp, '+33612345678');
+});
+
+test('validateCreateTripArgs reports missing required fields and rejects past/invalid values', () => {
+  const missingRes = validateCreateTripArgs({ origin: 'Bangkok' }, '2026-12-23');
+  assert.equal(missingRes.draft, undefined);
+  assert.ok(missingRes.missing.includes('destination'));
+  assert.ok(missingRes.missing.includes('travelDate'));
+  assert.ok(missingRes.missing.includes('availableWeight'));
+
+  const invalidRes = validateCreateTripArgs(
     {
       origin: 'Bangkok',
       destination: 'Bangkok, Thailand',
       travelDate: '2020-01-01',
       availableWeight: 0.2,
       notes: 'test',
+      phone: '+66812345678',
     },
     '2026-12-23'
   );
-  assert.equal(result.draft, undefined);
-  assert.equal(result.missing.length, 0);
-  assert.equal(result.invalid.length, 3);
+  assert.equal(invalidRes.draft, undefined);
+  assert.equal(invalidRes.invalid.length, 3);
 });
 
 test('sanitizeChatHistory drops invalid roles/empty entries and caps count and length', () => {
@@ -107,20 +214,33 @@ test('sanitizeChatHistory drops invalid roles/empty entries and caps count and l
   assert.equal(cleaned[1].content.length, 2000);
 });
 
-test('containsBurmese detects Myanmar script and confirmation helper matches language', () => {
+test('containsBurmese detects Myanmar script and confirmation helper matches language and derived dates', () => {
   assert.equal(containsBurmese('မင်္ဂလာပါ ခရီးစဉ်တင်ချင်ပါတယ်'), true);
   assert.equal(containsBurmese('I want to post a trip'), false);
 
   const res = validateCreateTripArgs(
-    { origin: 'Bangkok', destination: 'Yangon', travelDate: '2099-06-01', availableWeight: 5, notes: 'Dry snacks' },
+    {
+      origin: 'Bangkok',
+      destination: 'Yangon',
+      travelDate: '2099-06-01',
+      dropOffLastDay: '2099-05-31',
+      arrivalDate: '2099-06-03',
+      availableWeight: 5,
+      notes: 'Dry snacks',
+      whatsapp: '+66812345678',
+    },
     '2026-12-23'
   );
   assert.ok(res.draft);
-  assert.ok(containsBurmese(formatDraftConfirmationReply(res.draft, true)));
-  assert.equal(containsBurmese(formatDraftConfirmationReply(res.draft, false)), false);
+  const mmReply = formatDraftConfirmationReply(res.draft, true);
+  const enReply = formatDraftConfirmationReply(res.draft, false);
+  assert.ok(containsBurmese(mmReply));
+  assert.ok(mmReply.includes('2099-05-31') && mmReply.includes('2099-06-03'));
+  assert.equal(containsBurmese(enReply), false);
+  assert.ok(enReply.includes('2099-05-31') && enReply.includes('2099-06-03'));
 });
 
-test('buildTripPostFromDraft outputs only Firestore-allowed keys tied to UID with isVerified false', () => {
+test('buildTripPostFromDraft outputs Firestore-allowed keys with travel_date - 1 drop-off and travel_date + 2 arrival', () => {
   const ALLOWED_KEYS = new Set([
     'id',
     'userId',
@@ -152,7 +272,15 @@ test('buildTripPostFromDraft outputs only Firestore-allowed keys tied to UID wit
   ]);
 
   const validated = validateCreateTripArgs(
-    { origin: 'Singapore', destination: 'Yangon', travelDate: '2099-08-15', availableWeight: 8, notes: 'Light parcels' },
+    {
+      origin: 'Singapore',
+      destination: 'Yangon',
+      travelDate: '2099-08-15',
+      availableWeight: 8,
+      notes: 'Light parcels',
+      whatsapp: '+6591234567',
+      userConfirmed: true,
+    },
     '2026-12-23'
   );
   assert.ok(validated.draft);
@@ -161,6 +289,10 @@ test('buildTripPostFromDraft outputs only Firestore-allowed keys tied to UID wit
   assert.equal(trip.userId, 'firebase-uid-999');
   assert.equal(trip.status, 'active');
   assert.equal(trip.traveler.isVerified, false);
+  assert.equal(trip.departureDate, '2099-08-15');
+  assert.equal(trip.lastDropOffDate, '2099-08-14');
+  assert.equal(trip.arrivalDate, '2099-08-17');
+  assert.equal(trip.checkOutDate, '2099-08-17');
   assert.equal(trip.weightAvailableKg, 8);
   assert.equal(trip.weightCapacityKg, 8);
   assert.equal(trip.announcement, 'Light parcels');
@@ -284,31 +416,21 @@ test('filterTripsForAssistant filters case-insensitively with aliases, dates, an
     },
   ];
 
-  // Alias LA + Burmese Myanmar match active LA -> Yangon trip only (skips expired t3)
   const laToMyanmar = filterTripsForAssistant(
     sampleTrips,
     { origin: 'la', destination: 'မြန်မာ' },
     '2026-12-23'
   );
-  assert.deepEqual(
-    laToMyanmar.map((t) => t.id),
-    ['t1']
-  );
+  assert.deepEqual(laToMyanmar.map((t) => t.id), ['t1']);
 
-  // Exact travelDate filter
   const byDate = filterTripsForAssistant(sampleTrips, { travelDate: '2027-01-10' }, '2026-12-23');
-  assert.deepEqual(
-    byDate.map((t) => t.id),
-    ['t2']
-  );
+  assert.deepEqual(byDate.map((t) => t.id), ['t2']);
 
-  // No match
   assert.equal(
     filterTripsForAssistant(sampleTrips, { origin: 'Tokyo', destination: 'London' }, '2026-12-23').length,
     0
   );
 
-  // Bilingual reply formatter
   assert.ok(containsBurmese(formatSearchConfirmationReply({ origin: 'LA', destination: 'Yangon' }, true)));
   assert.equal(containsBurmese(formatSearchConfirmationReply({ origin: 'LA', destination: 'Yangon' }, false)), false);
 });
@@ -317,7 +439,7 @@ test('normalizeUnicodeDigits converts Burmese numerals to ASCII', () => {
   assert.equal(normalizeUnicodeDigits('၀၉-၇၉၁၂၃၄၅၆၇'), '09-791234567');
 });
 
-test('normalizePhoneWithCountryCode detects country codes across ASEAN, global hubs, and strips redundant zeros', () => {
+test('normalizePhoneWithCountryCode detects country codes unambiguously and flags ambiguous local numbers without guessing', () => {
   // Myanmar local & Burmese digits -> +95
   assert.equal(normalizePhoneWithCountryCode('09-79123-4567'), '+959791234567');
   assert.equal(normalizePhoneWithCountryCode('၀၉၇၉၁၂၃၄၅၆၇'), '+959791234567');
@@ -325,28 +447,40 @@ test('normalizePhoneWithCountryCode detects country codes across ASEAN, global h
   assert.equal(normalizePhoneWithCountryCode('+95 09 791234567'), '+959791234567');
   assert.equal(normalizePhoneWithCountryCode('+66 081-234-5678'), '+66812345678');
   assert.equal(normalizePhoneWithCountryCode('0066812345678'), '+66812345678');
-  // Thailand local 08 / 06 & Thai 09 with Thailand hint
+  // Thailand local 08 & Thai 09 with Thailand hint
   assert.equal(normalizePhoneWithCountryCode('081-234-5678'), '+66812345678');
   assert.equal(normalizePhoneWithCountryCode('(Thai) 091-234-5678'), '+66912345678');
-  // Singapore 8-digit
+  // France 06/07 with Paris context -> +33
+  assert.equal(
+    normalizePhoneWithCountryCode('06 12 34 56 78', { origin: 'Paris, France' }),
+    '+33612345678'
+  );
+  // Ambiguity check: 0612345678 when BOTH France and Thailand are in route without inline hint must NOT guess!
+  const ambFrTh = inspectPhoneWithCountryCode('0612345678', {
+    origin: 'Bangkok, Thailand',
+    destination: 'Paris, France',
+  });
+  assert.equal(ambFrTh.ambiguous, true);
+  assert.equal(ambFrTh.normalized, '');
+  // Generic unknown 10 digits with no context -> ambiguous (must ask user!)
+  const ambGeneric = inspectPhoneWithCountryCode('5551234567', {});
+  assert.equal(ambGeneric.ambiguous, true);
+
+  // Singapore 8-digit, Malaysia 01x, Japan 080, South Korea 010, US 10-digit, UK, AU, UAE
   assert.equal(normalizePhoneWithCountryCode('9123 4567'), '+6591234567');
-  // Malaysia 01x
   assert.equal(normalizePhoneWithCountryCode('012-3456789'), '+60123456789');
-  // Japan 080 & South Korea 010
   assert.equal(normalizePhoneWithCountryCode('080-1234-5678'), '+818012345678');
   assert.equal(normalizePhoneWithCountryCode('010-1234-5678', { origin: 'Seoul' }), '+821012345678');
-  // US 10-digit inferred from trip origin context
   assert.equal(
     normalizePhoneWithCountryCode('(213) 555-0199', { origin: 'Los Angeles, United States' }),
     '+12135550199'
   );
-  // UK, Australia, UAE
   assert.equal(normalizePhoneWithCountryCode('07700 900123'), '+447700900123');
   assert.equal(normalizePhoneWithCountryCode('0412 345 678'), '+61412345678');
   assert.equal(normalizePhoneWithCountryCode('050 123 4567'), '+971501234567');
 });
 
-test('normalizeFacebookContact cleans Facebook profile URLs and rejects unsafe links', () => {
+test('inspectFacebookContact & normalizeFacebookContact validate URLs strictly and flag malformed links', () => {
   assert.equal(
     normalizeFacebookContact('https://web.facebook.com/kyaw.zin.99/?mibextid=ZbWKwL&fbclid=abc'),
     'https://web.facebook.com/kyaw.zin.99'
@@ -357,9 +491,30 @@ test('normalizeFacebookContact cleans Facebook profile URLs and rejects unsafe l
   );
   assert.equal(normalizeFacebookContact('fb.com/su.hlaing'), 'https://fb.com/su.hlaing');
   assert.equal(normalizeFacebookContact('@mgmg_bkk'), 'https://www.facebook.com/mgmg_bkk');
+  assert.equal(inspectFacebookContact('https://facebook.com/').status, 'malformed');
+  assert.equal(inspectFacebookContact('https://instagram.com/user').status, 'malformed');
+  assert.equal(inspectFacebookContact('javascript:alert(1)').status, 'malformed');
   assert.equal(normalizeFacebookContact('javascript:alert(1)'), '');
   assert.equal(normalizeFacebookContact('https://evil.example.com/phish'), '');
   assert.equal(normalizeTelegramContact('https://t.me/luukyone_dev'), '@luukyone_dev');
+
+  // validateCreateTripArgs rejects malformed Facebook link and asks user to re-enter
+  const badFbResult = validateCreateTripArgs(
+    {
+      origin: 'Bangkok, Thailand',
+      destination: 'Yangon, Myanmar',
+      travelDate: '2099-05-10',
+      dropOffLastDay: '2099-05-09',
+      arrivalDate: '2099-05-12',
+      availableWeight: 5,
+      notes: 'Documents',
+      facebook: 'https://facebook.com/',
+      userConfirmed: true,
+    },
+    '2026-12-23'
+  );
+  assert.equal(badFbResult.draft, undefined);
+  assert.ok(badFbResult.invalid.some((msg) => /facebook/i.test(msg)));
 });
 
 test('extractContactsFromText & validateCreateTripArgs distinguish Phone, WhatsApp, Viber, Facebook and preserve Burmese paragraphs', () => {
@@ -383,7 +538,6 @@ test('extractContactsFromText & validateCreateTripArgs distinguish Phone, WhatsA
   assert.equal(extracted.telegram, '@kyaw_bkk');
   assert.equal(extracted.facebook, 'https://www.facebook.com/kyaw.bkk.travel');
 
-  // validateCreateTripArgs fills missing contact args from fallbackUserText and keeps multiline Burmese notes
   const validated = validateCreateTripArgs(
     {
       origin: 'Bangkok',
@@ -392,6 +546,7 @@ test('extractContactsFromText & validateCreateTripArgs distinguish Phone, WhatsA
       availableWeight: 10,
       notes: 'ဘန်ကောက်ကနေ ရန်ကုန် ပြန်ပါမယ်။\n\nစာရွက်စာတမ်းနဲ့ အဝတ်အစားများ သယ်ပေးပါမယ်။',
       whatsapp: '0812345678',
+      userConfirmed: true,
     },
     '2026-12-23',
     messyPost
@@ -411,16 +566,19 @@ test('extractContactsFromText & validateCreateTripArgs distinguish Phone, WhatsA
   assert.equal(tripDoc.contacts.facebook, 'https://www.facebook.com/kyaw.bkk.travel');
   assert.equal(tripDoc.contacts.telegram, '@kyaw_bkk');
 
-  // normalizeContactBundle preserves explicit normalized entries while rejecting unsafe fb link
-  const bundle = normalizeContactBundle({
-    phone: '91234567',
-    whatsapp: '09791112222',
-    viber: '0891112222',
-    facebook: 'javascript:alert(1)',
-  }, '', { origin: 'Bangkok' });
+  const bundle = normalizeContactBundle(
+    {
+      phone: '91234567',
+      whatsapp: '09791112222',
+      viber: '0891112222',
+      facebook: 'javascript:alert(1)',
+    },
+    '',
+    { origin: 'Bangkok' }
+  );
   assert.equal(bundle.phone, '+6591234567');
   assert.equal(bundle.whatsapp, '+959791112222');
   assert.equal(bundle.viber, '+66891112222');
   assert.equal(bundle.facebook, '');
+  assert.equal(bundle.malformedFacebook, 'javascript:alert(1)');
 });
-

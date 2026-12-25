@@ -20,6 +20,7 @@ import { useTrips } from '../context/TripContext';
 import type { TripPost } from '../types/trip';
 import { formatFacebookUrl, getFacebookDisplay } from '../utils/tripUtils';
 import {
+  addIsoDays,
   buildTripPostFromDraft,
   containsBurmese,
   filterTripsForAssistant,
@@ -466,9 +467,20 @@ export const LuuKyoneAssistant: React.FC = () => {
       };
       if (updateDraft.travelDate) {
         updates.departureDate = updateDraft.travelDate;
-        updates.arrivalDate = updateDraft.travelDate;
-        updates.lastDropOffDate = updateDraft.travelDate;
-        updates.checkOutDate = updateDraft.travelDate;
+        updates.lastDropOffDate =
+          updateDraft.dropOffLastDay || addIsoDays(updateDraft.travelDate, -1) || updateDraft.travelDate;
+        const resolvedArrival =
+          updateDraft.arrivalDate || addIsoDays(updateDraft.travelDate, 2) || updateDraft.travelDate;
+        updates.arrivalDate = resolvedArrival;
+        updates.checkOutDate = resolvedArrival;
+      } else {
+        if (updateDraft.dropOffLastDay) {
+          updates.lastDropOffDate = updateDraft.dropOffLastDay;
+        }
+        if (updateDraft.arrivalDate) {
+          updates.arrivalDate = updateDraft.arrivalDate;
+          updates.checkOutDate = updateDraft.arrivalDate;
+        }
       }
       if (typeof updateDraft.availableWeight === 'number' && Number.isFinite(updateDraft.availableWeight)) {
         const clampedWeight = Math.min(200, Math.max(0.5, Math.round(updateDraft.availableWeight * 10) / 10));
@@ -1109,11 +1121,15 @@ export const LuuKyoneAssistant: React.FC = () => {
                       </div>
 
                       <div className="p-4 space-y-3 text-[12.5px] text-slate-700 dark:text-slate-200">
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
                           <span className="inline-flex items-center gap-1.5">
                             <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            {msg.pendingTrip.travelDate}
+                            <span>Dep: {msg.pendingTrip.travelDate}</span>
                           </span>
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                          <span>Drop-off: {msg.pendingTrip.dropOffLastDay}</span>
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                          <span>Arr: {msg.pendingTrip.arrivalDate}</span>
                           <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
                           <span className="inline-flex items-center gap-1.5">
                             <Scale className="w-3.5 h-3.5 text-slate-400 shrink-0" />

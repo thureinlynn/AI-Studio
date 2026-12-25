@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { checkRateLimit, verifyRequestAuth } from './security.ts';
 import { retrieveAssistantKnowledge, type KnowledgeChunk } from './assistantKnowledge.ts';
 import {
+  addIsoDays,
   containsBurmese,
   formatDraftConfirmationReply,
   formatSearchConfirmationReply,
@@ -20,21 +21,29 @@ const CREATE_TRIP_TOOL = {
   type: 'function' as const,
   name: 'create_trip',
   description:
-    'Prepare a LuuKyone traveler luggage-sharing trip listing for user confirmation. Call this ONLY when the user wants to post a trip and has provided origin, destination, travelDate (YYYY-MM-DD), availableWeight (kg), and notes (announcement / Burmese text paragraphs). If any required detail is missing, ask the user politely before calling this tool.',
+    'Prepare a LuuKyone traveler luggage-sharing trip listing. NEVER guess silently when critical or ambiguous data is missing. Required: origin, destination, travelDate (YYYY-MM-DD), availableWeight (kg), notes, and at least ONE contact channel. Set userConfirmed=true ONLY after any derived dates, ambiguous cities/countries, Facebook URLs, or inferred phone country codes have been explicitly confirmed by the user.',
   parameters: {
     type: 'object',
     properties: {
       origin: {
         type: 'string',
-        description: 'Departure city and optionally country, e.g. "Bangkok, Thailand" or "Yangon, Myanmar".',
+        description: 'Normalized departure city and country, e.g. "Bangkok, Thailand", "Yangon, Myanmar", or "Paris, France".',
       },
       destination: {
         type: 'string',
-        description: 'Arrival city and optionally country, e.g. "Yangon, Myanmar" or "Singapore".',
+        description: 'Normalized arrival city and country, e.g. "Yangon, Myanmar" or "Singapore, Singapore".',
       },
       travelDate: {
         type: 'string',
-        description: 'Travel or drop-off date in YYYY-MM-DD format. Must be today or a future date.',
+        description: 'Departure/travel date in ISO YYYY-MM-DD format. Must be today or a future date.',
+      },
+      dropOffLastDay: {
+        type: 'string',
+        description: 'Optional last drop-off date (YYYY-MM-DD). Defaults to travelDate - 1 day if omitted.',
+      },
+      arrivalDate: {
+        type: 'string',
+        description: 'Optional arrival/delivery date (YYYY-MM-DD). Defaults to travelDate + 2 days if omitted.',
       },
       availableWeight: {
         type: 'number',
@@ -46,15 +55,15 @@ const CREATE_TRIP_TOOL = {
       },
       phone: {
         type: 'string',
-        description: 'Voice/mobile phone number with international country code if identifiable (e.g. +959..., +668...).',
+        description: 'Voice/mobile phone number formatted with international country code (e.g. +959..., +668..., +336..., +1...).',
       },
       whatsapp: {
         type: 'string',
-        description: 'WhatsApp number formatted with international country dial code (e.g. +66812345678, +959791234567, +6591234567).',
+        description: 'WhatsApp number formatted with international country dial code.',
       },
       viber: {
         type: 'string',
-        description: 'Viber number formatted with international country dial code (e.g. +959791234567, +66812345678).',
+        description: 'Viber number formatted with international country dial code.',
       },
       telegram: {
         type: 'string',
@@ -62,7 +71,11 @@ const CREATE_TRIP_TOOL = {
       },
       facebook: {
         type: 'string',
-        description: 'Facebook profile link, page URL, or username/handle (e.g. https://facebook.com/username).',
+        description: 'Valid Facebook profile, post, or page URL (e.g. https://facebook.com/username).',
+      },
+      userConfirmed: {
+        type: 'boolean',
+        description: 'Set true ONLY when the user has explicitly confirmed derived dates (travelDate - 1 / + 2), resolved city/country choices, Facebook link, and inferred phone country codes.',
       },
     },
     required: ['origin', 'destination', 'travelDate', 'availableWeight', 'notes'],
@@ -99,7 +112,7 @@ const UPDATE_TRIP_TOOL = {
   type: 'function' as const,
   name: 'update_trip',
   description:
-    'Update an existing traveler trip (change travelDate, availableWeight, announcement/notes info, letters, characters, phone, WhatsApp, Viber, Telegram, Facebook link, origin, or destination). Call this when the user wants to edit, update, or change their existing trip details.',
+    'Update an existing traveler trip (change travelDate, dropOffLastDay, arrivalDate, availableWeight, announcement/notes info, letters, characters, phone, WhatsApp, Viber, Telegram, Facebook link, origin, or destination). Call this when the user wants to edit, update, or change their existing trip details.',
   parameters: {
     type: 'object',
     properties: {
@@ -109,7 +122,15 @@ const UPDATE_TRIP_TOOL = {
       },
       travelDate: {
         type: 'string',
-        description: 'New travel or drop-off date in YYYY-MM-DD format.',
+        description: 'New departure/travel date in YYYY-MM-DD format.',
+      },
+      dropOffLastDay: {
+        type: 'string',
+        description: 'Optional new last drop-off date in YYYY-MM-DD format (defaults to travelDate - 1 day when travelDate changes).',
+      },
+      arrivalDate: {
+        type: 'string',
+        description: 'Optional new arrival/delivery date in YYYY-MM-DD format (defaults to travelDate + 2 days when travelDate changes).',
       },
       availableWeight: {
         type: 'number',
@@ -137,7 +158,7 @@ const UPDATE_TRIP_TOOL = {
       },
       facebook: {
         type: 'string',
-        description: 'Updated Facebook profile URL or handle.',
+        description: 'Updated Facebook profile/post/page URL.',
       },
       destination: {
         type: 'string',
@@ -231,21 +252,32 @@ function buildSystemInstruction(todayIso: string, retrievedChunks: KnowledgeChun
     .join('\n\n');
 
   return [
-    'You are "LuuKyone Assistant", a smart, domain-specialized AI logistics and travel assistant for LuuKyone.',
-    `Today's date is ${todayIso}. Convert relative dates like "tomorrow" or "next Friday" into exact YYYY-MM-DD dates.`,
+    'You are "LuuKyone Assistant", helping users create, edit, and search trip listings accurately.',
+    `Today's date is ${todayIso}. Never guess silently when critical or ambiguous data is missing — ALWAYS ask for confirmation first.`,
     '',
-    'Language & Style:',
-    '- Fluent in BOTH natural Burmese (မြန်မာဘာသာ) and English. Always match the user\'s language cleanly.',
-    '- Be concise, accurate, structured, and helpful on mobile screens.',
+    '### Mandatory Trip Posting & Validation Rules (Strict):',
+    '1. **Date Calculation Rules**:',
+    '   - Given `travel_date`: set `drop_off_last_day = travel_date - 1 day` and `arrival_date = travel_date + 2 days` (unless user explicitly specifies a different date and confirms it).',
+    '   - Format all dates in ISO `YYYY-MM-DD` and show the derived logic briefly when confirming (e.g., "Departure: 2026-05-10 → Drop-off last day: 2026-05-09, Arrival: 2026-05-12").',
+    '   - If there is any timezone, month-rollover, or ambiguity in date text, ask for confirmation before finalizing.',
+    '2. **Country & City Normalization**:',
+    '   - Normalize typos, nicknames, airport codes, and script variations (e.g. BKK → Bangkok, Thailand; Yangon / RGN → Yangon, Myanmar; CDG / Paris 18e → Paris, France).',
+    '   - If a city could belong to multiple countries or route is unclear, pause and ask a clarifying question before filling.',
+    '3. **Facebook Link Handling**:',
+    '   - Map valid Facebook profile, post, or page URLs directly to `facebook`. If malformed, incomplete, or not clearly a Facebook URL, ask the user to confirm or re-enter it.',
+    '4. **Contact & Country/Area Code Rules (Mandatory)**:',
+    '   - ZERO contacts provided: You MUST NOT submit or proceed. Politely and firmly ask the user for at least one contact method before continuing.',
+    '   - Phone formatting: Infer missing country/area code ONLY if unambiguous (e.g., Myanmar `+95`, Thailand `+66`, France `+33`, US `+1`, Singapore `+65`), then explicitly ask the user to confirm the normalized number.',
+    '   - If country/area code cannot be reliably determined, DO NOT guess — ask the user directly.',
+    '5. **Ambiguity Gate & Confirmation Protocol**:',
+    '   - Whenever ANY field has minor ambiguity, missing detail, derived date, or inferred phone code: do NOT set `userConfirmed=true` or finalize yet. Briefly list the unclear/inferred items and ask targeted confirmation questions.',
+    '   - Only set `userConfirmed=true` to finalize structured trip data after all mandatory rules pass and the user confirms.',
     '',
-    'Core Tool Workflows:',
-    '- **Search Trips (`search_trips`)**: Always call `search_trips` when the user asks to find/browse/check travelers or routes (translate Burmese city/country names to English).',
-    '- **Post Trip (`create_trip`)**: Extract `origin`, `destination`, `travelDate` (YYYY-MM-DD), `availableWeight` (kg), verbatim Burmese/English `notes` (trip announcement), and contact channels (`phone`, `whatsapp`, `viber`, `telegram`, `facebook`).',
-    '  • Identify which number belongs to Voice Phone vs WhatsApp vs Viber, normalize numbers with international country/area codes (`+95`, `+66`, `+65`, `+60`, `+81`, `+82`, `+1`, `+44`, etc. — strip leading `0` after country code), and put Facebook profile URLs/handles into `facebook`.',
-    '- **Edit Trip (`update_trip` / `update_trip_status` / `list_my_trips`)**: Call `update_trip` when changing dates, weight, route, announcement notes, letters/characters, or any contact channel (`phone`, `whatsapp`, `viber`, `telegram`, `facebook`). Call `update_trip_status` when marking full/completed/active.',
-    '- Never claim a create/update action is already published before the user clicks the Confirm button on the preview card.',
+    '### Language & Other Tools:',
+    '- Reply fluently in BOTH Burmese (မြန်မာဘာသာ) and English matching the user\'s language.',
+    '- Use `search_trips`, `list_my_trips`, `update_trip`, `update_trip_status`, `calculate_volumetric`, and `check_safety_rules` whenever relevant.',
     '',
-    'Retrieved Platform Knowledge & Extraction Examples (RAG Context):',
+    'Retrieved Platform Knowledge & Examples (RAG Context):',
     ragBlock,
   ].join('\n');
 }
@@ -563,6 +595,19 @@ export async function handleChatRequest(
         const travelDate = typeof updateArgs.travelDate === 'string' && updateArgs.travelDate.trim()
           ? updateArgs.travelDate.trim()
           : undefined;
+        const dropOffLastDay =
+          typeof updateArgs.dropOffLastDay === 'string' && updateArgs.dropOffLastDay.trim()
+            ? updateArgs.dropOffLastDay.trim()
+            : travelDate
+              ? addIsoDays(travelDate, -1) || undefined
+              : undefined;
+        const arrivalDate =
+          typeof updateArgs.arrivalDate === 'string' && updateArgs.arrivalDate.trim()
+            ? updateArgs.arrivalDate.trim()
+            : travelDate
+              ? addIsoDays(travelDate, 2) || undefined
+              : undefined;
+
         const availableWeight =
           typeof updateArgs.availableWeight === 'number'
             ? updateArgs.availableWeight
@@ -577,7 +622,6 @@ export async function handleChatRequest(
           ? updateArgs.origin.trim()
           : undefined;
 
-        // Normalize contact updates with smart country-code detection; preserve empty unless user specifically mentioned them
         const normalizedContacts = normalizeContactBundle(
           {
             phone: updateArgs.phone,
@@ -594,6 +638,22 @@ export async function handleChatRequest(
           }
         );
 
+        // Enforce strict Facebook / ambiguous phone guards even on updates
+        if (normalizedContacts.malformedFacebook || normalizedContacts.ambiguousContacts.length > 0) {
+          const issues: string[] = [];
+          if (normalizedContacts.malformedFacebook) {
+            issues.push(`Facebook link "${normalizedContacts.malformedFacebook}" looks incomplete or invalid`);
+          }
+          if (normalizedContacts.ambiguousContacts.length > 0) {
+            issues.push(`Missing country/area code for ${normalizedContacts.ambiguousContacts.join(', ')}`);
+          }
+          return res.status(200).json({
+            reply: preferBurmese
+              ? `ခရီးစဉ်မပြင်ဆင်မီ အောက်ပါအချက်များကို အတည်ပြု/ပြန်ဖြည့်ပေးပါ:\n• ${issues.join('\n• ')}`
+              : `Before updating your trip, please verify or clarify:\n• ${issues.join('\n• ')}`,
+          });
+        }
+
         const phone = normalizedContacts.phone || undefined;
         const whatsapp = normalizedContacts.whatsapp || undefined;
         const viber = normalizedContacts.viber || undefined;
@@ -601,7 +661,12 @@ export async function handleChatRequest(
         const facebook = normalizedContacts.facebook || undefined;
 
         const summaryParts: string[] = [];
-        if (travelDate) summaryParts.push(`Date: ${travelDate}`);
+        if (travelDate) {
+          summaryParts.push(`Departure: ${travelDate} → Drop-off last day: ${dropOffLastDay}, Arrival: ${arrivalDate}`);
+        } else {
+          if (dropOffLastDay) summaryParts.push(`Drop-off last day: ${dropOffLastDay}`);
+          if (arrivalDate) summaryParts.push(`Arrival: ${arrivalDate}`);
+        }
         if (typeof availableWeight === 'number' && Number.isFinite(availableWeight)) {
           summaryParts.push(`Weight: ${availableWeight} kg`);
         }
@@ -626,6 +691,8 @@ export async function handleChatRequest(
           pendingTripUpdate: {
             tripId,
             travelDate,
+            dropOffLastDay,
+            arrivalDate,
             availableWeight: typeof availableWeight === 'number' && Number.isFinite(availableWeight) ? availableWeight : undefined,
             notes,
             phone,
@@ -653,7 +720,7 @@ export async function handleChatRequest(
         });
       }
 
-      // Incomplete or invalid create_trip fields: ask Gemini to request the missing info naturally
+      // Ambiguity Gate: missing fields, invalid fields, OR unconfirmed derived dates/inferred codes
       if (toolCall.id) {
         const interactionSteps = getRecord(interaction)?.steps;
         const priorModelSteps =
@@ -676,10 +743,13 @@ export async function handleChatRequest(
             call_id: toolCall.id,
             name: toolCall.name,
             result: JSON.stringify({
-              status: 'incomplete',
+              status: 'confirmation_required',
               missing: validation.missing,
               invalid: validation.invalid,
-              instruction: 'Politely ask the user for these missing or invalid fields in the same language they used.',
+              needsConfirmation: validation.needsConfirmation,
+              preview: validation.preview ?? null,
+              instruction:
+                'Do NOT finalize yet. Briefly list the missing/unclear items or derived/inferred values (including "Departure: YYYY-MM-DD -> Drop-off last day: YYYY-MM-DD, Arrival: YYYY-MM-DD" and any normalized phone numbers), and ask targeted confirmation questions in the user language.',
             }),
           },
         ] as Parameters<typeof ai.interactions.create>[0]['input'];
@@ -698,11 +768,16 @@ export async function handleChatRequest(
         }
       }
 
-      const missingList = [...validation.missing, ...validation.invalid].join(', ');
+      const gateItems = [
+        ...validation.missing,
+        ...validation.invalid,
+        ...validation.needsConfirmation,
+      ];
+      const formattedItems = gateItems.map((item) => `• ${item}`).join('\n');
       return res.status(200).json({
         reply: preferBurmese
-          ? `ခရီးစဉ်တင်နိုင်ရန် အောက်ပါအချက်အလက်များကို ထပ်မံပြောပြပေးပါခင်ဗျာ: ${missingList}`
-          : `To prepare your trip listing, could you please share or correct: ${missingList}?`,
+          ? `ခရီးစဉ်မတင်မီ အောက်ပါအချက်အလက်များကို စစ်ဆေး/အတည်ပြုပေးပါ:\n${formattedItems}`
+          : `Before I prepare your trip listing, please confirm or provide the following:\n${formattedItems}`,
       });
     }
 
