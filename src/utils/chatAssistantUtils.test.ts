@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 import {
   buildTripPostFromDraft,
   containsBurmese,
+  extractContactsFromText,
   filterTripsForAssistant,
   formatDraftConfirmationReply,
   formatSearchConfirmationReply,
+  normalizeContactBundle,
+  normalizeFacebookContact,
+  normalizePhoneWithCountryCode,
+  normalizeTelegramContact,
+  normalizeUnicodeDigits,
   parseLocationPair,
   sanitizeChatHistory,
   sanitizeSearchTripsArgs,
@@ -306,3 +312,115 @@ test('filterTripsForAssistant filters case-insensitively with aliases, dates, an
   assert.ok(containsBurmese(formatSearchConfirmationReply({ origin: 'LA', destination: 'Yangon' }, true)));
   assert.equal(containsBurmese(formatSearchConfirmationReply({ origin: 'LA', destination: 'Yangon' }, false)), false);
 });
+
+test('normalizeUnicodeDigits converts Burmese numerals to ASCII', () => {
+  assert.equal(normalizeUnicodeDigits('၀၉-၇၉၁၂၃၄၅၆၇'), '09-791234567');
+});
+
+test('normalizePhoneWithCountryCode detects country codes across ASEAN, global hubs, and strips redundant zeros', () => {
+  // Myanmar local & Burmese digits -> +95
+  assert.equal(normalizePhoneWithCountryCode('09-79123-4567'), '+959791234567');
+  assert.equal(normalizePhoneWithCountryCode('၀၉၇၉၁၂၃၄၅၆၇'), '+959791234567');
+  // Redundant trunk 0 after dial code -> +959..., +668...
+  assert.equal(normalizePhoneWithCountryCode('+95 09 791234567'), '+959791234567');
+  assert.equal(normalizePhoneWithCountryCode('+66 081-234-5678'), '+66812345678');
+  assert.equal(normalizePhoneWithCountryCode('0066812345678'), '+66812345678');
+  // Thailand local 08 / 06 & Thai 09 with Thailand hint
+  assert.equal(normalizePhoneWithCountryCode('081-234-5678'), '+66812345678');
+  assert.equal(normalizePhoneWithCountryCode('(Thai) 091-234-5678'), '+66912345678');
+  // Singapore 8-digit
+  assert.equal(normalizePhoneWithCountryCode('9123 4567'), '+6591234567');
+  // Malaysia 01x
+  assert.equal(normalizePhoneWithCountryCode('012-3456789'), '+60123456789');
+  // Japan 080 & South Korea 010
+  assert.equal(normalizePhoneWithCountryCode('080-1234-5678'), '+818012345678');
+  assert.equal(normalizePhoneWithCountryCode('010-1234-5678', { origin: 'Seoul' }), '+821012345678');
+  // US 10-digit inferred from trip origin context
+  assert.equal(
+    normalizePhoneWithCountryCode('(213) 555-0199', { origin: 'Los Angeles, United States' }),
+    '+12135550199'
+  );
+  // UK, Australia, UAE
+  assert.equal(normalizePhoneWithCountryCode('07700 900123'), '+447700900123');
+  assert.equal(normalizePhoneWithCountryCode('0412 345 678'), '+61412345678');
+  assert.equal(normalizePhoneWithCountryCode('050 123 4567'), '+971501234567');
+});
+
+test('normalizeFacebookContact cleans Facebook profile URLs and rejects unsafe links', () => {
+  assert.equal(
+    normalizeFacebookContact('https://web.facebook.com/kyaw.zin.99/?mibextid=ZbWKwL&fbclid=abc'),
+    'https://web.facebook.com/kyaw.zin.99'
+  );
+  assert.equal(
+    normalizeFacebookContact('https://www.facebook.com/profile.php?id=1000123456789&fbclid=xyz'),
+    'https://www.facebook.com/profile.php?id=1000123456789'
+  );
+  assert.equal(normalizeFacebookContact('fb.com/su.hlaing'), 'https://fb.com/su.hlaing');
+  assert.equal(normalizeFacebookContact('@mgmg_bkk'), 'https://www.facebook.com/mgmg_bkk');
+  assert.equal(normalizeFacebookContact('javascript:alert(1)'), '');
+  assert.equal(normalizeFacebookContact('https://evil.example.com/phish'), '');
+  assert.equal(normalizeTelegramContact('https://t.me/luukyone_dev'), '@luukyone_dev');
+});
+
+test('extractContactsFromText & validateCreateTripArgs distinguish Phone, WhatsApp, Viber, Facebook and preserve Burmese paragraphs', () => {
+  const messyPost = [
+    'ဘန်ကောက်ကနေ ရန်ကုန် ပြန်ပါမယ်။',
+    '',
+    'စာရွက်စာတမ်းနဲ့ အဝတ်အစားများ သယ်ပေးပါမယ်။',
+    'Phone: 09791234567',
+    'WA / Viber: 081-234-5678',
+    'Telegram: @kyaw_bkk',
+    'FB: https://www.facebook.com/kyaw.bkk.travel?fbclid=123',
+  ].join('\n');
+
+  const extracted = extractContactsFromText(messyPost, {
+    origin: 'Bangkok, Thailand',
+    destination: 'Yangon, Myanmar',
+  });
+  assert.equal(extracted.phone, '+959791234567');
+  assert.equal(extracted.whatsapp, '+66812345678');
+  assert.equal(extracted.viber, '+66812345678');
+  assert.equal(extracted.telegram, '@kyaw_bkk');
+  assert.equal(extracted.facebook, 'https://www.facebook.com/kyaw.bkk.travel');
+
+  // validateCreateTripArgs fills missing contact args from fallbackUserText and keeps multiline Burmese notes
+  const validated = validateCreateTripArgs(
+    {
+      origin: 'Bangkok',
+      destination: 'Yangon',
+      travelDate: '2099-09-20',
+      availableWeight: 10,
+      notes: 'ဘန်ကောက်ကနေ ရန်ကုန် ပြန်ပါမယ်။\n\nစာရွက်စာတမ်းနဲ့ အဝတ်အစားများ သယ်ပေးပါမယ်။',
+      whatsapp: '0812345678',
+    },
+    '2026-12-23',
+    messyPost
+  );
+  assert.ok(validated.draft);
+  assert.ok(validated.draft.notes.includes('\n\n'));
+  assert.equal(validated.draft.phone, '+959791234567');
+  assert.equal(validated.draft.whatsapp, '+66812345678');
+  assert.equal(validated.draft.viber, '+66812345678');
+  assert.equal(validated.draft.telegram, '@kyaw_bkk');
+  assert.equal(validated.draft.facebook, 'https://www.facebook.com/kyaw.bkk.travel');
+
+  const tripDoc = buildTripPostFromDraft(validated.draft, MOCK_USER, 'uid-abc-123');
+  assert.equal(tripDoc.contacts.whatsapp, '+66812345678');
+  assert.equal(tripDoc.contacts.viber, '+66812345678');
+  assert.equal(tripDoc.contacts.phone, '+959791234567');
+  assert.equal(tripDoc.contacts.facebook, 'https://www.facebook.com/kyaw.bkk.travel');
+  assert.equal(tripDoc.contacts.telegram, '@kyaw_bkk');
+
+  // normalizeContactBundle preserves explicit normalized entries while rejecting unsafe fb link
+  const bundle = normalizeContactBundle({
+    phone: '91234567',
+    whatsapp: '09791112222',
+    viber: '0891112222',
+    facebook: 'javascript:alert(1)',
+  }, '', { origin: 'Bangkok' });
+  assert.equal(bundle.phone, '+6591234567');
+  assert.equal(bundle.whatsapp, '+959791112222');
+  assert.equal(bundle.viber, '+66891112222');
+  assert.equal(bundle.facebook, '');
+});
+

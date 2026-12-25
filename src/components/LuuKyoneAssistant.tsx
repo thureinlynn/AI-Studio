@@ -13,15 +13,17 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useTrips } from '../context/TripContext';
 import type { TripPost } from '../types/trip';
+import { formatFacebookUrl, getFacebookDisplay } from '../utils/tripUtils';
 import {
   buildTripPostFromDraft,
   containsBurmese,
   filterTripsForAssistant,
+  parseLocationPair,
   type ChatApiResponse,
   type ChatMessage,
   type PendingTripDraft,
@@ -456,6 +458,9 @@ export const LuuKyoneAssistant: React.FC = () => {
       }
 
       const tripRef = doc(db, 'trips', targetTripId);
+      const existingSnap = await getDoc(tripRef);
+      const existingTrip = existingSnap.exists() ? (existingSnap.data() as TripPost) : null;
+
       const updates: Record<string, unknown> = {
         updatedAt: new Date().toISOString(),
       };
@@ -466,26 +471,58 @@ export const LuuKyoneAssistant: React.FC = () => {
         updates.checkOutDate = updateDraft.travelDate;
       }
       if (typeof updateDraft.availableWeight === 'number' && Number.isFinite(updateDraft.availableWeight)) {
-        updates.weightAvailableKg = updateDraft.availableWeight;
-        updates.weightCapacityKg = updateDraft.availableWeight;
+        const clampedWeight = Math.min(200, Math.max(0.5, Math.round(updateDraft.availableWeight * 10) / 10));
+        updates.weightAvailableKg = clampedWeight;
+        updates.weightCapacityKg = clampedWeight;
       }
       if (updateDraft.notes !== undefined) {
         updates.announcement = updateDraft.notes.trim().slice(0, 2000);
       }
       if (updateDraft.origin) {
-        updates.departureCity = updateDraft.origin.trim().slice(0, 100);
+        const parsedOrigin = parseLocationPair(updateDraft.origin);
+        updates.departureCity = (parsedOrigin.city || updateDraft.origin).trim().slice(0, 100);
+        if (parsedOrigin.country && parsedOrigin.country !== 'International') {
+          updates.departureCountry = parsedOrigin.country.slice(0, 100);
+        }
       }
       if (updateDraft.destination) {
-        updates.arrivalCity = updateDraft.destination.trim().slice(0, 100);
+        const parsedDest = parseLocationPair(updateDraft.destination);
+        updates.arrivalCity = (parsedDest.city || updateDraft.destination).trim().slice(0, 100);
+        if (parsedDest.country && parsedDest.country !== 'International') {
+          updates.arrivalCountry = parsedDest.country.slice(0, 100);
+        }
       }
-      if (updateDraft.phone || updateDraft.whatsapp || updateDraft.viber) {
+      if (
+        updateDraft.phone ||
+        updateDraft.whatsapp ||
+        updateDraft.viber ||
+        updateDraft.telegram ||
+        updateDraft.facebook
+      ) {
+        const prevContacts = existingTrip?.contacts;
+        const mergedPhone = updateDraft.phone ?? prevContacts?.phone ?? '';
+        const mergedWhatsapp = updateDraft.whatsapp ?? prevContacts?.whatsapp ?? '';
+        const mergedViber = updateDraft.viber ?? prevContacts?.viber ?? '';
+        const mergedTelegram = updateDraft.telegram ?? prevContacts?.telegram ?? '';
+        const mergedFacebook = updateDraft.facebook ?? prevContacts?.facebook ?? '';
+
         updates.contacts = {
-          phone: updateDraft.phone || '',
-          whatsapp: updateDraft.whatsapp || '',
-          viber: updateDraft.viber || '',
-          telegram: '',
-          facebook: '',
-          preferred: updateDraft.whatsapp ? 'whatsapp' : updateDraft.viber ? 'viber' : 'phone',
+          phone: mergedPhone,
+          whatsapp: mergedWhatsapp,
+          viber: mergedViber,
+          telegram: mergedTelegram,
+          facebook: mergedFacebook,
+          preferred: mergedWhatsapp
+            ? 'whatsapp'
+            : mergedViber
+              ? 'viber'
+              : mergedFacebook
+                ? 'facebook'
+                : mergedTelegram
+                  ? 'telegram'
+                  : mergedPhone
+                    ? 'phone'
+                    : (prevContacts?.preferred || 'any'),
         };
       }
 
@@ -894,9 +931,53 @@ export const LuuKyoneAssistant: React.FC = () => {
                       </div>
 
                       <div className="p-4 space-y-2.5 text-[12.5px] text-slate-700 dark:text-slate-200">
-                        <p className="font-medium text-slate-900 dark:text-white">
+                        <p className="font-medium text-slate-900 dark:text-white whitespace-pre-wrap">
                           {msg.pendingTripUpdate.summaryText}
                         </p>
+
+                        {(msg.pendingTripUpdate.phone ||
+                          msg.pendingTripUpdate.whatsapp ||
+                          msg.pendingTripUpdate.viber ||
+                          msg.pendingTripUpdate.telegram ||
+                          msg.pendingTripUpdate.facebook) && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+                            {msg.pendingTripUpdate.phone && (
+                              <span className="bg-slate-100 dark:bg-slate-700/80 px-2 py-0.5 rounded font-medium">
+                                Phone: {msg.pendingTripUpdate.phone}
+                              </span>
+                            )}
+                            {msg.pendingTripUpdate.whatsapp && (
+                              <span className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded font-medium">
+                                WhatsApp: {msg.pendingTripUpdate.whatsapp}
+                              </span>
+                            )}
+                            {msg.pendingTripUpdate.viber && (
+                              <span className="bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded font-medium">
+                                Viber: {msg.pendingTripUpdate.viber}
+                              </span>
+                            )}
+                            {msg.pendingTripUpdate.telegram && (
+                              <span className="bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-medium">
+                                Telegram: {msg.pendingTripUpdate.telegram}
+                              </span>
+                            )}
+                            {msg.pendingTripUpdate.facebook && (() => {
+                              const fbUrl = formatFacebookUrl(msg.pendingTripUpdate.facebook);
+                              const fbLabel = getFacebookDisplay(msg.pendingTripUpdate.facebook);
+                              return fbUrl ? (
+                                <a
+                                  href={fbUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded font-medium hover:underline"
+                                >
+                                  Facebook: {fbLabel}
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              ) : null;
+                            })()}
+                          </div>
+                        )}
 
                         {msg.updatedTripId ? (
                           <div className="pt-1 flex items-center justify-between gap-2">
@@ -1040,11 +1121,15 @@ export const LuuKyoneAssistant: React.FC = () => {
                           </span>
                         </div>
 
-                        <p className="text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-700/70 pt-2.5">
+                        <p className="text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-700/70 pt-2.5 whitespace-pre-wrap">
                           {msg.pendingTrip.notes}
                         </p>
 
-                        {(msg.pendingTrip.phone || msg.pendingTrip.whatsapp || msg.pendingTrip.viber) && (
+                        {(msg.pendingTrip.phone ||
+                          msg.pendingTrip.whatsapp ||
+                          msg.pendingTrip.viber ||
+                          msg.pendingTrip.telegram ||
+                          msg.pendingTrip.facebook) && (
                           <div className="flex flex-wrap gap-1.5 pt-2 text-[11.5px] text-slate-600 dark:text-slate-300">
                             {msg.pendingTrip.phone && (
                               <span className="bg-slate-100 dark:bg-slate-700/80 px-2 py-0.5 rounded font-medium">
@@ -1061,6 +1146,26 @@ export const LuuKyoneAssistant: React.FC = () => {
                                 Viber: {msg.pendingTrip.viber}
                               </span>
                             )}
+                            {msg.pendingTrip.telegram && (
+                              <span className="bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-medium">
+                                Telegram: {msg.pendingTrip.telegram}
+                              </span>
+                            )}
+                            {msg.pendingTrip.facebook && (() => {
+                              const fbUrl = formatFacebookUrl(msg.pendingTrip.facebook);
+                              const fbLabel = getFacebookDisplay(msg.pendingTrip.facebook);
+                              return fbUrl ? (
+                                <a
+                                  href={fbUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded font-medium hover:underline"
+                                >
+                                  Facebook: {fbLabel}
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              ) : null;
+                            })()}
                           </div>
                         )}
 

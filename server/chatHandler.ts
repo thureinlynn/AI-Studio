@@ -1,10 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
 import { checkRateLimit, verifyRequestAuth } from './security.ts';
+import { retrieveAssistantKnowledge, type KnowledgeChunk } from './assistantKnowledge.ts';
 import {
   containsBurmese,
   formatDraftConfirmationReply,
   formatSearchConfirmationReply,
   getTodayIsoDate,
+  normalizeContactBundle,
+  normalizeUnicodeDigits,
   sanitizeChatHistory,
   sanitizeSearchTripsArgs,
   validateCreateTripArgs,
@@ -23,7 +26,7 @@ const CREATE_TRIP_TOOL = {
     properties: {
       origin: {
         type: 'string',
-        description: 'Departure city and optionally country, e.g. "Bangkok, Thailand" or "Yangon".',
+        description: 'Departure city and optionally country, e.g. "Bangkok, Thailand" or "Yangon, Myanmar".',
       },
       destination: {
         type: 'string',
@@ -39,19 +42,27 @@ const CREATE_TRIP_TOOL = {
       },
       notes: {
         type: 'string',
-        description: 'Trip announcement / description. Copy Myanmar text paragraphs or trip details provided by the user directly into this field.',
+        description: 'Trip announcement / description. Copy Myanmar text paragraphs or trip details provided by the user into this field.',
       },
       phone: {
         type: 'string',
-        description: 'General phone number or mobile number mentioned by the user for contact.',
+        description: 'Voice/mobile phone number with international country code if identifiable (e.g. +959..., +668...).',
       },
       whatsapp: {
         type: 'string',
-        description: 'WhatsApp number or contact explicitly labeled or used for WhatsApp.',
+        description: 'WhatsApp number formatted with international country dial code (e.g. +66812345678, +959791234567, +6591234567).',
       },
       viber: {
         type: 'string',
-        description: 'Viber number or contact explicitly labeled or used for Viber.',
+        description: 'Viber number formatted with international country dial code (e.g. +959791234567, +66812345678).',
+      },
+      telegram: {
+        type: 'string',
+        description: 'Telegram @username or t.me link.',
+      },
+      facebook: {
+        type: 'string',
+        description: 'Facebook profile link, page URL, or username/handle (e.g. https://facebook.com/username).',
       },
     },
     required: ['origin', 'destination', 'travelDate', 'availableWeight', 'notes'],
@@ -88,7 +99,7 @@ const UPDATE_TRIP_TOOL = {
   type: 'function' as const,
   name: 'update_trip',
   description:
-    'Update an existing traveler trip (change travelDate, availableWeight, announcement/notes info, letters, characters, phone, WhatsApp, Viber, origin, or destination). Call this when the user wants to edit, update, or change their existing trip details.',
+    'Update an existing traveler trip (change travelDate, availableWeight, announcement/notes info, letters, characters, phone, WhatsApp, Viber, Telegram, Facebook link, origin, or destination). Call this when the user wants to edit, update, or change their existing trip details.',
   parameters: {
     type: 'object',
     properties: {
@@ -110,15 +121,23 @@ const UPDATE_TRIP_TOOL = {
       },
       phone: {
         type: 'string',
-        description: 'Updated phone number.',
+        description: 'Updated voice/mobile phone number (with country code).',
       },
       whatsapp: {
         type: 'string',
-        description: 'Updated WhatsApp number/contact.',
+        description: 'Updated WhatsApp number with international country code.',
       },
       viber: {
         type: 'string',
-        description: 'Updated Viber number/contact.',
+        description: 'Updated Viber number with international country code.',
+      },
+      telegram: {
+        type: 'string',
+        description: 'Updated Telegram @username.',
+      },
+      facebook: {
+        type: 'string',
+        description: 'Updated Facebook profile URL or handle.',
       },
       destination: {
         type: 'string',
@@ -129,6 +148,28 @@ const UPDATE_TRIP_TOOL = {
         description: 'Updated departure city/origin if changing route.',
       },
     },
+  },
+};
+
+const UPDATE_TRIP_STATUS_TOOL = {
+  type: 'function' as const,
+  name: 'update_trip_status',
+  description:
+    'Update the availability status of an existing posted trip (active, fully_booked, or completed). Call this when the traveler says their baggage is full, booked out, completed, or wants to reopen a trip.',
+  parameters: {
+    type: 'object',
+    properties: {
+      tripId: {
+        type: 'string',
+        description: 'Optional trip ID. If omitted, updates the user\'s latest trip.',
+      },
+      status: {
+        type: 'string',
+        enum: ['active', 'fully_booked', 'completed'],
+        description: 'Target trip status.',
+      },
+    },
+    required: ['status'],
   },
 };
 
@@ -174,37 +215,38 @@ const CHECK_SAFETY_TOOL = {
   },
 };
 
-function buildSystemInstruction(todayIso: string): string {
+const ALL_ASSISTANT_TOOLS = [
+  CREATE_TRIP_TOOL,
+  SEARCH_TRIPS_TOOL,
+  UPDATE_TRIP_TOOL,
+  UPDATE_TRIP_STATUS_TOOL,
+  LIST_MY_TRIPS_TOOL,
+  CALCULATE_VOLUMETRIC_TOOL,
+  CHECK_SAFETY_TOOL,
+];
+
+function buildSystemInstruction(todayIso: string, retrievedChunks: KnowledgeChunk[]): string {
+  const ragBlock = retrievedChunks
+    .map((chunk) => `[${chunk.title}]\n${chunk.content}`)
+    .join('\n\n');
+
   return [
-    'You are "LuuKyone Assistant", the friendly, concise AI assistant for LuuKyone — a traveler-carry and cargo logistics community platform.',
-    `Today's date is ${todayIso}. Use this to convert relative dates like "tomorrow" or "next Friday" into exact YYYY-MM-DD dates.`,
+    'You are "LuuKyone Assistant", a smart, domain-specialized AI logistics and travel assistant for LuuKyone.',
+    `Today's date is ${todayIso}. Convert relative dates like "tomorrow" or "next Friday" into exact YYYY-MM-DD dates.`,
     '',
-    'Language & tone:',
-    '- Speak naturally and warmly in BOTH Burmese (မြန်မာဘာသာ) and English.',
-    '- Always reply in the language the user writes in (if they write Burmese, reply in natural polite Burmese; if English, reply in clear English; if mixed, mirror their mix).',
-    '- Keep answers concise, practical, and easy to read on mobile.',
+    'Language & Style:',
+    '- Fluent in BOTH natural Burmese (မြန်မာဘာသာ) and English. Always match the user\'s language cleanly.',
+    '- Be concise, accurate, structured, and helpful on mobile screens.',
     '',
-    'What you know about LuuKyone:',
-    '- LuuKyone connects travelers who have spare luggage space with senders who need to ship documents, clothes, personal goods, or packaged dry food safely across countries (popular hubs: Yangon, Mandalay, Bangkok, Chiang Mai, Mae Sot, Singapore, Kuala Lumpur, Tokyo, Seoul, London, Dubai, etc.).',
-    '- Fee options on trips: Free voluntary carry, Voluntary tip, or Shared baggage cost. Senders and travelers contact each other directly via WhatsApp, Viber, Telegram, Facebook, or phone.',
-    '- Cargo Services Directory: Commercial cargo partners are listed alphabetically with branch addresses, freight modes (air/sea/land), service regions, websites, and direct contact details.',
-    '- Volumetric Calculator: Users can calculate chargeable volumetric weight for bulky parcels right inside the app.',
-    '- Safety Rules & Prohibited Items: Travelers should always inspect unsealed parcels before accepting. Strictly prohibited items include batteries/powerbanks, flammables, illegal substances, weapons, and liquids over 100ml in carry-on.',
+    'Core Tool Workflows:',
+    '- **Search Trips (`search_trips`)**: Always call `search_trips` when the user asks to find/browse/check travelers or routes (translate Burmese city/country names to English).',
+    '- **Post Trip (`create_trip`)**: Extract `origin`, `destination`, `travelDate` (YYYY-MM-DD), `availableWeight` (kg), verbatim Burmese/English `notes` (trip announcement), and contact channels (`phone`, `whatsapp`, `viber`, `telegram`, `facebook`).',
+    '  • Identify which number belongs to Voice Phone vs WhatsApp vs Viber, normalize numbers with international country/area codes (`+95`, `+66`, `+65`, `+60`, `+81`, `+82`, `+1`, `+44`, etc. — strip leading `0` after country code), and put Facebook profile URLs/handles into `facebook`.',
+    '- **Edit Trip (`update_trip` / `update_trip_status` / `list_my_trips`)**: Call `update_trip` when changing dates, weight, route, announcement notes, letters/characters, or any contact channel (`phone`, `whatsapp`, `viber`, `telegram`, `facebook`). Call `update_trip_status` when marking full/completed/active.',
+    '- Never claim a create/update action is already published before the user clicks the Confirm button on the preview card.',
     '',
-    'Searching trips with the search_trips tool:',
-    '- Whenever a user asks to find, check, browse, or search for existing trips or travelers (for example: "Is anyone flying from Bangkok to Yangon?", "Show me trips to Singapore", or "Los Angeles ကနေ မြန်မာသွားမယ့်သူ ရှိလား"), ALWAYS call search_trips instead of saying you cannot access or search the database.',
-    '- All parameters (origin, destination, travelDate) are optional. Only include the ones the user actually mentioned, translating Burmese or shorthand city/country names into clean English.',
-    '',
-    'Managing & Editing User Trips (update_trip and list_my_trips):',
-    '- **Editing / Updating Trips**: When a user wants to change trip dates, edit info, update phone/WhatsApp/Viber numbers, add letters, characters, or announcement notes to an existing trip, ALWAYS call `update_trip`.',
-    '- **Checking My Trips**: When a user asks to see their posted trips or check what trips they have active, call `list_my_trips`.',
-    '- For `update_trip`, extract any requested changes (`travelDate`, `availableWeight`, `notes`, `phone`, `whatsapp`, `viber`, `origin`, `destination`) and present the update confirmation card.',
-    '',
-    'Posting trips & handling contacts and announcements with the create_trip tool:',
-    '- Required details to create a trip draft: origin, destination, travelDate (YYYY-MM-DD, today or future), availableWeight (kg between 0.5 and 200), and notes.',
-    '- **Burmese Text Paragraphs & Announcements**: When the user pastes or types Myanmar text paragraphs (e.g. trip details, parcel instructions, pickup rules), copy those paragraphs verbatim or structured into the `notes` (Announcement of the trip) parameter.',
-    '- **Phone Numbers & Messaging Apps**: Identify and distinguish contact numbers carefully (WhatsApp, Viber, Phone).',
-    '- Never claim the trip is already published! After calling create_trip or update_trip, tell the user to review the card and click confirm to save.',
+    'Retrieved Platform Knowledge & Extraction Examples (RAG Context):',
+    ragBlock,
   ].join('\n');
 }
 
@@ -303,17 +345,30 @@ function extractInteractionText(interaction: unknown): string {
   return textParts.join('\n').trim();
 }
 
+type SupportedToolName =
+  | 'create_trip'
+  | 'search_trips'
+  | 'update_trip'
+  | 'update_trip_status'
+  | 'list_my_trips'
+  | 'calculate_volumetric'
+  | 'check_safety_rules';
+
+const SUPPORTED_TOOLS = new Set<string>([
+  'create_trip',
+  'search_trips',
+  'update_trip',
+  'update_trip_status',
+  'list_my_trips',
+  'calculate_volumetric',
+  'check_safety_rules',
+]);
+
 function findToolCall(
   interaction: unknown
 ): {
   id?: string;
-  name:
-    | 'create_trip'
-    | 'search_trips'
-    | 'update_trip'
-    | 'list_my_trips'
-    | 'calculate_volumetric'
-    | 'check_safety_rules';
+  name: SupportedToolName;
   arguments: unknown;
 } | null {
   const obj = getRecord(interaction);
@@ -325,16 +380,12 @@ function findToolCall(
     const stepObj = getRecord(step);
     if (
       stepObj?.type === 'function_call' &&
-      (stepObj?.name === 'create_trip' ||
-        stepObj?.name === 'search_trips' ||
-        stepObj?.name === 'update_trip' ||
-        stepObj?.name === 'list_my_trips' ||
-        stepObj?.name === 'calculate_volumetric' ||
-        stepObj?.name === 'check_safety_rules')
+      typeof stepObj.name === 'string' &&
+      SUPPORTED_TOOLS.has(stepObj.name)
     ) {
       return {
         id: typeof stepObj.id === 'string' ? stepObj.id : undefined,
-        name: stepObj.name as any,
+        name: stepObj.name as SupportedToolName,
         arguments: stepObj.arguments ?? stepObj.args ?? {},
       };
     }
@@ -372,6 +423,11 @@ export async function handleChatRequest(
   const lastUserMessage = history[history.length - 1].content;
   const preferBurmese = containsBurmese(lastUserMessage);
   const todayIso = getTodayIsoDate();
+  const recentUserText = history
+    .filter((m) => m.role === 'user')
+    .slice(-4)
+    .map((m) => m.content)
+    .join('\n');
 
   try {
     const ai = new GoogleGenAI({
@@ -385,21 +441,15 @@ export async function handleChatRequest(
 
     const firstUserIdx = history.findIndex((m) => m.role === 'user');
     const trimmedHistory = firstUserIdx >= 0 ? history.slice(firstUserIdx) : history;
-    const systemInstruction = buildSystemInstruction(todayIso);
+    const retrievedChunks = retrieveAssistantKnowledge(lastUserMessage, trimmedHistory, 3);
+    const systemInstruction = buildSystemInstruction(todayIso, retrievedChunks);
     const inputSteps = buildInputContent(trimmedHistory);
 
     const interaction = await ai.interactions.create({
       model: GEMINI_MODEL,
       input: inputSteps,
       system_instruction: systemInstruction,
-      tools: [
-        CREATE_TRIP_TOOL,
-        SEARCH_TRIPS_TOOL,
-        UPDATE_TRIP_TOOL,
-        LIST_MY_TRIPS_TOOL,
-        CALCULATE_VOLUMETRIC_TOOL,
-        CHECK_SAFETY_TOOL,
-      ],
+      tools: ALL_ASSISTANT_TOOLS,
       store: false,
     });
 
@@ -445,16 +495,16 @@ export async function handleChatRequest(
         let statusText = '';
         if (/battery|powerbank|power bank|lithium/i.test(lower)) {
           statusText = preferBurmese
-            ? `⚠️ တားမြစ်ပစ္စည်း (Prohibited): လီသီယမ်ဘက်ထရီနှင့် ပဝါဘဏ် (Powerbanks) များကို လေကြောင်းလုံခြုံရေးအရ တားမြစ်ထားပါသည်။`
-            : `⚠️ Prohibited Item: Powerbanks and lithium batteries are strictly prohibited under aviation safety regulations.`;
+            ? `⚠️ တားမြစ်ပစ္စည်း (Prohibited in Checked Luggage): လီသီယမ်ဘက်ထရီနှင့် ပဝါဘဏ် (Powerbanks) များကို Checked luggage ထဲ ထည့်ခွင့်မရှိပါ။ Carry-on တွင်သာ (<100Wh) လေကြောင်းစည်းမျဉ်းအရ သယ်နိုင်ပါသည်။`
+            : `⚠️ Restricted / Aviation Rule: Powerbanks and spare lithium batteries are strictly prohibited in checked luggage. Small units (<100Wh) may only travel in carry-on subject to airline approval.`;
         } else if (/liquid|perfume|alcohol|fluid/i.test(lower)) {
           statusText = preferBurmese
-            ? `ℹ️ ကန့်သတ်ချက် (Restricted): အရည်/ရေမွှေးများကို လက်ဆွဲအိတ်တွင် 100ml ထက်ပို၍ သယ်ဆောင်ခွင့်မရှိပါ (သေချာထုပ်ပိုးရန်လိုသည်)။`
-            : `ℹ️ Restricted Item: Liquids/perfumes over 100ml are restricted in carry-on baggage and require careful packaging.`;
+            ? `ℹ️ ကန့်သတ်ချက် (Restricted): အရည်/ရေမွှေးများကို လက်ဆွဲအိတ် (Carry-on) တွင် 100ml ထက်ပို၍ သယ်ဆောင်ခွင့်မရှိပါ။ Checked luggage တွင်သာ ယိုစိမ့်မှုမရှိအောင် သေချာထုပ်ပိုးသယ်ဆောင်ရပါမည်။`
+            : `ℹ️ Restricted Item: Liquids and perfumes over 100ml are not allowed in carry-on baggage; pack leak-proof retail bottles in checked baggage with traveler agreement.`;
         } else {
           statusText = preferBurmese
             ? `✅ လက်ခံနိုင်သည် (Allowed): ${itemName} ကို LuuKyone တွင် စစ်ဆေးပြီး သယ်ဆောင်နိုင်ပါသည်။`
-            : `✅ Allowed: ${itemName} can generally be shipped via LuuKyone travelers after verification.`;
+            : `✅ Allowed: ${itemName} can generally be carried via LuuKyone travelers after unsealed pre-pack inspection.`;
         }
         return res.status(200).json({ reply: statusText });
       }
@@ -474,34 +524,97 @@ export async function handleChatRequest(
         });
       }
 
+      if (toolCall.name === 'update_trip_status') {
+        const statusArgs = (getRecord(parsedArgs) ?? {}) as Record<string, unknown>;
+        const tripId = typeof statusArgs.tripId === 'string' && statusArgs.tripId.trim()
+          ? statusArgs.tripId.trim()
+          : undefined;
+        const rawStatus = String(statusArgs.status || '').trim().toLowerCase();
+        const mappedStatus: 'active' | 'fully_booked' | 'completed' =
+          rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'finished'
+            ? 'completed'
+            : rawStatus === 'fully_booked' || rawStatus === 'paused' || rawStatus === 'full' || rawStatus === 'booked'
+              ? 'fully_booked'
+              : 'active';
+
+        const modelText = extractInteractionText(interaction);
+        return res.status(200).json({
+          reply:
+            modelText ||
+            (preferBurmese
+              ? `ခရီးစဉ်အခြေအနေကို "${mappedStatus}" သို့ ပြောင်းလဲရန် အတည်ပြုပေးပါ:`
+              : `Please confirm updating your trip status to "${mappedStatus}":`),
+          tripStatusUpdate: {
+            tripId,
+            status: mappedStatus,
+          },
+          pendingTripUpdate: null,
+          pendingTrip: null,
+          searchQuery: null,
+          isListingMyTrips: false,
+        });
+      }
+
       if (toolCall.name === 'update_trip') {
         const updateArgs = (getRecord(parsedArgs) ?? {}) as Record<string, unknown>;
-        const tripId = typeof updateArgs.tripId === 'string' ? updateArgs.tripId.trim() : undefined;
-        const travelDate = typeof updateArgs.travelDate === 'string' ? updateArgs.travelDate.trim() : undefined;
+        const tripId = typeof updateArgs.tripId === 'string' && updateArgs.tripId.trim()
+          ? updateArgs.tripId.trim()
+          : undefined;
+        const travelDate = typeof updateArgs.travelDate === 'string' && updateArgs.travelDate.trim()
+          ? updateArgs.travelDate.trim()
+          : undefined;
         const availableWeight =
           typeof updateArgs.availableWeight === 'number'
             ? updateArgs.availableWeight
             : typeof updateArgs.availableWeight === 'string' && updateArgs.availableWeight.trim()
-              ? Number(updateArgs.availableWeight.replace(/[^0-9.]/g, ''))
+              ? Number(normalizeUnicodeDigits(updateArgs.availableWeight).replace(/[^0-9.]/g, ''))
               : undefined;
         const notes = typeof updateArgs.notes === 'string' ? updateArgs.notes.trim() : undefined;
-        const phone = typeof updateArgs.phone === 'string' ? updateArgs.phone.trim() : undefined;
-        const whatsapp = typeof updateArgs.whatsapp === 'string' ? updateArgs.whatsapp.trim() : undefined;
-        const viber = typeof updateArgs.viber === 'string' ? updateArgs.viber.trim() : undefined;
-        const destination = typeof updateArgs.destination === 'string' ? updateArgs.destination.trim() : undefined;
-        const origin = typeof updateArgs.origin === 'string' ? updateArgs.origin.trim() : undefined;
+        const destination = typeof updateArgs.destination === 'string' && updateArgs.destination.trim()
+          ? updateArgs.destination.trim()
+          : undefined;
+        const origin = typeof updateArgs.origin === 'string' && updateArgs.origin.trim()
+          ? updateArgs.origin.trim()
+          : undefined;
+
+        // Normalize contact updates with smart country-code detection; preserve empty unless user specifically mentioned them
+        const normalizedContacts = normalizeContactBundle(
+          {
+            phone: updateArgs.phone,
+            whatsapp: updateArgs.whatsapp,
+            viber: updateArgs.viber,
+            telegram: updateArgs.telegram,
+            facebook: updateArgs.facebook,
+          },
+          '',
+          {
+            origin,
+            destination,
+            textHint: recentUserText,
+          }
+        );
+
+        const phone = normalizedContacts.phone || undefined;
+        const whatsapp = normalizedContacts.whatsapp || undefined;
+        const viber = normalizedContacts.viber || undefined;
+        const telegram = normalizedContacts.telegram || undefined;
+        const facebook = normalizedContacts.facebook || undefined;
 
         const summaryParts: string[] = [];
         if (travelDate) summaryParts.push(`Date: ${travelDate}`);
-        if (availableWeight) summaryParts.push(`Weight: ${availableWeight} kg`);
-        if (destination) summaryParts.push(`To: ${destination}`);
+        if (typeof availableWeight === 'number' && Number.isFinite(availableWeight)) {
+          summaryParts.push(`Weight: ${availableWeight} kg`);
+        }
         if (origin) summaryParts.push(`From: ${origin}`);
+        if (destination) summaryParts.push(`To: ${destination}`);
         if (phone) summaryParts.push(`Phone: ${phone}`);
         if (whatsapp) summaryParts.push(`WhatsApp: ${whatsapp}`);
         if (viber) summaryParts.push(`Viber: ${viber}`);
-        if (notes) summaryParts.push(`Notes: ${notes}`);
+        if (telegram) summaryParts.push(`Telegram: ${telegram}`);
+        if (facebook) summaryParts.push(`Facebook: ${facebook}`);
+        if (notes) summaryParts.push(`Announcement: ${notes.slice(0, 140)}${notes.length > 140 ? '…' : ''}`);
 
-        const summaryText = summaryParts.join(' | ') || 'Trip updates requested';
+        const summaryText = summaryParts.join(' · ') || 'Trip updates requested';
         const modelText = extractInteractionText(interaction);
 
         return res.status(200).json({
@@ -513,11 +626,13 @@ export async function handleChatRequest(
           pendingTripUpdate: {
             tripId,
             travelDate,
-            availableWeight: Number.isFinite(availableWeight) ? availableWeight : undefined,
+            availableWeight: typeof availableWeight === 'number' && Number.isFinite(availableWeight) ? availableWeight : undefined,
             notes,
             phone,
             whatsapp,
             viber,
+            telegram,
+            facebook,
             destination,
             origin,
             summaryText,
@@ -528,7 +643,7 @@ export async function handleChatRequest(
         });
       }
 
-      const validation = validateCreateTripArgs(parsedArgs, todayIso);
+      const validation = validateCreateTripArgs(parsedArgs, todayIso, recentUserText);
       if (validation.draft) {
         const modelText = extractInteractionText(interaction);
         return res.status(200).json({
@@ -573,7 +688,7 @@ export async function handleChatRequest(
           model: GEMINI_MODEL,
           input: followUpInput,
           system_instruction: systemInstruction,
-          tools: [CREATE_TRIP_TOOL, SEARCH_TRIPS_TOOL],
+          tools: ALL_ASSISTANT_TOOLS,
           store: false,
         });
 
