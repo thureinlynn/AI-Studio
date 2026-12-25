@@ -90,6 +90,21 @@ export const KNOWLEDGE_CHUNKS: KnowledgeChunk[] = [
     ].join('\n'),
   },
   {
+    id: 'trip_search_comparison',
+    title: 'Trip Search, Identical Trips & Route Comparison',
+    keywords: [
+      'find', 'search', 'identical', 'same', 'similar', 'duplicate', 'compare', 'other',
+      'alternative', 'different', 'available', 'traveler', 'trip', 'route', 'kg', 'fee', 'free',
+      'ရှာ', 'တူ', 'တူညီ', 'ခရီးစဉ်', 'တခြား', 'နှိုင်းယှဉ်',
+    ],
+    content: [
+      'Trip Search & Identical/Similar Comparison Rules:',
+      '- Use `search_trips` whenever users look for trips, compare travelers on a route, or ask for "identical trips" / "same trip with other info" (set `findIdenticalOrSimilar: true`).',
+      '- Use `minWeightKg`, `serviceFeeType` (`free`, `voluntary_tip`, `shared_cost`), `travelDate`, and `keyword` when the user filters by extra criteria or notes.',
+      '- Summarize the actual returned trips directly (comparing dates, kg capacity, fees, notes, and contacts) and never give canned filler if 0 trips match.',
+    ].join('\n'),
+  },
+  {
     id: 'cargo_partners_rag',
     title: 'Cargo Partners Directory',
     keywords: [

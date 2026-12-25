@@ -23,7 +23,7 @@ import {
   addIsoDays,
   buildTripPostFromDraft,
   containsBurmese,
-  filterTripsForAssistant,
+  findSimilarAndIdenticalTrips,
   parseLocationPair,
   type ChatApiResponse,
   type ChatMessage,
@@ -149,7 +149,7 @@ const FlappingMascot: React.FC<{
 
 export const LuuKyoneAssistant: React.FC = () => {
   const { user, isAuthenticated, isCargo, getAuthHeaders } = useAuth();
-  const { registerTripLocallyAndSync, openTripDetail, openAuthModal } = useTrips();
+  const { trips, registerTripLocallyAndSync, openTripDetail, openAuthModal } = useTrips();
 
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_GREETING]);
@@ -310,6 +310,41 @@ export const LuuKyoneAssistant: React.FC = () => {
       const incomingUpdate = data.pendingTripUpdate ?? undefined;
       const incomingStatusUpdate = data.tripStatusUpdate ?? undefined;
       const incomingList = Boolean(data.isListingMyTrips);
+
+      const hasServerSearchResults = Boolean(incomingSearch && Array.isArray(data.searchResults));
+      let mergedSearchResults: TripPost[] | undefined;
+      if (incomingSearch && hasServerSearchResults) {
+        const localComparison = findSimilarAndIdenticalTrips(trips, incomingSearch);
+        const localMatches =
+          localComparison.exactMatches.length > 0
+            ? localComparison.exactMatches
+            : localComparison.sameRouteOtherInfo;
+        const byId = new Map<string, TripPost>();
+        for (const t of data.searchResults || []) {
+          if (t && t.id) byId.set(t.id, t);
+        }
+        for (const t of localMatches) {
+          if (t && t.id && !byId.has(t.id)) byId.set(t.id, t);
+        }
+        mergedSearchResults = Array.from(byId.values()).slice(0, 6);
+      }
+
+      const hasServerMyTrips = Boolean(incomingList && Array.isArray(data.myTripsResults));
+      let mergedMyTrips: TripPost[] | undefined;
+      if (incomingList && hasServerMyTrips) {
+        const activeUid = auth.currentUser?.uid || user.id;
+        const byId = new Map<string, TripPost>();
+        for (const t of data.myTripsResults || []) {
+          if (t && t.id) byId.set(t.id, t);
+        }
+        for (const t of trips) {
+          if (t && t.id && t.userId === activeUid && !byId.has(t.id)) {
+            byId.set(t.id, t);
+          }
+        }
+        mergedMyTrips = Array.from(byId.values());
+      }
+
       const assistantMsg: ChatMessage = {
         id: assistantMsgId,
         role: 'assistant',
@@ -319,14 +354,16 @@ export const LuuKyoneAssistant: React.FC = () => {
         pendingTripUpdate: incomingUpdate,
         tripStatusUpdate: incomingStatusUpdate,
         searchQuery: incomingSearch,
-        isSearchingTrips: Boolean(incomingSearch),
-        isListingMyTrips: incomingList,
+        searchResults: mergedSearchResults,
+        isSearchingTrips: Boolean(incomingSearch && !hasServerSearchResults),
+        isListingMyTrips: Boolean(incomingList && !hasServerMyTrips),
+        myTripsResults: mergedMyTrips,
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
-      if (incomingSearch) {
+      if (incomingSearch && !hasServerSearchResults) {
         void runTripSearch(assistantMsgId, incomingSearch, containsBurmese(trimmed));
-      } else if (incomingList) {
+      } else if (incomingList && !hasServerMyTrips) {
         void runListMyTrips(assistantMsgId);
       }
     } catch {
@@ -345,13 +382,19 @@ export const LuuKyoneAssistant: React.FC = () => {
       const snap = await getDocs(
         query(collection(db, 'trips'), where('status', '==', 'active'))
       );
-      const firestoreTrips: TripPost[] = [];
+      const byId = new Map<string, TripPost>();
+      for (const localTrip of trips) {
+        if (localTrip && localTrip.id) byId.set(localTrip.id, localTrip);
+      }
       snap.forEach((docSnap) => {
         const d = docSnap.data() as TripPost;
-        firestoreTrips.push({ ...d, id: d.id || docSnap.id });
+        const tid = d.id || docSnap.id;
+        byId.set(tid, { ...d, id: tid });
       });
 
-      const matched = filterTripsForAssistant(firestoreTrips, searchQuery);
+      const comparison = findSimilarAndIdenticalTrips(Array.from(byId.values()), searchQuery);
+      const matched =
+        comparison.exactMatches.length > 0 ? comparison.exactMatches : comparison.sameRouteOtherInfo;
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId

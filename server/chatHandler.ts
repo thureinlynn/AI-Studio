@@ -1,9 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { checkRateLimit, verifyRequestAuth } from './security.ts';
 import { retrieveAssistantKnowledge, type KnowledgeChunk } from './assistantKnowledge.ts';
+import { fetchTripsForAssistantServer } from './firestoreTrips.ts';
 import {
   addIsoDays,
   containsBurmese,
+  findSimilarAndIdenticalTrips,
   formatDraftConfirmationReply,
   formatSearchConfirmationReply,
   getTodayIsoDate,
@@ -11,6 +13,7 @@ import {
   normalizeUnicodeDigits,
   sanitizeChatHistory,
   sanitizeSearchTripsArgs,
+  summarizeTripForAssistant,
   validateCreateTripArgs,
   type ChatHistoryItem,
 } from '../src/utils/chatAssistantUtils.ts';
@@ -86,7 +89,7 @@ const SEARCH_TRIPS_TOOL = {
   type: 'function' as const,
   name: 'search_trips',
   description:
-    'Search existing active traveler luggage-sharing trips in the LuuKyone Firestore database. Call this whenever a user asks to find, check, browse, or search for existing trips or travelers (even if only origin, destination, or neither is provided).',
+    'Search existing active traveler luggage-sharing trips in the LuuKyone catalog, find identical/similar corridor trips, or compare same-route trips that have different dates, available kg, fee types, announcements, or contact details. Call this whenever a user asks to find, compare, check identical/duplicate trips, or browse travelers.',
   parameters: {
     type: 'object',
     properties: {
@@ -103,6 +106,25 @@ const SEARCH_TRIPS_TOOL = {
       travelDate: {
         type: 'string',
         description: 'Optional travel or drop-off date in YYYY-MM-DD format.',
+      },
+      minWeightKg: {
+        type: 'number',
+        description: 'Optional minimum available luggage capacity required in kg.',
+      },
+      serviceFeeType: {
+        type: 'string',
+        enum: ['free', 'voluntary_tip', 'shared_cost'],
+        description: 'Optional service fee preference filter.',
+      },
+      keyword: {
+        type: 'string',
+        description:
+          'Optional keyword to match inside trip announcement/notes, accepted items, traveler name, flight number, or contact info.',
+      },
+      findIdenticalOrSimilar: {
+        type: 'boolean',
+        description:
+          'Set true when the user asks to find identical trips, duplicate listings, or the same trip/route with other/different info (different dates, weight, fee, notes, or contacts).',
       },
     },
   },
@@ -275,7 +297,7 @@ function buildSystemInstruction(todayIso: string, retrievedChunks: KnowledgeChun
     '',
     '### Language & Other Tools:',
     '- Reply fluently in BOTH Burmese (မြန်မာဘာသာ) and English matching the user\'s language.',
-    '- Use `search_trips`, `list_my_trips`, `update_trip`, `update_trip_status`, `calculate_volumetric`, and `check_safety_rules` whenever relevant.',
+    '- Use `search_trips` (setting `findIdenticalOrSimilar: true` when users ask for identical trips or same trip with other info), `list_my_trips`, `update_trip`, `update_trip_status`, `calculate_volumetric`, and `check_safety_rules` whenever relevant.',
     '',
     'Retrieved Platform Knowledge & Examples (RAG Context):',
     ragBlock,
@@ -425,6 +447,59 @@ function findToolCall(
   return null;
 }
 
+async function generateToolFollowUpReply(
+  ai: GoogleGenAI,
+  inputSteps: ReturnType<typeof buildInputContent>,
+  interaction: unknown,
+  toolCall: { id?: string; name: SupportedToolName; arguments: unknown },
+  parsedArgs: unknown,
+  toolResultPayload: Record<string, unknown>,
+  systemInstruction: string
+): Promise<string> {
+  if (!toolCall.id) return '';
+  try {
+    const interactionSteps = getRecord(interaction)?.steps;
+    const priorModelSteps =
+      Array.isArray(interactionSteps) && interactionSteps.length > 0
+        ? interactionSteps
+        : [
+            {
+              type: 'function_call' as const,
+              id: toolCall.id,
+              name: toolCall.name,
+              arguments: getRecord(parsedArgs) ?? {},
+            },
+          ];
+
+    const followUpInput = [
+      ...inputSteps,
+      ...priorModelSteps,
+      {
+        type: 'function_result' as const,
+        call_id: toolCall.id,
+        name: toolCall.name,
+        result: JSON.stringify(toolResultPayload),
+      },
+    ] as Parameters<typeof ai.interactions.create>[0]['input'];
+
+    const followUp = await ai.interactions.create({
+      model: GEMINI_MODEL,
+      input: followUpInput,
+      system_instruction: systemInstruction,
+      tools: ALL_ASSISTANT_TOOLS,
+      store: false,
+    });
+
+    return extractInteractionText(followUp);
+  } catch (err) {
+    console.warn(
+      `[LuuKyone Assistant] Tool follow-up reply fallback for ${toolCall.name}:`,
+      err instanceof Error ? err.message : String(err)
+    );
+    return '';
+  }
+}
+
 export async function handleChatRequest(
   req: ChatRequestLike,
   res: ChatResponseLike,
@@ -498,10 +573,49 @@ export async function handleChatRequest(
 
       if (toolCall.name === 'search_trips') {
         const searchQuery = sanitizeSearchTripsArgs(parsedArgs);
-        const modelText = extractInteractionText(interaction);
-        return res.status(200).json({
-          reply: modelText || formatSearchConfirmationReply(searchQuery, preferBurmese),
+        const allTrips = await fetchTripsForAssistantServer();
+        const { exactMatches, sameRouteOtherInfo, totalActiveCount } = findSimilarAndIdenticalTrips(
+          allTrips,
           searchQuery,
+          todayIso,
+          6
+        );
+        const resultsToDisplay = exactMatches.length > 0 ? exactMatches : sameRouteOtherInfo;
+
+        const followUpText = await generateToolFollowUpReply(
+          ai,
+          inputSteps,
+          interaction,
+          toolCall,
+          parsedArgs,
+          {
+            query: searchQuery,
+            totalActiveTripsInCatalog: totalActiveCount,
+            exactMatchesCount: exactMatches.length,
+            exactMatches: exactMatches.map(summarizeTripForAssistant),
+            sameRouteOtherInfoCount: sameRouteOtherInfo.length,
+            sameRouteOtherInfo: sameRouteOtherInfo.map(summarizeTripForAssistant),
+            instruction:
+              'Reply naturally, accurately, and concisely in the user language based ONLY on these real trip results. Highlight concrete differences if comparing identical/similar trips (dates, available kg, fee type, notes, contact channels). If exactMatchesCount is 0 but sameRouteOtherInfoCount > 0, clearly mention no exact match was found and explain the similar/same-route alternatives with different info. If both are 0, honestly state no matching active trips exist right now and suggest helpful next steps (e.g. checking nearby dates or Cargo Partners). NEVER invent trips or output a generic "Here is what I found" header when 0 trips matched.',
+          },
+          systemInstruction
+        );
+
+        let fallbackReply: string;
+        if (exactMatches.length > 0) {
+          fallbackReply = formatSearchConfirmationReply(searchQuery, preferBurmese, exactMatches.length);
+        } else if (sameRouteOtherInfo.length > 0) {
+          fallbackReply = preferBurmese
+            ? `တိတိကျကျ ကိုက်ညီသော ခရီးစဉ် မတွေ့သော်လည်း အလားတူ/တူညီသော လမ်းကြောင်းဖြင့် အခြားအချက်အလက်ပါရှိသည့် ခရီးစဉ် ${sameRouteOtherInfo.length} ခုကို တွေ့ရှိထားပါတယ်:`
+            : `No exact match for all criteria, but I found ${sameRouteOtherInfo.length} similar / same-route trip(s) with different details:`;
+        } else {
+          fallbackReply = formatSearchConfirmationReply(searchQuery, preferBurmese, 0);
+        }
+
+        return res.status(200).json({
+          reply: followUpText || fallbackReply,
+          searchQuery,
+          searchResults: resultsToDisplay,
           pendingTrip: null,
         });
       }
@@ -542,14 +656,40 @@ export async function handleChatRequest(
       }
 
       if (toolCall.name === 'list_my_trips') {
-        const modelText = extractInteractionText(interaction);
+        const allTrips = await fetchTripsForAssistantServer();
+        const myTrips = allTrips
+          .filter((t) => t.userId === authUser.uid)
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          .slice(0, 10);
+
+        const followUpText = await generateToolFollowUpReply(
+          ai,
+          inputSteps,
+          interaction,
+          toolCall,
+          parsedArgs,
+          {
+            userTripsCount: myTrips.length,
+            userTrips: myTrips.map(summarizeTripForAssistant),
+            instruction:
+              'Answer naturally in the user language summarizing their posted trips on LuuKyone (routes, dates, weights, status, and any identical/duplicate trips if they share a route). If userTripsCount is 0, clearly explain they have no trips posted under this account yet without inventing any trips.',
+          },
+          systemInstruction
+        );
+
+        const fallbackReply =
+          myTrips.length > 0
+            ? preferBurmese
+              ? `သင်တင်ထားသော ခရီးစဉ် ${myTrips.length} ခုကို တွေ့ရှိထားပါတယ်:`
+              : `You currently have ${myTrips.length} trip(s) posted on LuuKyone:`
+            : preferBurmese
+              ? 'လက်ရှိတွင် သင့်အကောင့်ဖြင့် တင်ထားသော ခရီးစဉ် မရှိသေးပါ။ ခရီးစဉ်အသစ်တင်လိုပါက လမ်းကြောင်းနှင့် ရက်စွဲကို ပြောပြနိုင်ပါသည်။'
+              : 'You do not have any trips posted under your account yet. Tell me your route and travel date whenever you want to post one!';
+
         return res.status(200).json({
-          reply:
-            modelText ||
-            (preferBurmese
-              ? 'သင်၏ လက်ရှိ ခရီးစဉ်များကို ရှာဖွေပေးထားပါတယ်:'
-              : 'Here are your active trips on LuuKyone:'),
+          reply: followUpText || fallbackReply,
           isListingMyTrips: true,
+          myTripsResults: myTrips,
           pendingTripUpdate: null,
           pendingTrip: null,
           searchQuery: null,
@@ -721,51 +861,25 @@ export async function handleChatRequest(
       }
 
       // Ambiguity Gate: missing fields, invalid fields, OR unconfirmed derived dates/inferred codes
-      if (toolCall.id) {
-        const interactionSteps = getRecord(interaction)?.steps;
-        const priorModelSteps =
-          Array.isArray(interactionSteps) && interactionSteps.length > 0
-            ? interactionSteps
-            : [
-                {
-                  type: 'function_call' as const,
-                  id: toolCall.id,
-                  name: toolCall.name,
-                  arguments: getRecord(parsedArgs) ?? {},
-                },
-              ];
-
-        const followUpInput = [
-          ...inputSteps,
-          ...priorModelSteps,
-          {
-            type: 'function_result' as const,
-            call_id: toolCall.id,
-            name: toolCall.name,
-            result: JSON.stringify({
-              status: 'confirmation_required',
-              missing: validation.missing,
-              invalid: validation.invalid,
-              needsConfirmation: validation.needsConfirmation,
-              preview: validation.preview ?? null,
-              instruction:
-                'Do NOT finalize yet. Briefly list the missing/unclear items or derived/inferred values (including "Departure: YYYY-MM-DD -> Drop-off last day: YYYY-MM-DD, Arrival: YYYY-MM-DD" and any normalized phone numbers), and ask targeted confirmation questions in the user language.',
-            }),
-          },
-        ] as Parameters<typeof ai.interactions.create>[0]['input'];
-
-        const followUp = await ai.interactions.create({
-          model: GEMINI_MODEL,
-          input: followUpInput,
-          system_instruction: systemInstruction,
-          tools: ALL_ASSISTANT_TOOLS,
-          store: false,
-        });
-
-        const followUpText = extractInteractionText(followUp);
-        if (followUpText) {
-          return res.status(200).json({ reply: followUpText });
-        }
+      const followUpText = await generateToolFollowUpReply(
+        ai,
+        inputSteps,
+        interaction,
+        toolCall,
+        parsedArgs,
+        {
+          status: 'confirmation_required',
+          missing: validation.missing,
+          invalid: validation.invalid,
+          needsConfirmation: validation.needsConfirmation,
+          preview: validation.preview ?? null,
+          instruction:
+            'Do NOT finalize yet. Briefly list the missing/unclear items or derived/inferred values (including "Departure: YYYY-MM-DD -> Drop-off last day: YYYY-MM-DD, Arrival: YYYY-MM-DD" and any normalized phone numbers), and ask targeted confirmation questions in the user language.',
+        },
+        systemInstruction
+      );
+      if (followUpText) {
+        return res.status(200).json({ reply: followUpText });
       }
 
       const gateItems = [

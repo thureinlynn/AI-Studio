@@ -24,6 +24,10 @@ export interface TripSearchQuery {
   origin?: string;
   destination?: string;
   travelDate?: string; // YYYY-MM-DD
+  minWeightKg?: number;
+  serviceFeeType?: 'free' | 'voluntary_tip' | 'shared_cost';
+  keyword?: string;
+  findIdenticalOrSimilar?: boolean;
 }
 
 export interface PendingTripUpdateDraft {
@@ -78,7 +82,9 @@ export interface ChatApiResponse {
   pendingTripUpdate?: PendingTripUpdateDraft | null;
   tripStatusUpdate?: TripStatusUpdateDraft | null;
   searchQuery?: TripSearchQuery | null;
+  searchResults?: TripPost[];
   isListingMyTrips?: boolean;
+  myTripsResults?: TripPost[];
   error?: string;
 }
 
@@ -1531,6 +1537,21 @@ export function sanitizeSearchTripsArgs(rawArgs: unknown): TripSearchQuery {
   const origin = cleanSingleLine(args.origin, 120);
   const destination = cleanSingleLine(args.destination, 120);
   const rawDate = cleanSingleLine(args.travelDate, 40);
+  const keyword = cleanSingleLine(args.keyword, 120);
+
+  let minWeightKg: number | undefined;
+  if (typeof args.minWeightKg === 'number' && Number.isFinite(args.minWeightKg)) {
+    minWeightKg = args.minWeightKg;
+  } else if (typeof args.minWeightKg === 'string' && args.minWeightKg.trim()) {
+    const parsed = Number(normalizeUnicodeDigits(args.minWeightKg).replace(/[^0-9.]/g, ''));
+    if (Number.isFinite(parsed)) minWeightKg = parsed;
+  }
+
+  const rawFee = cleanSingleLine(args.serviceFeeType, 40).toLowerCase();
+  const serviceFeeType: TripSearchQuery['serviceFeeType'] =
+    rawFee === 'free' || rawFee === 'voluntary_tip' || rawFee === 'shared_cost'
+      ? rawFee
+      : undefined;
 
   const query: TripSearchQuery = {};
   if (origin) query.origin = origin;
@@ -1538,10 +1559,22 @@ export function sanitizeSearchTripsArgs(rawArgs: unknown): TripSearchQuery {
   if (rawDate && isValidIsoCalendarDate(rawDate)) {
     query.travelDate = rawDate;
   }
+  if (typeof minWeightKg === 'number' && minWeightKg > 0 && minWeightKg <= MAX_TRIP_WEIGHT_KG) {
+    query.minWeightKg = Math.round(minWeightKg * 10) / 10;
+  }
+  if (serviceFeeType) query.serviceFeeType = serviceFeeType;
+  if (keyword) query.keyword = keyword;
+  if (args.findIdenticalOrSimilar === true) {
+    query.findIdenticalOrSimilar = true;
+  }
   return query;
 }
 
-export function formatSearchConfirmationReply(query: TripSearchQuery, preferBurmese: boolean): string {
+export function formatSearchConfirmationReply(
+  query: TripSearchQuery,
+  preferBurmese: boolean,
+  resultCount?: number
+): string {
   const parts: string[] = [];
   if (query.origin && query.destination) {
     parts.push(`${query.origin} → ${query.destination}`);
@@ -1553,15 +1586,36 @@ export function formatSearchConfirmationReply(query: TripSearchQuery, preferBurm
   if (query.travelDate) {
     parts.push(query.travelDate);
   }
+  if (typeof query.minWeightKg === 'number') {
+    parts.push(`≥ ${query.minWeightKg} kg`);
+  }
+  if (query.serviceFeeType) {
+    parts.push(query.serviceFeeType.replace('_', ' '));
+  }
+  if (query.keyword) {
+    parts.push(`"${query.keyword}"`);
+  }
   const summary = parts.join(' · ');
+
+  if (resultCount === 0) {
+    if (preferBurmese) {
+      return summary
+        ? `${summary} အတွက် လက်ရှိကိုက်ညီသော ခရီးစဉ် မတွေ့သေးပါ။ တခြားရက်စွဲ သို့မဟုတ် လမ်းကြောင်းဖြင့် ထပ်မံရှာဖွေနိုင်ပါသည်။`
+        : 'လက်ရှိကိုက်ညီသော ခရီးစဉ် မတွေ့သေးပါ။';
+    }
+    return summary
+      ? `No active trips currently match (${summary}). Try broadening the date, weight, or route.`
+      : 'No active trips are currently listed matching that criteria.';
+  }
+
   if (preferBurmese) {
     return summary
-      ? `${summary} အတွက် လက်ရှိတင်ထားသော ခရီးစဉ်များကို ရှာဖွေပေးထားပါတယ်:`
-      : 'လက်ရှိတင်ထားသော ခရီးစဉ်များကို ရှာဖွေပေးထားပါတယ်:';
+      ? `${summary} အတွက် ကိုက်ညီသော ခရီးစဉ် ${typeof resultCount === 'number' ? `${resultCount} ခု` : ''} ကို တွေ့ရှိထားပါတယ်:`
+      : `လက်ရှိတင်ထားသော ခရီးစဉ် ${typeof resultCount === 'number' ? `${resultCount} ခု` : ''} ကို တွေ့ရှိထားပါတယ်:`;
   }
   return summary
-    ? `Here is what I found for active trips (${summary}):`
-    : 'Here are the active trips currently listed on LuuKyone:';
+    ? `Found ${typeof resultCount === 'number' ? resultCount : 'matching'} active trip(s) for ${summary}:`
+    : `Found ${typeof resultCount === 'number' ? resultCount : 'active'} trip(s) on LuuKyone:`;
 }
 
 const SEARCH_LOCATION_ALIASES: Record<string, string[]> = {
@@ -1629,6 +1683,49 @@ function matchesLocationField(
   return false;
 }
 
+function matchesTripKeyword(trip: TripPost, keyword: string): boolean {
+  const cleanKw = keyword.trim().toLowerCase();
+  if (!cleanKw) return true;
+
+  const haystack = [
+    trip.departureCity,
+    trip.departureCountry,
+    trip.arrivalCity,
+    trip.arrivalCountry,
+    trip.announcement,
+    trip.dropOffLocationNote,
+    trip.pickUpLocationNote,
+    trip.feeDescription,
+    trip.flightNumber,
+    trip.traveler?.name,
+    ...(Array.isArray(trip.acceptedItems) ? trip.acceptedItems : []),
+    trip.contacts?.phone,
+    trip.contacts?.whatsapp,
+    trip.contacts?.viber,
+    trip.contacts?.telegram,
+    trip.contacts?.facebook,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (haystack.includes(cleanKw)) return true;
+  const tokens = cleanKw.split(/\s+/).filter((t) => t.length >= 2);
+  if (tokens.length > 1) {
+    return tokens.every((tok) => haystack.includes(tok));
+  }
+  return false;
+}
+
+function isActiveNonExpiredTrip(trip: TripPost, todayIso: string): boolean {
+  if (!trip || trip.status !== 'active') return false;
+  const latestDate = trip.checkOutDate || trip.lastDropOffDate || trip.departureDate || '';
+  if (latestDate && ISO_DATE_RE.test(latestDate) && latestDate < todayIso) {
+    return false;
+  }
+  return true;
+}
+
 export function filterTripsForAssistant(
   trips: TripPost[],
   query: TripSearchQuery,
@@ -1638,13 +1735,12 @@ export function filterTripsForAssistant(
   const originFilter = (query.origin || '').trim();
   const destFilter = (query.destination || '').trim();
   const dateFilter = (query.travelDate || '').trim().toLowerCase();
+  const minWeight = typeof query.minWeightKg === 'number' && Number.isFinite(query.minWeightKg) ? query.minWeightKg : 0;
+  const feeFilter = query.serviceFeeType;
+  const kwFilter = (query.keyword || '').trim();
 
   const matches = trips.filter((trip) => {
-    if (!trip || trip.status !== 'active') return false;
-    const latestDate = trip.checkOutDate || trip.lastDropOffDate || trip.departureDate || '';
-    if (latestDate && ISO_DATE_RE.test(latestDate) && latestDate < todayIso) {
-      return false;
-    }
+    if (!isActiveNonExpiredTrip(trip, todayIso)) return false;
 
     if (
       originFilter &&
@@ -1679,12 +1775,167 @@ export function filterTripsForAssistant(
       }
     }
 
+    if (minWeight > 0 && Number(trip.weightAvailableKg || 0) < minWeight) {
+      return false;
+    }
+
+    if (feeFilter && trip.serviceFeeType !== feeFilter) {
+      return false;
+    }
+
+    if (kwFilter && !matchesTripKeyword(trip, kwFilter)) {
+      return false;
+    }
+
     return true;
   });
 
   return matches
     .sort((a, b) => (a.lastDropOffDate || '').localeCompare(b.lastDropOffDate || ''))
     .slice(0, Math.max(1, limit));
+}
+
+export interface SimilarTripSearchComparison {
+  exactMatches: TripPost[];
+  sameRouteOtherInfo: TripPost[];
+  totalActiveCount: number;
+}
+
+/**
+ * Finds both exact criteria matches AND same-corridor / similar trips carrying different
+ * dates, weights, fee types, announcements, or traveler details so the assistant can
+ * compare "identical trips" vs "same trip with other info" dynamically.
+ */
+export function findSimilarAndIdenticalTrips(
+  trips: TripPost[],
+  query: TripSearchQuery,
+  todayIso: string = getTodayIsoDate(),
+  limit: number = 6
+): SimilarTripSearchComparison {
+  const activePool = trips.filter((t) => isActiveNonExpiredTrip(t, todayIso));
+  const exactMatches = filterTripsForAssistant(activePool, query, todayIso, limit);
+  const exactIds = new Set(exactMatches.map((t) => t.id));
+
+  const originFilter = (query.origin || '').trim();
+  const destFilter = (query.destination || '').trim();
+  const kwFilter = (query.keyword || '').trim();
+
+  // Same route corridor (origin+destination if both provided, or single endpoint) with different dates/details
+  let sameRouteOtherInfo: TripPost[] = [];
+  if (originFilter || destFilter) {
+    sameRouteOtherInfo = activePool
+      .filter((trip) => {
+        if (exactIds.has(trip.id)) return false;
+        const okOrigin = originFilter
+          ? matchesLocationField(
+              originFilter,
+              trip.departureCity || '',
+              trip.departureCountry || '',
+              trip.departureAirportCode
+            )
+          : true;
+        const okDest = destFilter
+          ? matchesLocationField(
+              destFilter,
+              trip.arrivalCity || '',
+              trip.arrivalCountry || '',
+              trip.arrivalAirportCode
+            )
+          : true;
+        return okOrigin && okDest;
+      })
+      .sort((a, b) => (a.lastDropOffDate || '').localeCompare(b.lastDropOffDate || ''))
+      .slice(0, Math.max(1, limit));
+  }
+
+  // If user asked about identical/similar trips without a route or when exact corridor had 0 other hits,
+  // also surface partial-route / keyword-related trips or detect duplicate route pairs in activePool
+  if (sameRouteOtherInfo.length === 0 && (originFilter || destFilter || kwFilter || query.findIdenticalOrSimilar)) {
+    const partialPool = activePool.filter((trip) => {
+      if (exactIds.has(trip.id)) return false;
+      const matchesOrigin = originFilter
+        ? matchesLocationField(originFilter, trip.departureCity || '', trip.departureCountry || '', trip.departureAirportCode)
+        : false;
+      const matchesDest = destFilter
+        ? matchesLocationField(destFilter, trip.arrivalCity || '', trip.arrivalCountry || '', trip.arrivalAirportCode)
+        : false;
+      const matchesKw = kwFilter ? matchesTripKeyword(trip, kwFilter) : false;
+      return matchesOrigin || matchesDest || matchesKw;
+    });
+
+    if (partialPool.length > 0) {
+      sameRouteOtherInfo = partialPool
+        .sort((a, b) => (a.lastDropOffDate || '').localeCompare(b.lastDropOffDate || ''))
+        .slice(0, Math.max(1, limit));
+    } else if (query.findIdenticalOrSimilar && exactMatches.length === 0) {
+      // Detect trips sharing identical city-to-city corridors so assistant can compare them
+      const routeCounts = new Map<string, number>();
+      for (const t of activePool) {
+        const key = `${(t.departureCity || '').toLowerCase()}->${(t.arrivalCity || '').toLowerCase()}`;
+        routeCounts.set(key, (routeCounts.get(key) || 0) + 1);
+      }
+      sameRouteOtherInfo = activePool
+        .filter((t) => {
+          const key = `${(t.departureCity || '').toLowerCase()}->${(t.arrivalCity || '').toLowerCase()}`;
+          return (routeCounts.get(key) || 0) > 1;
+        })
+        .sort((a, b) => (a.lastDropOffDate || '').localeCompare(b.lastDropOffDate || ''))
+        .slice(0, Math.max(1, limit));
+    }
+  }
+
+  return {
+    exactMatches,
+    sameRouteOtherInfo,
+    totalActiveCount: activePool.length,
+  };
+}
+
+export interface CompactAssistantTripSummary {
+  id: string;
+  route: string;
+  departureDate: string;
+  lastDropOffDate: string;
+  arrivalDate: string;
+  weightAvailableKg: number;
+  serviceFeeType: string;
+  feeDescription: string;
+  travelerName: string;
+  isVerified: boolean;
+  flightNumber?: string;
+  announcement: string;
+  dropOffLocationNote: string;
+  acceptedItems: string[];
+  contactChannels: string[];
+  status: string;
+}
+
+export function summarizeTripForAssistant(trip: TripPost): CompactAssistantTripSummary {
+  const contactChannels: string[] = [];
+  if (trip.contacts?.whatsapp) contactChannels.push('WhatsApp');
+  if (trip.contacts?.viber) contactChannels.push('Viber');
+  if (trip.contacts?.telegram) contactChannels.push('Telegram');
+  if (trip.contacts?.facebook) contactChannels.push('Facebook');
+  if (trip.contacts?.phone) contactChannels.push('Phone');
+
+  return {
+    id: trip.id,
+    route: `${trip.departureCity}, ${trip.departureCountry} -> ${trip.arrivalCity}, ${trip.arrivalCountry}`,
+    departureDate: trip.departureDate || trip.lastDropOffDate || '',
+    lastDropOffDate: trip.lastDropOffDate || '',
+    arrivalDate: trip.arrivalDate || trip.checkOutDate || '',
+    weightAvailableKg: trip.weightAvailableKg,
+    serviceFeeType: trip.serviceFeeType,
+    feeDescription: (trip.feeDescription || '').slice(0, 120),
+    travelerName: trip.traveler?.name || 'LuuKyone Traveler',
+    isVerified: Boolean(trip.traveler?.isVerified || trip.traveler?.isGoogleVerified),
+    ...(trip.flightNumber ? { flightNumber: trip.flightNumber } : {}),
+    announcement: (trip.announcement || '').slice(0, 220),
+    dropOffLocationNote: (trip.dropOffLocationNote || '').slice(0, 140),
+    acceptedItems: Array.isArray(trip.acceptedItems) ? trip.acceptedItems.slice(0, 6) : [],
+    contactChannels,
+    status: trip.status,
+  };
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   containsBurmese,
   extractContactsFromText,
   filterTripsForAssistant,
+  findSimilarAndIdenticalTrips,
   formatDraftConfirmationReply,
   formatSearchConfirmationReply,
   inspectFacebookContact,
@@ -18,6 +19,7 @@ import {
   parseLocationPair,
   sanitizeChatHistory,
   sanitizeSearchTripsArgs,
+  summarizeTripForAssistant,
   validateCreateTripArgs,
 } from './chatAssistantUtils.ts';
 import type { TripPost } from '../types/trip.ts';
@@ -582,3 +584,112 @@ test('extractContactsFromText & validateCreateTripArgs distinguish Phone, WhatsA
   assert.equal(bundle.facebook, '');
   assert.equal(bundle.malformedFacebook, 'javascript:alert(1)');
 });
+
+test('sanitizeSearchTripsArgs, filterTripsForAssistant, and findSimilarAndIdenticalTrips compare same-route trips with other info', () => {
+  const query = sanitizeSearchTripsArgs({
+    origin: 'Bangkok',
+    destination: 'Yangon',
+    travelDate: '2099-06-15',
+    minWeightKg: '၁၀',
+    serviceFeeType: 'free',
+    keyword: 'medicines',
+    findIdenticalOrSimilar: true,
+  });
+
+  assert.equal(query.minWeightKg, 10);
+  assert.equal(query.serviceFeeType, 'free');
+  assert.equal(query.keyword, 'medicines');
+  assert.equal(query.findIdenticalOrSimilar, true);
+
+  const sampleTrips: TripPost[] = [
+    {
+      id: 'trip-exact',
+      userId: 'u1',
+      departureCity: 'Bangkok',
+      departureCountry: 'Thailand',
+      arrivalCity: 'Yangon',
+      arrivalCountry: 'Myanmar',
+      departureDate: '2099-06-15',
+      arrivalDate: '2099-06-17',
+      lastDropOffDate: '2099-06-14',
+      checkOutDate: '2099-06-17',
+      weightCapacityKg: 15,
+      weightAvailableKg: 12,
+      serviceFeeType: 'free',
+      announcement: 'Carrying dry snacks and medicines free of charge.',
+      dropOffLocationNote: 'Siam BTS',
+      pickUpLocationNote: 'Sanchaung',
+      acceptedItems: ['Medicines', 'Documents'],
+      prohibitedItems: ['Batteries'],
+      contacts: { whatsapp: '+66811112222', viber: '', telegram: '', facebook: '', phone: '', preferred: 'whatsapp' },
+      traveler: { name: 'Su Su', avatarUrl: '', rating: 5, reviewCount: 1, tripsCompleted: 2, isVerified: true, memberSince: '2025', bio: '', languages: ['Burmese'] },
+      createdAt: '2026-12-20T00:00:00.000Z',
+      status: 'active',
+    },
+    {
+      id: 'trip-other-info',
+      userId: 'u2',
+      departureCity: 'Bangkok',
+      departureCountry: 'Thailand',
+      arrivalCity: 'Yangon',
+      arrivalCountry: 'Myanmar',
+      departureDate: '2099-06-22',
+      arrivalDate: '2099-06-24',
+      lastDropOffDate: '2099-06-21',
+      checkOutDate: '2099-06-24',
+      weightCapacityKg: 8,
+      weightAvailableKg: 6,
+      serviceFeeType: 'shared_cost',
+      announcement: 'Clothes and paperwork only.',
+      dropOffLocationNote: 'Phra Ram 9',
+      pickUpLocationNote: 'Hledan',
+      acceptedItems: ['Documents', 'Clothes'],
+      prohibitedItems: ['Liquids'],
+      contacts: { whatsapp: '', viber: '+959791112233', telegram: '', facebook: '', phone: '', preferred: 'viber' },
+      traveler: { name: 'Ko Min', avatarUrl: '', rating: 5, reviewCount: 0, tripsCompleted: 0, isVerified: false, memberSince: '2026', bio: '', languages: ['English'] },
+      createdAt: '2026-12-21T00:00:00.000Z',
+      status: 'active',
+    },
+    {
+      id: 'trip-other-route',
+      userId: 'u3',
+      departureCity: 'Singapore',
+      departureCountry: 'Singapore',
+      arrivalCity: 'Mandalay',
+      arrivalCountry: 'Myanmar',
+      lastDropOffDate: '2099-06-15',
+      checkOutDate: '2099-06-17',
+      weightCapacityKg: 20,
+      weightAvailableKg: 20,
+      serviceFeeType: 'free',
+      announcement: 'Medicines welcome.',
+      dropOffLocationNote: '',
+      pickUpLocationNote: '',
+      acceptedItems: ['Medicines'],
+      prohibitedItems: [],
+      contacts: { whatsapp: '+6591234567', viber: '', telegram: '', facebook: '', phone: '', preferred: 'whatsapp' },
+      traveler: { name: 'Nilar', avatarUrl: '', rating: 5, reviewCount: 0, tripsCompleted: 1, isVerified: false, memberSince: '2026', bio: '', languages: ['English'] },
+      createdAt: '2026-12-22T00:00:00.000Z',
+      status: 'active',
+    },
+  ];
+
+  const filtered = filterTripsForAssistant(sampleTrips, query, '2026-12-23');
+  assert.deepEqual(filtered.map((t) => t.id), ['trip-exact']);
+
+  const comparison = findSimilarAndIdenticalTrips(sampleTrips, query, '2026-12-23');
+  assert.deepEqual(comparison.exactMatches.map((t) => t.id), ['trip-exact']);
+  assert.deepEqual(comparison.sameRouteOtherInfo.map((t) => t.id), ['trip-other-info']);
+  assert.equal(comparison.totalActiveCount, 3);
+
+  const summary = summarizeTripForAssistant(comparison.sameRouteOtherInfo[0]);
+  assert.deepEqual(summary.contactChannels, ['Viber']);
+  assert.equal(summary.weightAvailableKg, 6);
+  assert.equal(summary.serviceFeeType, 'shared_cost');
+
+  // Honest zero-match fallback message
+  const emptyReply = formatSearchConfirmationReply({ origin: 'Paris', destination: 'Yangon' }, false, 0);
+  assert.ok(/No active trips currently match/i.test(emptyReply));
+  assert.equal(/Here is what I found/i.test(emptyReply), false);
+});
+
