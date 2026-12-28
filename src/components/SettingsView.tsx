@@ -21,12 +21,25 @@ import {
   User,
   KeyRound,
   Trash2,
+  RefreshCw,
+  BookOpen,
+  Loader2,
+  WifiOff,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { getProxiedImageUrl } from '../utils/adUtils';
 import { compressImageToDataUrl } from '../utils/supabaseStorage';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useAuth } from '../context/AuthContext';
+import { openOnboardingTour } from '../utils/onboardingUtils';
+import {
+  APP_VERSION,
+  applyAppUpdateAndReload,
+  checkForAppUpdate,
+  clearAppCache,
+  type VersionCheckResult,
+} from '../utils/appMaintenance';
 
 export const SettingsView: React.FC = () => {
   const { language, setLanguage, t } = useLanguage();
@@ -66,6 +79,10 @@ export const SettingsView: React.FC = () => {
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+  const [isCheckingVersion, setIsCheckingVersion] = useState(false);
+  const [versionResult, setVersionResult] = useState<VersionCheckResult | null>(null);
+  const [isClearingAppCache, setIsClearingAppCache] = useState(false);
+  const [appCacheNotice, setAppCacheNotice] = useState<string | null>(null);
 
   const handleAvatarFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.currentTarget;
@@ -97,6 +114,35 @@ export const SettingsView: React.FC = () => {
     setTimeout(() => {
       setClearMessage(null);
     }, 3000);
+  };
+
+  const handleCheckVersion = async () => {
+    if (isCheckingVersion) return;
+    setIsCheckingVersion(true);
+    setAppCacheNotice(null);
+    try {
+      const result = await checkForAppUpdate();
+      setVersionResult(result);
+    } finally {
+      setIsCheckingVersion(false);
+    }
+  };
+
+  const handleClearAppCache = async () => {
+    if (isClearingAppCache) return;
+    setIsClearingAppCache(true);
+    setVersionResult(null);
+    try {
+      const { clearedBrowserCaches } = await clearAppCache();
+      resetFilters();
+      setAppCacheNotice(
+        clearedBrowserCaches > 0
+          ? `Cache cleared (${clearedBrowserCaches} offline cache bucket${clearedBrowserCaches === 1 ? '' : 's'} & temporary search data). Your login and preferences were kept.`
+          : 'Temporary cache and saved search data cleared. Your login and preferences were kept.'
+      );
+    } finally {
+      setIsClearingAppCache(false);
+    }
   };
 
   const handlePasswordChange = async (e: React.FormEvent) => {
@@ -721,6 +767,151 @@ export const SettingsView: React.FC = () => {
           )}
         </section>
       )}
+
+      {/* App Guide, Version Check & Cache Clear */}
+      <section className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 border border-sky-100 dark:border-sky-900/50">
+            <RefreshCw className="w-4.5 h-4.5" />
+          </div>
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              App Guide &amp; Maintenance
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Check for the latest version, clear temporary app cache without signing out, or replay the quick intro guide.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button
+            type="button"
+            data-testid="settings-version-check-btn"
+            disabled={isCheckingVersion}
+            onClick={() => void handleCheckVersion()}
+            className="flex items-center justify-between gap-2 p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-left transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              {isCheckingVersion ? (
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+              ) : (
+                <RefreshCw className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              )}
+              <span className="min-w-0">
+                <span className="block text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {isCheckingVersion ? 'Checking...' : 'Check Version'}
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Current v{APP_VERSION}
+                </span>
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="settings-clear-cache-btn"
+            disabled={isClearingAppCache}
+            onClick={() => void handleClearAppCache()}
+            className="flex items-center justify-between gap-2 p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-left transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              {isClearingAppCache ? (
+                <Loader2 className="w-4 h-4 animate-spin text-amber-600 dark:text-amber-400 shrink-0" />
+              ) : (
+                <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              )}
+              <span className="min-w-0">
+                <span className="block text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {isClearingAppCache ? 'Clearing...' : 'Clear Cache'}
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Keeps login &amp; theme
+                </span>
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="settings-intro-guide-btn"
+            onClick={openOnboardingTour}
+            className="flex items-center justify-between gap-2 p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-left transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="min-w-0">
+                <span className="block text-xs font-bold text-slate-900 dark:text-white truncate">
+                  Intro Guide
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Replay app walkthrough
+                </span>
+              </span>
+            </span>
+          </button>
+        </div>
+
+        {versionResult && (
+          <div
+            data-testid="settings-version-result"
+            className={`p-3 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+              versionResult.status === 'update_available'
+                ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200'
+                : versionResult.status === 'offline'
+                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+            }`}
+          >
+            <span className="flex items-center gap-2 font-medium">
+              {versionResult.status === 'update_available' ? (
+                <ArrowUpCircle className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              ) : versionResult.status === 'offline' ? (
+                <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              )}
+              <span>
+                {versionResult.status === 'update_available'
+                  ? 'A newer version of LuuKyone is ready to load.'
+                  : versionResult.status === 'offline'
+                    ? `Offline — could not check for updates right now (v${versionResult.currentVersion}).`
+                    : `You are on the latest version (v${versionResult.currentVersion}) · Checked at ${versionResult.checkedAt}.`}
+              </span>
+            </span>
+
+            {versionResult.status === 'update_available' && (
+              <button
+                type="button"
+                onClick={() => void applyAppUpdateAndReload()}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+              >
+                Update &amp; Reload
+              </button>
+            )}
+          </div>
+        )}
+
+        {appCacheNotice && (
+          <div
+            data-testid="settings-cache-result"
+            className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>{appCacheNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+            >
+              Reload App
+            </button>
+          </div>
+        )}
+      </section>
 
       {/* About Box */}
       <div className="bg-slate-100/80 dark:bg-slate-900/50 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">

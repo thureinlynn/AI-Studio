@@ -25,6 +25,19 @@ import { filterAndSortTrips, formatDateDisplay } from '../utils/tripUtils';
 
 const SEARCH_DEBOUNCE_MS = 350;
 
+const ANIMATED_SEARCH_PLACEHOLDERS = [
+  "Try 'BKK to RGN 10kg free'",
+  "Search 'Singapore to Yangon'",
+  "Find 'documents' or 'medicines'",
+  "Try 'Bangkok 5kg tomorrow'",
+  "Search 'SIN', 'CDG', or 'LAX'",
+  "Try 'Air cargo' or 'Khint Power'",
+];
+const TYPE_SPEED_MS = 52;
+const DELETE_SPEED_MS = 32;
+const HOLD_VISIBLE_MS = 1600;
+const HOLD_EMPTY_MS = 260;
+
 function getIsoDateDaysFromToday(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -59,6 +72,9 @@ export const SearchBar: React.FC = () => {
   const [isFiltersExpanded, setIsFiltersExpanded] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
+  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [animatedPlaceholder, setAnimatedPlaceholder] = useState('');
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
@@ -75,6 +91,72 @@ export const SearchBar: React.FC = () => {
       }
     };
   }, []);
+
+  // Respect user's reduced-motion preference for the search placeholder animation
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setPrefersReducedMotion(media.matches);
+    sync();
+    media.addEventListener?.('change', sync);
+    return () => media.removeEventListener?.('change', sync);
+  }, []);
+
+  // Typewriter appearing & disappearing placeholder animation when search input is empty
+  useEffect(() => {
+    if (localQuery || prefersReducedMotion) {
+      return;
+    }
+
+    let phraseIndex = 0;
+    let charIndex = 0;
+    let isDeleting = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const schedule = (delayMs: number) => {
+      timeoutId = setTimeout(tick, delayMs);
+    };
+
+    const tick = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        schedule(600);
+        return;
+      }
+
+      const currentPhrase = ANIMATED_SEARCH_PLACEHOLDERS[phraseIndex];
+
+      if (!isDeleting) {
+        charIndex += 1;
+        setAnimatedPlaceholder(currentPhrase.slice(0, charIndex));
+        if (charIndex >= currentPhrase.length) {
+          isDeleting = true;
+          schedule(HOLD_VISIBLE_MS);
+        } else {
+          schedule(TYPE_SPEED_MS);
+        }
+      } else {
+        charIndex -= 1;
+        setAnimatedPlaceholder(currentPhrase.slice(0, Math.max(0, charIndex)));
+        if (charIndex <= 0) {
+          isDeleting = false;
+          phraseIndex = (phraseIndex + 1) % ANIMATED_SEARCH_PLACEHOLDERS.length;
+          schedule(HOLD_EMPTY_MS);
+        } else {
+          schedule(DELETE_SPEED_MS);
+        }
+      }
+    };
+
+    setAnimatedPlaceholder('');
+    schedule(180);
+
+    return () => {
+      cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [localQuery, prefersReducedMotion]);
 
   // Global keyboard shortcuts: `/` or `Cmd+K` / `Ctrl+K` focuses search input
   useEffect(() => {
@@ -352,14 +434,34 @@ export const SearchBar: React.FC = () => {
                   aria-controls="smart-search-listbox"
                   aria-autocomplete="list"
                   value={localQuery}
-                  onFocus={() => setIsPopoverOpen(true)}
+                  onFocus={() => {
+                    setIsInputFocused(true);
+                    setIsPopoverOpen(true);
+                  }}
+                  onBlur={() => setIsInputFocused(false)}
                   onChange={handleQueryChange}
                   onKeyDown={handleQueryKeyDown}
-                  placeholder="Try 'BKK to RGN 10kg free', city, or item..."
+                  placeholder={prefersReducedMotion ? ANIMATED_SEARCH_PLACEHOLDERS[0] : ''}
                   className={`w-full pl-10 ${
                     isSearching || localQuery ? 'pr-9' : 'pr-4 sm:pr-11'
                   } py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors`}
                 />
+                {!localQuery && !prefersReducedMotion && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="search-animated-placeholder"
+                    className={`absolute inset-y-0 left-10 ${
+                      isSearching ? 'right-9' : 'right-4 sm:right-11'
+                    } z-10 flex items-center pointer-events-none select-none overflow-hidden transition-opacity duration-200 ${
+                      isInputFocused ? 'opacity-65' : 'opacity-100'
+                    }`}
+                  >
+                    <span className="truncate text-[16px] md:text-sm text-slate-400 dark:text-slate-500">
+                      {animatedPlaceholder}
+                    </span>
+                    <span className="inline-block w-[1.5px] h-4 ml-0.5 shrink-0 bg-blue-500/75 dark:bg-blue-400/75 animate-searchCursorBlink" />
+                  </div>
+                )}
                 {isSearching ? (
                   <div
                     className="absolute inset-y-0 right-0 z-10 pr-3 flex items-center pointer-events-none"

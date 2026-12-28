@@ -167,6 +167,19 @@
   will-change: transform, opacity;
 }
 
+@keyframes searchCursorBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.animate-searchCursorBlink {
+  animation: searchCursorBlink 0.9s steps(1, end) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fadeIn,
   .animate-scaleIn,
@@ -175,7 +188,8 @@
   .animate-wingFlapRight,
   .animate-mascotHover,
   .animate-mascotHeaderHover,
-  .animate-mascotShadow {
+  .animate-mascotShadow,
+  .animate-searchCursorBlink {
     animation: none;
   }
 }
