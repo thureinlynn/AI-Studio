@@ -723,6 +723,21 @@ async function startServer() {
     res.status(404).json({ error: 'API route not found' });
   });
 
+  // Serve RFC 9116 security.txt explicitly (Express/Vite dotfile defaults otherwise skip .well-known)
+  app.get('/.well-known/security.txt', (_req, res) => {
+    const candidates = [
+      path.resolve(distPath, '.well-known', 'security.txt'),
+      path.resolve(__dirname, 'public', '.well-known', 'security.txt'),
+    ];
+    const target = candidates.find((file) => fs.existsSync(file));
+    if (!target) {
+      return res.status(404).type('text/plain').send('Not found');
+    }
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.sendFile(target);
+  });
+
   // Mount Vite dev server in development or static built assets in production
   if (!isProduction || !hasBuiltDist) {
     if (isProduction && !hasBuiltDist) {

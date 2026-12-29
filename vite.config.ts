@@ -112,7 +112,7 @@ export default defineConfig(({command}) => {
             'assets/aistudio/Screenshot_*',
             'assets/aistudio/Gemini_Generated_Image_*',
           ],
-          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/ads\//, /^\/google[a-z0-9]+\.html$/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/ads\//, /^\/\.well-known\//, /^\/google[a-z0-9]+\.html$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
